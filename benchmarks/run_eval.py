@@ -32,6 +32,7 @@ from eval_dataset import memories, pairs, queries  # noqa: E402
 
 from bio_ce.core.models import MemoryScope, SourceProvenance  # noqa: E402
 from bio_ce.curation import MERGE_THRESHOLD, TOPIC_THRESHOLD, UPDATE_LOW, topic_overlap  # noqa: E402
+from bio_ce import memory_policy  # noqa: E402
 from bio_ce.host_hooks import _terms  # noqa: E402
 from bio_ce.memory_policy import DUPLICATE_THRESHOLD, normalize, similarity  # noqa: E402
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore  # noqa: E402
@@ -71,7 +72,10 @@ def decisions(left: tuple[str, str], right: tuple[str, str]) -> dict[str, bool]:
     a, b = _text(left), _text(right)
     score = similarity(a, b)
     overlap = topic_overlap(a, b)
-    contained = normalize(left[1]) in normalize(b) or normalize(right[1]) in normalize(a)
+    if hasattr(memory_policy, "said_inside"):  # the product's own check (night 2026-11-19 on)
+        contained = memory_policy.said_inside(left[1], b) or memory_policy.said_inside(right[1], a)
+    else:
+        contained = normalize(left[1]) in normalize(b) or normalize(right[1]) in normalize(a)
     return {
         "duplicate": score >= DUPLICATE_THRESHOLD or contained,
         "merge": score >= MERGE_THRESHOLD and overlap >= TOPIC_THRESHOLD,

@@ -29,6 +29,8 @@ _PARTICLES = tuple(sorted((
     "은", "는", "이", "가", "을", "를", "에", "의", "도", "만", "로", "와", "과", "랑", "엔", "요", "야", "씩",
 ), key=len, reverse=True))
 
+_CLEAR = frozenset("을를은는에")  # one-syllable particles that rarely end a two-syllable word
+
 # Endings of 하다 verbs and adjectives: everything from 하/해/했/한/할/합/함 on ("선호한다", "출근해", "공부하고").
 _HA = re.compile(r"^(?P<stem>[가-힣]{2,}?)(?:하|해|했|한|할|합|함|하게|하지)[가-힣]*$")
 # Polite and plain endings of other verbs, longest first ("먹습니다", "먹는다", "있어요", "있다").
@@ -59,19 +61,59 @@ def _verb(word: str) -> str | None:
     return None
 
 
-def stem(word: str) -> str:
-    word = unicodedata.normalize("NFC", word)
-    if not _HANGUL.match(word):
+_MIXED = re.compile(r"^(?P<head>[0-9a-z]+)(?P<tail>[가-힣]+)$")
+_VOWELS, _HIEUT = 21, 18  # vowel count; the initial ㅎ
+# Casual endings fused into the stem's last vowel: 써 = 쓰+어, 줘 = 주+어, 봐 = 보+아, 마셔 = 마시+어, 해 = 하+여.
+_FUSED = {14: 13, 9: 8, 6: 20}  # ㅝ→ㅜ, ㅘ→ㅗ, ㅕ→ㅣ
+_EU, _EO, _AE, _A, _SSANG_SIOT = 18, 4, 1, 0, 10
+
+
+def _parts(syllable: str) -> tuple[int, int, int]:
+    code = ord(syllable) - _BASE
+    return code // (_VOWELS * _FINAL_COUNT), (code // _FINAL_COUNT) % _VOWELS, code % _FINAL_COUNT
+
+
+def _join(initial: int, vowel: int, final: int = 0) -> str:
+    return chr(_BASE + (initial * _VOWELS + vowel) * _FINAL_COUNT + final)
+
+
+def _unfuse(word: str) -> str:
+    initial, vowel, final = _parts(word[-1])
+    if final:
         return word
+    if vowel in _FUSED:
+        return word[:-1] + _join(initial, _FUSED[vowel])
+    if vowel == _EO and initial == _SSANG_SIOT:  # 써 → 쓰
+        return word[:-1] + _join(initial, _EU)
+    if vowel == _AE and initial == _HIEUT:  # 해 → 하
+        return word[:-1] + _join(initial, _A)
+    return word
+
+
+# Two-syllable predicates: the ending comes off even though one syllable stays ("있어" → "있", "타고" → "타").
+_SHORT_ENDINGS_AFTER_FINAL = ("어", "아", "다")
+_SHORT_ENDINGS = ("지", "고")
+
+
+def _short_predicate(word: str) -> str:
+    if len(word) == 2 and (word[1] in _SHORT_ENDINGS or
+                           (word[1] in _SHORT_ENDINGS_AFTER_FINAL and _final(word[0]))):
+        return word[0]
+    return word
+
+
+def _hangul_stem(word: str) -> str:
     match = _HA.match(word)
     if match is not None:
-        return match.group("stem")
+        return _short_predicate(match.group("stem"))  # "좋아한다" → "좋아" → "좋", the same as "좋아" → "좋"
     verb = _verb(word)
     if verb is not None:
         return verb
     for _ in range(2):
         for particle in _PARTICLES:
-            if word.endswith(particle) and len(word) - len(particle) >= 2:
+            # Two-syllable particles ("보다", "마다") and the clear one-syllable ones ("칸을", "물은") may leave one.
+            keep = 1 if len(particle) >= 2 or particle in _CLEAR else 2
+            if word.endswith(particle) and len(word) - len(particle) >= keep:
                 word = word[: -len(particle)]
                 break
         else:
@@ -79,6 +121,24 @@ def stem(word: str) -> str:
     for ending in _ENDINGS:
         if word.endswith(ending) and len(word) - len(ending) >= 2:
             return word[: -len(ending)]
+    word = _short_predicate(word)
+    if word == "않":
+        return "안"  # "마시지 않는다" and "안 마셔" both say no
+    if word in ("했", "한", "할", "함", "합"):
+        return "하"
+    return _unfuse(word)
+
+
+def stem(word: str) -> str:
+    word = unicodedata.normalize("NFC", word)
+    if _HANGUL.match(word):
+        return _hangul_stem(word)
+    mixed = _MIXED.match(word)
+    if mixed is not None:  # "10시에" → "10시", "pr은" → "pr": one particle off the Korean end
+        head, tail = mixed.group("head"), mixed.group("tail")
+        for particle in _PARTICLES:
+            if tail.endswith(particle):
+                return head + tail[: -len(particle)]
     return word
 
 

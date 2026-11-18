@@ -35,8 +35,10 @@ from bio_ce.control_store import ControlStore
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.inbox import discard_inbox_items
 from bio_ce.memory_policy import (
+    CONTAINED_MIN_CHARS,
     DUPLICATE_THRESHOLD,
     FILE_CONTENT_LIMIT,
+    comparable,
     detect_injection,
     detect_secrets,
     normalize,
@@ -680,20 +682,26 @@ class ImportPlanner:
 
 def _score(left: str, right: str) -> float:
     """The same value as memory_policy.similarity at or above CONFLICT_LOW; 0.0 below it (cheap upper bounds first)."""
-    a, b = normalize(left), normalize(right)
-    if not a or not b:
-        return 0.0
-    if a == b:
-        return 1.0
-    matcher = SequenceMatcher(None, a, b, autojunk=False)
-    if matcher.real_quick_ratio() < CONFLICT_LOW or matcher.quick_ratio() < CONFLICT_LOW:
-        return 0.0
-    return matcher.ratio()
+    best = 0.0
+    for a, b in ((normalize(left), normalize(right)), (comparable(left), comparable(right))):
+        if not a or not b:
+            continue
+        if a == b:
+            return 1.0
+        matcher = SequenceMatcher(None, a, b, autojunk=False)
+        if matcher.real_quick_ratio() < CONFLICT_LOW or matcher.quick_ratio() < CONFLICT_LOW:
+            continue
+        best = max(best, matcher.ratio())
+    return best
 
 
 def _contained(content: str, revision) -> bool:
     left, right = normalize(content), normalize(f"{revision.title}\n{revision.content or ''}")
-    return bool(left) and len(left) >= 12 and (left in right or (len(right) >= 12 and right in left))
+    if bool(left) and len(left) >= 12 and (left in right or (len(right) >= 12 and right in left)):
+        return True
+    # By Korean stems too ("나 주말에 자전거 타" in "사용자는 주말에 자전거를 탄다"), as memory_policy.said_inside.
+    a, b = comparable(content), comparable(f"{revision.title}\n{revision.content or ''}")
+    return len(a) >= CONTAINED_MIN_CHARS and (a in b or (len(b) >= CONTAINED_MIN_CHARS and b in a))
 
 
 def _word_set(text: str) -> set[str]:
@@ -711,8 +719,8 @@ _STOP = {"the", "and", "for", "with", "that", "this", "user", "users", "uses", "
 
 
 def _shares_keyword(content: str, revision) -> bool:
-    mine = {word for word in _WORD.findall(normalize(content)) if word not in _STOP}
-    theirs = {word for word in _WORD.findall(normalize(f"{revision.title} {revision.content or ''}"))
+    mine = {word for word in _WORD.findall(comparable(content)) if word not in _STOP}
+    theirs = {word for word in _WORD.findall(comparable(f"{revision.title} {revision.content or ''}"))
               if word not in _STOP}
     return bool(mine & theirs)
 

@@ -54,7 +54,7 @@ from bio_ce.inbox import (
     kept_to_erase,
     run_expiry,
 )
-from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
+from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, said_inside, similarity
 from bio_ce.storage.sqlite_store import RetractedMemory, SQLiteMemoryStore
 from bio_ce.ui.app import BIOCEDesktop
 from bio_ce.ui.dialogs import ask_privacy_consent
@@ -282,7 +282,7 @@ class DesktopMemoryService:
         for hit in self._store.search(self.scope, candidate[:4000], limit=5):
             revision = self._store.read(self.scope, hit.memory_id)
             text = f"{revision.title}\n{revision.content or ''}"
-            if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
+            if similarity(candidate, text) >= DUPLICATE_THRESHOLD or said_inside(content, text):
                 return revision
         return None
 
