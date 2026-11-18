@@ -534,7 +534,7 @@ class RandomOps:
         got = (rev.title, rev.content, rev.source.source_type, rev.source.source_ref,
                norm_meta(rev.source.metadata, drop=drop))
         want = (earlier.title, earlier.content, earlier.source.source_type, earlier.source.source_ref,
-                norm_meta(earlier.source.metadata))
+                norm_meta(earlier.source.metadata, drop=drop))  # the earlier one may carry an older undo's mark
         if got != want:
             self.fail(f"undo of suggestion {record['proposal']} gave back {got}, not {want}")
         if "kept" not in earlier.source.metadata and "kept" in rev.source.metadata:
