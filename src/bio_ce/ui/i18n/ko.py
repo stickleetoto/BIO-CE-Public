@@ -1451,6 +1451,7 @@ STRINGS: dict[str, object] = {
     "svc.store.changed": "읽는 동안 기억이 바뀌었습니다. 다시 요청하세요",
     "svc.store.query": "검색어는 8192자 이하의 글이어야 합니다",
     "svc.store.readonly": "기억 저장소가 읽기 전용으로 열려 있습니다",
+    "svc.copy.budget": "분량은 1자 이상이거나 전부여야 합니다",
     "svc.model.empty": "{field}: 비어 있으면 안 됩니다",
     "svc.model.too_long": "{field}: {limit}자를 넘습니다",
     "svc.model.control_character": "{field}: 제어 문자가 들어 있습니다",
