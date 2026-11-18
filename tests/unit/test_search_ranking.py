@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from bio_ce.core.models import MemoryScope, SourceProvenance
-from bio_ce.korean import stem
+from bio_ce.korean import search_prefixes, stem
 from bio_ce.retrieval.fts5 import query_terms
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -28,6 +28,11 @@ class KoreanStemTests(unittest.TestCase):
     def test_short_words_and_other_scripts_stay(self):
         for word in ("회의", "바다", "자전거", "monitor", "3시", "D2Coding", "한강"):
             self.assertEqual(stem(word), word)
+
+    def test_search_never_uses_a_stem_that_changed_a_syllable_or_got_too_short(self):
+        for word, expected in (("영어", ("영어",)), ("가을에", ("가을",)), ("사과를", ("사과",)), ("마셔", ("마셔",)),
+                               ("선호한다", ("선호", "선호한다")), ("자전거를", ("자전거",)), ("monitor", ())):
+            self.assertEqual(search_prefixes(word), expected, word)
 
     def test_the_same_word_gets_the_same_stem(self):
         self.assertEqual(stem("고양이"), stem("고양이를"))

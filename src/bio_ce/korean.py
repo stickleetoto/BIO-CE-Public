@@ -16,6 +16,7 @@ the same way in two texts.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 import unicodedata
 
@@ -102,6 +103,32 @@ def _short_predicate(word: str) -> str:
     return word
 
 
+def search_prefixes(word: str) -> tuple[str, ...]:
+    """Prefixes to search ``word`` by: its stem and the word without its particles, when either is a plain prefix
+    of the word as typed and two syllables or more ("자전거를" → "자전거", "선호한다" → "선호"); otherwise the word
+    itself ("영어" → "영어", which finds "영어로"). Never a stem whose last syllable was changed ("마셔" → "마시",
+    "사과" → "사고"): those would find other words."""
+    word = unicodedata.normalize("NFC", word)
+    if not _HANGUL.match(word):
+        return ()
+    found = []
+    for base in (stem(word), _particles_off(word)):
+        if len(base) >= 2 and word.startswith(base) and base not in found:
+            found.append(base)
+    return tuple(found) or ((word,) if len(word) >= 2 else ())
+
+
+def _particles_off(word: str) -> str:
+    for _ in range(2):
+        for particle in _PARTICLES:
+            if word.endswith(particle) and len(word) - len(particle) >= 2:
+                word = word[: -len(particle)]
+                break
+        else:
+            break
+    return word
+
+
 def _hangul_stem(word: str) -> str:
     match = _HA.match(word)
     if match is not None:
@@ -129,6 +156,7 @@ def _hangul_stem(word: str) -> str:
     return _unfuse(word)
 
 
+@lru_cache(maxsize=65536)
 def stem(word: str) -> str:
     word = unicodedata.normalize("NFC", word)
     if _HANGUL.match(word):
@@ -146,4 +174,4 @@ def stem(word: str) -> str:
 SUBJECTS = frozenset({"사용자", "나", "내", "내가", "저", "제", "제가", "저는", "나는", "우리", "우리는", "저희", "팀은"})
 
 
-__all__ = ["SUBJECTS", "stem"]
+__all__ = ["SUBJECTS", "search_prefixes", "stem"]

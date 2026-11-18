@@ -22,7 +22,7 @@ import sqlite3
 import json
 
 from bio_ce.core.models import MemoryScope, SearchHit, SourceProvenance
-from bio_ce.korean import stem
+from bio_ce.korean import search_prefixes, stem
 
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
@@ -44,10 +44,10 @@ def query_terms(query: str) -> tuple[str, ...]:
         if not PREFIX_MATCH:
             continue
         if _HANGUL.match(word):
+            for prefix in search_prefixes(word):
+                terms.setdefault(f'"{prefix}"*')
             base = stem(word)
-            if len(base) >= 2:
-                terms.setdefault(f'"{base}"*')
-            elif base != word:
+            if len(base) < 2 and base != word:  # a one-syllable verb stem ("탄다" → "타") as a whole word
                 terms.setdefault(f'"{base}"')
         elif word.isascii() and word.isalpha() and len(word) >= 4:
             base = word[:-1] if len(word) >= 5 and word.endswith("s") and not word.endswith("ss") else word

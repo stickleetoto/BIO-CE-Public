@@ -689,7 +689,8 @@ def _score(left: str, right: str) -> float:
         if a == b:
             return 1.0
         matcher = SequenceMatcher(None, a, b, autojunk=False)
-        if matcher.real_quick_ratio() < CONFLICT_LOW or matcher.quick_ratio() < CONFLICT_LOW:
+        bound = max(CONFLICT_LOW, best)
+        if matcher.real_quick_ratio() < bound or matcher.quick_ratio() < bound:
             continue
         best = max(best, matcher.ratio())
     return best

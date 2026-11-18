@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import lru_cache
 import math
 import re
 import unicodedata
@@ -229,11 +230,16 @@ KOREAN_FORMS = True
 
 def comparable(text: str) -> str:
     """``normalize(text)`` with each Korean word cut to its stem and the subject words ("사용자는", "나") left out."""
-    words = normalize(text).split()
     if not KOREAN_FORMS:
-        return " ".join(words)
+        return normalize(text)
+    return _stem_form(text)
+
+
+@lru_cache(maxsize=8192)
+def _stem_form(text: str) -> str:
+    # Cached: the import preview and the suggestion finder compare the same memory texts with many lines.
     kept = []
-    for word in words:
+    for word in normalize(text).split():
         base = stem(word)
         if word not in SUBJECTS and base not in SUBJECTS:
             kept.append(base)
@@ -270,7 +276,15 @@ def similarity(left: str, right: str) -> float:
     plain = _ratio(normalize(left), normalize(right))
     if not KOREAN_FORMS or plain == 1.0:
         return plain
-    return max(plain, _ratio(comparable(left), comparable(right)))
+    a, b = comparable(left), comparable(right)
+    if not a or not b:
+        return plain
+    if a == b:
+        return 1.0
+    matcher = SequenceMatcher(None, a, b, autojunk=False)
+    if matcher.real_quick_ratio() <= plain or matcher.quick_ratio() <= plain:  # upper bounds: can't beat plain
+        return plain
+    return max(plain, matcher.ratio())
 
 
 def decide_create(

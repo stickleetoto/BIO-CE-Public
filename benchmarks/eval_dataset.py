@@ -99,6 +99,11 @@ _CORE: tuple[tuple[str, str, str, str, str], ...] = (
     ("k_diet", "식단", "사용자는 저녁에는 탄수화물을 줄인다.", MID, "ko"),
     ("k_mentor", "멘토링", "매달 첫째 주 수요일에 신입 멘토링을 한다.", MID, "ko"),
     ("k_hospital", "건강검진", "사용자는 매년 10월에 건강검진을 받는다.", MID, "ko"),
+    # Two-syllable nouns a stemmer could cut wrongly ("영어" → "영", "가을" → "가", "사과" → "사고"; night 2026-11-19)
+    ("k_english", "회의 자막", "사용자는 영어로 하는 회의에서 자막을 켠다.", MID, "ko"),
+    ("k_autumn", "단풍", "사용자는 가을에 단풍 구경을 간다.", MID, "ko"),
+    ("k_apple", "아침 과일", "사용자는 아침마다 사과를 하나 먹는다.", MID, "ko"),
+    ("k_village", "할머니 댁", "할머니 댁은 바닷가 마을에 있다.", MID, "ko"),
     # Korean, casual (how people type to an AI)
     ("b_bike_sat", "토요일 자전거", "나 토요일마다 자전거 타", MID, "banmal"),
     ("b_vim", "vim", "나 vim 단축키 쓰는 거 좋아해", MID, "banmal"),
@@ -259,6 +264,10 @@ _QUERIES: tuple[tuple[str, tuple[str, ...], str, str, str], ...] = (
     ("강아지", ("b_dog",), "keywords", "ko", ""),
     ("이모지", ("b_emoji",), "keywords", "ko", ""),
     ("반말", ("b_speech",), "keywords", "ko", ""),
+    ("영어", ("k_english",), "keywords", "ko", ""),
+    ("가을에 어디 갈까", ("k_autumn",), "prompt", "ko", ""),
+    ("사과 먹어도 돼?", ("k_apple",), "prompt", "ko", ""),
+    ("할머니 마을", ("k_village",), "keywords", "ko", ""),
     # English keywords and messages
     ("weekend bike ride", ("e_bike",), "keywords", "en", ""),
     ("user time zone", ("e_tz",), "keywords", "en", ""),
