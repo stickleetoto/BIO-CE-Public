@@ -158,7 +158,7 @@ class SQLiteMemoryStore:
                 -- more). user_version stays 1: an older BIO CE checks only the version and the tables, never
                 -- drops it, and SQLite keeps it up to date whatever version writes (rollback, then upgrade again).
                 CREATE INDEX IF NOT EXISTS memories_scope_updated
-                    ON memories(project, namespace, updated_at DESC, memory_id);
+                    ON memories(project, namespace, updated_at DESC, memory_id, current_revision_id);
 
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
                     memory_id UNINDEXED,
