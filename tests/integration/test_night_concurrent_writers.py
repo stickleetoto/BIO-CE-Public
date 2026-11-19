@@ -514,7 +514,8 @@ class ConcurrentWritersTests(unittest.TestCase):
     # that message, and the stored memory has no audit entry. Steps: Auto memory on (curated), another connection
     # holds BEGIN IMMEDIATE on control.sqlite3 for 7 s, one create over stdio. Expected by this test: an error means
     # the marker is not in memories.sqlite3. Not fixed here (tests only); see the night report.
-    @unittest.expectedFailure
+    # DAY 2026-11-19 item A: fixed. The writer takes the control write lock (ControlStore.held_write) before the
+    # memories write, so this now passes; expectedFailure removed.
     def test_an_error_that_says_nothing_was_changed_means_nothing_was_stored(self):
         from mcp import Client, stdio_client
 
