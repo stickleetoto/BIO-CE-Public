@@ -153,6 +153,13 @@ class SQLiteMemoryStore:
                 CREATE INDEX IF NOT EXISTS revisions_memory_order
                     ON revisions(memory_id, revision_number);
 
+                -- v0.4.5 (owner approval 2026-11-19), added only: a space's list in its own order and its counts
+                -- read that space's rows, not every memory (100,000 memories: the memory screen took 4.6 s and
+                -- more). user_version stays 1: an older BIO CE checks only the version and the tables, never
+                -- drops it, and SQLite keeps it up to date whatever version writes (rollback, then upgrade again).
+                CREATE INDEX IF NOT EXISTS memories_scope_updated
+                    ON memories(project, namespace, updated_at DESC, memory_id);
+
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
                     memory_id UNINDEXED,
                     revision_id UNINDEXED,
