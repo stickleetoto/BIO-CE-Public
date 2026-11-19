@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bio_ce.context_copy import ITEM_LIMIT, NORMAL, SHORT, build_copy_text
+from bio_ce.context_copy import CUT_MARKS, ITEM_SHARE, NORMAL, SHORT, build_copy_text, cut_at_sentence, item_limit
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import SourceProvenance
 from bio_ce.spaces import PERSONAL_SPACE
@@ -71,14 +71,72 @@ class ContextCopyTests(unittest.TestCase):
         self.assertEqual((everything.included, everything.left_out_budget), (60, 0))
         self.assertTrue(build_copy_text(self.store, [self.general], now=NOW).text.startswith("아래는 사용자가"))
 
-    def test_one_long_memory_cannot_use_up_the_budget(self):
-        self.add(self.general, "Long", "word " * 2_000, 2)
+    # Owner 2026-11-19 (D table row 3): not a fixed 600 characters but 40% of the budget, cut only at a sentence
+    # end, and the cut memory says so. (Replaces the night's 600-character test; the rule itself changed.)
+    def test_one_long_memory_takes_at_most_40_percent_cut_at_a_sentence_end(self):
+        long_text = " ".join(f"The user tried option {n} for the build today." for n in range(80))
+        self.add(self.general, "Long", long_text, 2)
+        self.add(self.general, "Short", "The user prefers short answers.", 1)
+        for budget in (SHORT, NORMAL, 1_000):
+            with self.subTest(budget=budget):
+                copy = build_copy_text(self.store, [self.general], budget=budget, language="en", now=NOW)
+                long_line = next(line for line in copy.text.splitlines() if line.startswith("- Long"))
+                self.assertLessEqual(len(long_line), int(budget * ITEM_SHARE))
+                self.assertGreater(len(long_line), int(budget * ITEM_SHARE) - 60, "it uses the room it has")
+                mark = CUT_MARKS["en"]
+                self.assertTrue(long_line.endswith(mark), long_line)
+                kept = long_line[len("- Long: "):-len(mark)]
+                self.assertTrue(long_text.startswith(kept), "the kept part is the memory's own beginning")
+                self.assertTrue(kept.endswith("today."), "never cut inside a sentence")
+                self.assertEqual(copy.cut, 1)
+                self.assertIn("short answers", copy.text)
+                self.assertLessEqual(len(copy.text), budget)
+
+    def test_a_korean_cut_ends_at_a_sentence_and_says_so_in_korean(self):
+        self.add(self.general, "회의", " ".join(f"{n}번째 회의에서 배포 일정을 금요일로 정했다." for n in range(60)), 2)
+        copy = build_copy_text(self.store, [self.general], budget=SHORT, now=NOW)
+        line = next(line for line in copy.text.splitlines() if line.startswith("- 회의"))
+        self.assertTrue(line.endswith("정했다.…(뒷부분 생략, 앱에서 확인)"), line)
+        self.assertLessEqual(len(line), item_limit(SHORT))
+
+    def test_a_memory_whose_first_sentence_is_too_long_is_left_out_and_counted(self):
+        self.add(self.general, "Long", "word " * 2_000, 2)  # no sentence end anywhere: it can't be cut
         self.add(self.general, "Short", "The user prefers short answers.", 1)
         copy = build_copy_text(self.store, [self.general], budget=SHORT, language="en", now=NOW)
-        long_line = next(line for line in copy.text.splitlines() if line.startswith("- Long"))
-        self.assertEqual(len(long_line), len("- ") + ITEM_LIMIT)
-        self.assertTrue(long_line.endswith("…"))
+        self.assertNotIn("word word", copy.text)
+        self.assertEqual((copy.included, copy.left_out_budget, copy.cut), (1, 1, 0))
         self.assertIn("short answers", copy.text)
+
+    def test_everything_cuts_nothing(self):
+        long_text = " ".join(f"The user tried option {n} for the build today." for n in range(80))
+        self.add(self.general, "Long", long_text, 2)
+        copy = build_copy_text(self.store, [self.general], budget=None, language="en", now=NOW)
+        self.assertIn(long_text, copy.text)
+        self.assertEqual(copy.cut, 0)
+        self.assertIsNone(item_limit(None))
+
+    def test_budget_and_validity_are_one_left_out_number(self):
+        """D table rows 2 and 5: the screen shows one "n개 제외(분량·유효 기간)"; secrets stay apart."""
+        for index in range(30):
+            self.add(self.general, f"Fact {index}", f"The user noted fact number {index} for the test.", 20)
+        self.add(self.general, "Expired", "No longer true.", 5, valid_until="2026-11-10T00:00:00Z")
+        self.add(self.general, "Later", "Not true yet.", 6, valid_from="2026-12-01T00:00:00Z")
+        self.add(self.general, "Server", "password = test-only-9!x for the lab box", 7)
+        copy = build_copy_text(self.store, [self.general], budget=600, language="en", now=NOW)
+        self.assertEqual(copy.left_out_period, 2)
+        self.assertGreater(copy.left_out_budget, 0)
+        self.assertEqual(copy.left_out, copy.left_out_budget + copy.left_out_period)
+        self.assertEqual(copy.left_out_secret, 1)
+        self.assertEqual(copy.included + copy.left_out + copy.left_out_secret, 33)  # every memory accounted for
+
+    def test_cut_at_sentence_never_returns_more_than_the_limit(self):
+        mark = CUT_MARKS["ko"]
+        for limit in range(len(mark), 200, 7):
+            cut = cut_at_sentence("가나다. 라마바사. 아자차카타파하! 끝?", limit, mark)
+            if cut is not None:
+                self.assertLessEqual(len(cut), limit)
+                self.assertTrue(cut.endswith(mark))
+        self.assertIsNone(cut_at_sentence("문장 끝이 없는 긴 글", 10, mark))
 
     def test_a_memory_with_a_secret_is_left_out_and_counted(self):
         self.add(self.general, "Server", "password = test-only-9!x for the lab box", 2)
