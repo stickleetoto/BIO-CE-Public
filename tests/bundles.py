@@ -43,6 +43,13 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_mcp_server_lifetime.py": ("restore",),
     # Undo never overwrites a memory that changed meanwhile
     "tests/integration/test_inbox_move_undo.py": None,
+    # Nothing is saved twice and nothing is lost when an import or an approval is done again (owner, 2026-11-19;
+    # performance tests stay out)
+    "tests/integration/test_day_rerun_after_crash.py": ("saves_every_entry_once",),  # B: importing again
+    "tests/integration/test_day_review_rerun.py": ("again_after_a_crash",),  # approving again
+    "tests/integration/test_day_import_fuzz.py": None,  # E: broken files: no loss, explicit errors
+    "tests/integration/test_import_control_chars.py": None,  # E: control characters kept visible and counted
+    "tests/unit/test_unicode_forms.py": None,  # F: NFC/NFD/full-width give one search and duplicate answer
     # Tests can't reach real user data (the sandbox and its guard)
     "tests/unit/test_test_sandbox.py": None,
 }
