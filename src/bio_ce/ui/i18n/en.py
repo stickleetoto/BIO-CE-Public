@@ -1145,9 +1145,9 @@ STRINGS: dict[str, object] = {
                            "left out of \"Confirm dates\" unless you choose them yourself.",
     "import.show_unreadable": {"one": "Show {count:,} line BIO CE couldn't read",
                                "other": "Show {count:,} lines BIO CE couldn't read"},
-    "import.replaced_controls": {"one": "{count:,} invisible control character became a space. Line breaks and tabs "
+    "import.replaced_controls": {"one": "{count:,} invisible control character became a blank. Line breaks and tabs "
                                         "stay as they are.",
-                                 "other": "{count:,} invisible control characters became spaces. Line breaks and "
+                                 "other": "{count:,} invisible control characters became blanks. Line breaks and "
                                           "tabs stay as they are."},
     "import.detail.existing": "Existing memory: “{title}”",
     "import.detail.mentions": "Mentions {project}: move it to that project space?",

@@ -83,7 +83,7 @@ class ControlCharacterImportTests(unittest.TestCase):
         self.assertEqual(self.page.preview.summary()["replaced"], 6)
         self.assertTrue(self.page.replaced_note.winfo_manager())
         self.assertEqual(self.page.replaced_note.cget("text"),
-                         "6 invisible control characters became spaces. Line breaks and tabs stay as they are.")
+                         "6 invisible control characters became blanks. Line breaks and tabs stay as they are.")
         shown = [item.content for item in self.page.preview.items]
         spaces = (*self.control.spaces(), PERSONAL_SPACE)
         self.service.import_service(self.control, spaces).commit(self.page.preview)
