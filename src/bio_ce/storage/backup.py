@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import time
 from urllib.parse import quote
 
 
@@ -104,15 +105,18 @@ def create_backup(source: str | Path, destination: str | Path, *, control: str |
         if temporary_pair is not None:
             _copy_control_snapshot(control_path, temporary_pair, memory_sha256=file_sha256(temporary),
                                    app_version=app_version)
-        _place(temporary, destination_path)
-        placed = destination_path
-        if temporary_pair is not None:
+        # The control file goes in first and the memory file last (DAY 2026-11-19 item B): BIO CE lists a backup
+        # by its memory file, so a crash between the two renames leaves a control file nobody lists (removed by
+        # clean_backup_leftovers), never a memory file that looks like a whole backup without its pair.
+        if temporary_pair is not None and pair is not None:
             _place(temporary_pair, pair)
+            placed = pair
+        _place(temporary, destination_path)
         placed = None
         return destination_path
     finally:
         if placed is not None:
-            placed.unlink(missing_ok=True)  # the pair failed: do not leave half a backup behind
+            placed.unlink(missing_ok=True)  # the memory file failed: do not leave half a backup behind
         for path in (temporary, temporary_pair):
             if path is not None:
                 path.unlink(missing_ok=True)
@@ -261,6 +265,43 @@ def prune_automatic_backups(folder: str | Path, keep: int, *,
     return removed, failed
 
 
+LEFTOVER_AGE_SECONDS = 15 * 60
+
+
+def clean_backup_leftovers(folder: str | Path, *, older_than: float = LEFTOVER_AGE_SECONDS,
+                           now: float | None = None) -> int:
+    """Remove what a backup stopped by a crash left in BIO CE's own backups folder (DAY 2026-11-19 item B).
+
+    That is the temporary copies (``.bio-ce-backup-*.sqlite3``, whole copies of the memories or control file, and
+    their journal files) and an automatic pair's control file whose memory file never arrived. Only files older
+    than ``older_than`` seconds, so a backup still being made is never touched; each is overwritten with zeros like
+    a pruned backup. A memory backup file, or a control file that has its memory file, is never removed here.
+    Returns how many files were removed; a file that can't be removed is left for next time (never raises).
+    """
+    directory = Path(folder)
+    if not directory.is_dir():
+        return 0
+    limit = (time.time() if now is None else now) - older_than
+    removed = 0
+    for path in directory.iterdir():
+        name = path.name
+        lone_pair = (name.endswith(PAIR_SUFFIX)
+                     and _AUTOMATIC_NAME.match(name[:-len(PAIR_SUFFIX)] + ".sqlite3") is not None
+                     and not path.with_name(name[:-len(PAIR_SUFFIX)] + ".sqlite3").exists())
+        temporary = name.startswith(".bio-ce-backup-") and (
+            name.endswith(".sqlite3") or name.endswith((".sqlite3-wal", ".sqlite3-shm", ".sqlite3-journal")))
+        if not (lone_pair or temporary):
+            continue
+        try:
+            if not path.is_file() or path.stat().st_mtime > limit:
+                continue
+            remove_backup_file(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def remove_backup_file(path: str | Path) -> None:
     """Overwrite a backup file with zeros, flush it to the drive, then delete it (as far as the app can: on an SSD
     the zeros may not reach the original blocks)."""
@@ -347,6 +388,7 @@ __all__ = [
     "PAIR_MISSING",
     "PAIR_SUFFIX",
     "check_pair",
+    "clean_backup_leftovers",
     "file_sha256",
     "pair_path",
     "BackupConflictError",

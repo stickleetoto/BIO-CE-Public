@@ -380,7 +380,8 @@ class ImportKillTests(_KillHarness):
     # NIGHT 2026-11-19 DATA LOSS REPRO: not a loss, a half-written import. A kill after a chunk is committed in
     # memories.sqlite3 and before its ids reach the batch row in control.sqlite3 leaves 100 inbox items that carry
     # the batch id but that the batch row does not name: "Undo import" removes the rest and leaves these 100.
-    @unittest.expectedFailure
+    # DAY 2026-11-19 item B: fixed (ImportService._reconciled finds them by the batch id in their source);
+    # expectedFailure removed.
     def test_kill_between_a_chunk_and_its_batch_row_leaves_unnamed_items(self):
         db = self.fresh()
         hook = ("bio_ce.storage.sqlite_store:SQLiteMemoryStore", "add_many", "after", 2)
@@ -490,7 +491,8 @@ class MergeKillTests(_KillHarness):
     # to the merged text and before the others move aside (or before the suggestion is marked approved) leaves the
     # suggestion unapproved: startup marks it stale, so it can't be undone, while the merge is half applied (the
     # merged text and the originals side by side in the inbox, or the originals aside with no undo).
-    @unittest.expectedFailure
+    # DAY 2026-11-19 item B: fixed (approve's revise and move are one memories transaction, store.together(); a
+    # result left without its status is marked approved by mark_stale); expectedFailure removed.
     def test_kill_inside_an_approval_leaves_a_half_merge(self):
         found = []
         for name in ("revise", "move"):
@@ -568,7 +570,8 @@ class BackupKillTests(_KillHarness):
     # NIGHT 2026-11-19 DATA LOSS REPRO: not a loss, half a backup. A kill after the memory file is renamed into
     # place and before its control file is leaves X.sqlite3 without X.control.sqlite3 in the backups folder, named
     # like a complete automatic backup (create_backup's cleanup of "half a backup" runs only on an exception).
-    @unittest.expectedFailure
+    # DAY 2026-11-19 item B: fixed (the control file is placed first, the memory file last; a lone control file is
+    # not listed as a backup and clean_backup_leftovers removes it); expectedFailure removed.
     def test_kill_between_the_two_files_of_a_pair_leaves_half_a_backup(self):
         db = self.fresh()
         hook = ("bio_ce.storage.backup", "_place", "after", 1)

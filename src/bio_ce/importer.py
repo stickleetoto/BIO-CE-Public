@@ -779,7 +779,7 @@ class ImportService:
             self.control.create_import_batch(batch_id, source=preview.source,
                                              default_space_id=chosen[0].destination or "",
                                              created_at=imported_at)
-        batch = self.control.import_batch(batch_id)
+        batch = self._reconciled(batch_id)
         imported_at = batch["created_at"]
         saved: dict[int, str] = {int(k): v for k, v in batch["memory_ids"]}
         reviewed: dict[int, int] = {int(k): int(v) for k, v in batch["review_ids"]}
@@ -838,6 +838,7 @@ class ImportService:
         batch = self.control.import_batch(batch_id)
         if batch["status"] == "undone":
             raise ImportRejected("This import was already undone.")
+        batch = self._reconciled(batch_id)
         ids = [memory_id for _key, memory_id in batch["memory_ids"]]
         # Also its items a suggestion or a move kept aside: undoing the import deletes what it brought in.
         where = {memory_id: MemoryScope(project, namespace)
@@ -864,6 +865,25 @@ class ImportService:
                             detail={"batch_id": batch_id, "removed": removed, "kept": kept,
                                     "reviews_closed": closed})
         return {"removed": removed, "kept": kept, "reviews_closed": closed}
+
+    def _reconciled(self, batch_id: str) -> dict[str, Any]:
+        """The batch row, with any saved items it does not name added to it (DAY 2026-11-19 item B).
+
+        Each chunk commits in memories.sqlite3 before its ids reach the batch row in control.sqlite3. A crash in
+        between leaves items that carry this batch id in their source but that the row does not name: without
+        this, a retry saved them again (duplicates) and an undo left them behind. Running it twice changes nothing.
+        """
+        batch = self.control.import_batch(batch_id)
+        named = {int(k): v for k, v in batch["memory_ids"]}
+        known = set(named.values())
+        missing = [(line, memory_id) for memory_id, line in self.store.imported_with(batch_id)
+                   if memory_id not in known and line is not None and line not in named]
+        if not missing:
+            return batch
+        for line, memory_id in missing:
+            named[line] = memory_id
+        self.control.update_import_batch(batch_id, memory_ids=sorted(named.items()))
+        return self.control.import_batch(batch_id)
 
 
 __all__ = [

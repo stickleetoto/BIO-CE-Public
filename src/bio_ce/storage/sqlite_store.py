@@ -79,6 +79,7 @@ class SQLiteMemoryStore:
         else:
             database_uri = self.path
         self._lock = threading.RLock()
+        self._together = 0
         self._closed = False
         self._connection = sqlite3.connect(
             database_uri,
@@ -666,6 +667,29 @@ class SQLiteMemoryStore:
                 (scope.project, scope.namespace)).fetchall()
         return {str(row[0]): str(row[1]) for row in rows}
 
+    def imported_with(self, batch_id: str) -> list[tuple[str, int | None]]:
+        """(memory_id, line_no) of every memory whose first revision an import batch saved (read only).
+
+        The batch row in control.sqlite3 is written after each chunk commits here, so a crash in between leaves
+        items that carry the batch id but that the row does not name; this finds them from the saved source.
+        """
+        with self._read_transaction():
+            rows = self._connection.execute(
+                """SELECT r.memory_id, r.source_metadata_json FROM revisions AS r
+                   JOIN memories AS m ON m.memory_id = r.memory_id
+                   WHERE r.revision_number = 1 AND r.source_metadata_json LIKE ?""",
+                (f'%"batch_id":"{batch_id}"%',)).fetchall()  # SourceProvenance.to_json: compact separators
+        found = []
+        for memory_id, metadata in rows:
+            try:
+                data = json.loads(metadata)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get("batch_id") == batch_id:
+                line = data.get("line_no")
+                found.append((str(memory_id), int(line) if isinstance(line, int) else None))
+        return found
+
     def inventory(self) -> list[tuple[str, str, str]]:
         """Every memory's (memory_id, project, namespace), for restore bookkeeping."""
         with self._read_transaction():
@@ -742,11 +766,28 @@ class SQLiteMemoryStore:
         self.close()
 
     @contextmanager
+    def together(self) -> Iterator[None]:
+        """Several changes as one transaction: all of them are committed, or none (DAY 2026-11-19 item B).
+
+        Writes and reads inside the block join it. An exception rolls back every change made inside it; so does
+        a crash before the block ends, since nothing is committed until then.
+        """
+        with self._write_transaction():
+            self._together = getattr(self, "_together", 0) + 1
+            try:
+                yield
+            finally:
+                self._together -= 1
+
+    @contextmanager
     def _write_transaction(self) -> Iterator[None]:
         with self._lock:
             self._ensure_open()
             if self.read_only:
                 raise PermissionError("memory store was opened read-only")
+            if getattr(self, "_together", 0):
+                yield  # part of an outer together(): it commits or rolls back
+                return
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -760,6 +801,9 @@ class SQLiteMemoryStore:
     def _read_transaction(self) -> Iterator[None]:
         with self._lock:
             self._ensure_open()
+            if getattr(self, "_together", 0):
+                yield  # reads inside together() see its own uncommitted changes
+                return
             self._connection.execute("BEGIN")
             try:
                 yield

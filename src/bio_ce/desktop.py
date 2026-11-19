@@ -37,6 +37,7 @@ from bio_ce.storage.backup import (
     PAIR_MATCHED,
     BackupConflictError,
     check_pair,
+    clean_backup_leftovers,
     create_backup,
     prune_automatic_backups,
     remove_sqlite_sidecars,
@@ -434,6 +435,7 @@ class DesktopMemoryService:
                 control = owned = ControlStore(control_database_for(self.database))
             keep = control.auto_backup_keep() if control is not None else AUTO_BACKUP_KEEP[0]
             removed, failed = prune_automatic_backups(folder, keep, protect=protect)
+            clean_backup_leftovers(folder)  # what a crashed backup left (temporary copies, a lone control file)
             if (removed or failed) and control is not None:
                 # Counts only: a backup's file name can be personal.
                 control.record(host="bio-ce-desktop", connection_id=None, action="backup-prune",
