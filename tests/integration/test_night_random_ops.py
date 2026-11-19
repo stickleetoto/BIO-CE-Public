@@ -748,7 +748,7 @@ class NightFoundReproTests(unittest.TestCase):
     # erase from M1's last live revision, finds A in the kept area and erases it. A's row is gone, and the Undo of
     # the second move then gives M2 its earlier text back but cannot return A to the inbox (A's text is lost).
     # Found by test_random_operations_keep_every_memory, seed 11 (step 208 of 300 before that path was left out).
-    @unittest.expectedFailure
+    # Fixed in v0.4.4-rc4 (inbox.still_kept_for_others); a passing test since the rebase onto it.
     def test_forgetting_a_retracted_memory_keeps_what_another_memory_kept(self):
         self.service.use_space(self.general.curated)
         item = self.host_saves(self.general, "Ramen", "The user likes miso ramen with extra corn.")
