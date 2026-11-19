@@ -176,6 +176,7 @@ class ImportPage(Page):
         self.summary = WrapLabel(self.result.body, "", font=theme.font("body_strong"), foreground=c.text)
         self.summary.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
         self.date_warning = WrapLabel(self.result.body, "", font=theme.font("body"), foreground=c.warning)
+        self.replaced_note = WrapLabel(self.result.body, "", font=theme.font("body"), foreground=c.text_muted)
         self.notes_box = tk.Frame(self.result.body, background=c.surface_alt, highlightthickness=1,
                                   highlightbackground=c.border)
         tk.Label(self.notes_box, text=t("import.notes_title"), font=theme.font("caption_strong"),
@@ -451,6 +452,11 @@ class ImportPage(Page):
             self.date_warning.pack(fill="x", pady=(theme_px(self, SPACE_XS), 0), after=self.summary)
         else:
             self.date_warning.pack_forget()
+        if summary.get("replaced"):  # control characters made spaces (line breaks and tabs stay)
+            self.replaced_note.configure(text=t("import.replaced_controls", count=summary["replaced"]))
+            self.replaced_note.pack(fill="x", pady=(theme_px(self, SPACE_XS), 0), after=self.summary)
+        else:
+            self.replaced_note.pack_forget()
         self.notes.delete(*self.notes.get_children())
         for number, text in preview.source_notes:
             self.notes.insert("", "end", iid=f"n{number}", values=(number, text))

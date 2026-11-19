@@ -1086,6 +1086,7 @@ STRINGS: dict[str, object] = {
     "import.date_warning": "이 날짜는 말한 날이 아니라 목록을 내보낸 날일 수 있습니다: {dates}. 직접 고르지 않으면 "
                            "\"날짜 확인\"에서 빠집니다.",
     "import.show_unreadable": {"other": "BIO CE가 읽지 못한 줄 {count:,}개 보기"},
+    "import.replaced_controls": {"other": "보이지 않는 제어 문자 {count:,}개를 공백으로 바꿨습니다. 줄바꿈과 탭은 그대로입니다."},
     "import.detail.existing": "있는 기억: “{title}”",
     "import.detail.mentions": "{project}을(를) 언급합니다: 그 프로젝트 공간으로 옮길까요?",
     "import.detail.general": "일반: 연결된 모든 AI 도구가 함께 씀",

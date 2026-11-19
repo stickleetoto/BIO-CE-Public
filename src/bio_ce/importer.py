@@ -157,6 +157,7 @@ class ParsedEntry:
     claimed_date: str | None  # YYYY-MM-DD, or YYYY-MM for a month
     claimed_precision: str | None  # "day" or "month"
     section: str | None
+    replaced: int = 0  # control characters made spaces (owner 2026-11-19: line breaks and tabs stay)
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,15 +320,16 @@ def _entry(raw: dict[str, Any], *, section_at: str | None) -> ParsedEntry:
         content = " ".join([content, *raw["more"]]).strip()
     # DAY 2026-11-19 item E: control characters the store refuses (all below U+0020 but tab; a line has no CR or
     # LF) become spaces here, so the preview shows the text that will be saved. Before, such an entry looked New
-    # and then failed its whole chunk of 100 at saving, stopping the rest of the import.
-    content = _CONTROL.sub(" ", content)
+    # and then failed its whole chunk of 100 at saving, stopping the rest of the import. Owner 2026-11-19: line
+    # breaks and tabs stay, only the other C0 controls change, and the preview says how many did.
+    content, replaced = _CONTROL.subn(" ", content)
     claimed, precision = parse_date(date_text)
     tail = _TAIL.search(content)
     if tail:
         content = content[: tail.start()].rstrip()
         if tail["kind"].casefold() == "claimed":
             claimed, precision = parse_date(tail["date"])
-    return ParsedEntry(raw["line_no"], content.strip(), date_text, claimed, precision, section_at)
+    return ParsedEntry(raw["line_no"], content.strip(), date_text, claimed, precision, section_at, replaced)
 
 
 # Preview ------------------------------------------------------------------------------------------------------
@@ -355,6 +357,7 @@ class PreviewItem:
     match_title: str | None = None
     project_hint: str | None = None
     secret_kinds: tuple[str, ...] = ()
+    replaced: int = 0  # control characters made spaces when it was read (ParsedEntry.replaced)
 
     @property
     def title(self) -> str:
@@ -418,6 +421,7 @@ class ImportPreview:
             "blocked": sum(counts[state] for state in BLOCKED) + counts[BATCH_DUPLICATE],
             "path_review": counts[PATH_REVIEW], "source_notes": len(self.source_notes),
             "unreadable": len(self.unreadable),
+            "replaced": sum(item.replaced for item in self.items),
         }
 
     def selected(self) -> list[PreviewItem]:
@@ -494,7 +498,8 @@ class ImportPlanner:
             raise ValueError("unknown destination space")
         started = time.perf_counter()
         items = [PreviewItem(entry.line_no, entry.content, entry.content, entry.date_text, entry.claimed_date,
-                             entry.claimed_precision, entry.section, destination) for entry in parsed.entries]
+                             entry.claimed_precision, entry.section, destination, replaced=entry.replaced)
+                 for entry in parsed.entries]
         result = ImportPreview(source, items, parsed.source_notes, parsed.unreadable, parsed.encoding)
         self.recompute(result, progress=progress)
         result.same_date_warning = same_date_warning(items)
