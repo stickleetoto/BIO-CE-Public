@@ -153,35 +153,34 @@ class FTS5Retriever:
         """
         term_lists = [search_terms(query) for query in queries]
         pool = min(200, max(limit * 4, 20)) if RECENCY_WEIGHT > 0 else limit
+        # The rows ``search`` may return, by the same conditions as its joins (current revision of a memory in the
+        # scope, an assertion or revision, valid now): memory id -> its current revision id. Read once, so each
+        # phrase is looked up on the index alone (bm25 is the index's own value; a join only decides which rows
+        # count). Text columns are read at the end, only for the rows a query ranks.
+        eligible = {str(memory_id): str(revision_id) for memory_id, revision_id in self._connection.execute(
+            """SELECT m.memory_id, r.revision_id FROM memories AS m
+               JOIN revisions AS r ON r.revision_id = m.current_revision_id
+               WHERE m.project = ? AND m.namespace = ?
+                 AND r.kind IN ('assertion', 'revision')
+                 AND (r.valid_from IS NULL OR r.valid_from <= ?)
+                 AND (r.valid_until IS NULL OR r.valid_until > ?)""",
+            (scope.project, scope.namespace, valid_at, valid_at))}
         parts: dict[str, dict[str, float]] = {}
-        rows_by_id: dict[str, sqlite3.Row] = {}
         for phrase in dict.fromkeys(term for terms in term_lists for term in terms):
             found: dict[str, float] = {}
-            for row in self._connection.execute(
-                    f"""SELECT m.memory_id, r.revision_id, r.title, r.content,
-                              r.source_type, r.source_ref, r.source_metadata_json,
-                              r.recorded_at, r.valid_from, r.valid_until,
-                              bm25(memory_fts, 0.0, 0.0, 0.0, 0.0, {float(TITLE_WEIGHT)!r},
-                                   {float(CONTENT_WEIGHT)!r}) AS raw_score
-                       FROM memory_fts
-                       JOIN memories AS m ON m.memory_id = memory_fts.memory_id
-                       JOIN revisions AS r ON r.revision_id = m.current_revision_id
-                       WHERE memory_fts MATCH ?
-                         AND memory_fts.revision_id = m.current_revision_id
-                         AND m.project = ?
-                         AND m.namespace = ?
-                         AND r.kind IN ('assertion', 'revision')
-                         AND (r.valid_from IS NULL OR r.valid_from <= ?)
-                         AND (r.valid_until IS NULL OR r.valid_until > ?)""",
-                    (phrase, scope.project, scope.namespace, valid_at, valid_at)):
-                memory_id = str(row["memory_id"])
-                found[memory_id] = -float(row["raw_score"])  # bm25 returns -1.0 * the sum: exact to undo
-                rows_by_id.setdefault(memory_id, row)
+            if eligible:
+                for memory_id, revision_id, raw in self._connection.execute(
+                        f"""SELECT memory_id, revision_id,
+                                  bm25(memory_fts, 0.0, 0.0, 0.0, 0.0, {float(TITLE_WEIGHT)!r},
+                                       {float(CONTENT_WEIGHT)!r})
+                           FROM memory_fts WHERE memory_fts MATCH ?""", (phrase,)):
+                    if eligible.get(memory_id) == revision_id:
+                        found[memory_id] = -float(raw)  # bm25 returns -1.0 * the sum: exact to undo
             parts[phrase] = found
-        results: list[tuple[SearchHit, ...]] = []
+        ranked_lists: list[list[tuple[float, str]]] = []
         for terms in term_lists:
             if not terms:
-                results.append(())
+                ranked_lists.append([])
                 continue
             # The first phrase's values as they are: SQLite starts from 0.0, and 0.0 + x is x for every x > 0.
             sums = dict(parts[terms[0]])
@@ -189,7 +188,25 @@ class FTS5Retriever:
                 get = sums.get
                 for memory_id, value in parts[phrase].items():
                     sums[memory_id] = get(memory_id, 0.0) + value
-            ranked = heapq.nsmallest(pool, ((-1.0 * total, memory_id) for memory_id, total in sums.items()))
+            ranked_lists.append(heapq.nsmallest(pool, ((-1.0 * total, memory_id)
+                                                       for memory_id, total in sums.items())))
+        rows_by_id: dict[str, sqlite3.Row] = {}
+        wanted = list(dict.fromkeys(memory_id for ranked in ranked_lists for _raw, memory_id in ranked))
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start:start + 500]
+            marks = ", ".join("?" for _ in chunk)
+            for row in self._connection.execute(
+                    f"""SELECT m.memory_id, r.revision_id, r.title, r.content,
+                              r.source_type, r.source_ref, r.source_metadata_json,
+                              r.recorded_at, r.valid_from, r.valid_until
+                       FROM memories AS m JOIN revisions AS r ON r.revision_id = m.current_revision_id
+                       WHERE m.memory_id IN ({marks})""", chunk):
+                rows_by_id[str(row["memory_id"])] = row
+        results: list[tuple[SearchHit, ...]] = []
+        for ranked in ranked_lists:
+            if not ranked:
+                results.append(())
+                continue
             results.append(_hits([rows_by_id[memory_id] for _raw, memory_id in ranked],
                                  [raw for raw, _memory_id in ranked], limit=limit, valid_at=valid_at))
         return results
