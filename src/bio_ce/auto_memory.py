@@ -34,6 +34,7 @@ from bio_ce.core.models import (
     MemoryScope,
     RevisionConflictError,
     SourceProvenance,
+    validate_revision_id,
 )
 from bio_ce.memory_policy import (
     DUPLICATE,
@@ -154,6 +155,8 @@ class AutoMemoryWriter:
         reason: str = "",
     ) -> dict[str, Any]:
         host = self._authorize_write()
+        # DAY 2026-11-19 item G: a malformed id is an invalid request, not "the memory changed since it was read".
+        validate_revision_id(expected_revision_id)
         prepared = prepare_text(title, content, profile=os.environ.get("USERPROFILE"))
         if prepared.rejection is not None:
             detail = self._detail(change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
@@ -224,6 +227,7 @@ class AutoMemoryWriter:
         BIO CE, and without an answer it is discarded when the waiting period ends.
         """
         host = self._authorize_write()
+        validate_revision_id(expected_revision_id)  # malformed: invalid request, not a conflict (item G)
         if self._collecting() and self._in_inbox(memory_id):
             return self._collect_retract(host, memory_id=memory_id, expected_revision_id=expected_revision_id,
                                          reason=reason)

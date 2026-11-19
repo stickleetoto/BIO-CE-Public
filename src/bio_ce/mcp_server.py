@@ -373,8 +373,10 @@ def create_mcp_server(
             raise ToolError("Memory changed during the request; retry.") from None
         except MemoryNotFoundError:
             raise ToolError("Memory is unavailable in the requested scope.") from None
-        except ValidationError:
-            raise ToolError("The request is invalid.") from None
+        except ValidationError as exc:
+            # DAY 2026-11-19 item G: say which value, as the write tools do (the texts name a field and a rule,
+            # never the value itself).
+            raise ToolError(f"The request is invalid: {exc}") from None
         except sqlite3.Error:
             _logger.error("%s storage error", name)
             raise ToolError("Memory storage is unavailable.") from None
