@@ -690,6 +690,22 @@ class SQLiteMemoryStore:
                 found.append((str(memory_id), int(line) if isinstance(line, int) else None))
         return found
 
+    def made_by(self, scope: MemoryScope, source_ref: str) -> list[tuple[str, str]]:
+        """(memory_id, revision_id) of every revision in ``scope`` written with ``source_ref``, oldest first.
+
+        Read only. A review approval writes its revision with the review item as its source ref; after a crash
+        before the item was marked approved, this tells that the change is already there (DAY 2026-11-19).
+        """
+        _validate_scope(scope)
+        with self._read_transaction():
+            rows = self._connection.execute(
+                """SELECT r.memory_id, r.revision_id FROM revisions AS r
+                   JOIN memories AS m ON m.memory_id = r.memory_id
+                   WHERE m.project = ? AND m.namespace = ? AND r.source_ref = ?
+                   ORDER BY r.recorded_at, r.revision_number""",
+                (scope.project, scope.namespace, source_ref)).fetchall()
+        return [(str(row[0]), str(row[1])) for row in rows]
+
     def inventory(self) -> list[tuple[str, str, str]]:
         """Every memory's (memory_id, project, namespace), for restore bookkeeping."""
         with self._read_transaction():
