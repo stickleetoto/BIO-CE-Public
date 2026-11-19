@@ -157,12 +157,36 @@ def run() -> dict:
     return {"sizes": sizes, "search": search, "search_title_is_text": search_text_titles, "pairs": pair_scores()}
 
 
+def load_dataset(path: str | Path) -> tuple:
+    """An outside evaluation set (a JSON file kept out of the repository, owner 2026-11-19) in the shapes above:
+    memories ``{key, title, content, recorded_at, lang, style}``, queries ``{text, relevant, lang, style, note}``,
+    pairs ``{left: [title, content], right: [...], label, note}``."""
+    from types import SimpleNamespace
+
+    raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    data = [SimpleNamespace(memory_id=f"mem_eval_{m['key']}", title=m["title"], content=m["content"],
+                            recorded_at=m["recorded_at"], kind=m.get("style", "")) for m in raw["memories"]]
+    asked = [SimpleNamespace(text=q["text"], relevant=tuple(q["relevant"]), lang=q.get("lang", ""),
+                             style=q.get("style", "keywords"), note=q.get("note") or None) for q in raw["queries"]]
+    labelled = [SimpleNamespace(left=tuple(p["left"]), right=tuple(p["right"]), label=p["label"],
+                                note=p.get("note") or None) for p in raw["pairs"]]
+    missing = {key for q in asked for key in q.relevant} - {m["key"] for m in raw["memories"]}
+    if missing:
+        raise ValueError(f"queries name memories the set does not have: {sorted(missing)[:5]}")
+    return data, asked, labelled
+
+
 def main() -> None:
+    global memories, queries, pairs
     parser = argparse.ArgumentParser()
     parser.add_argument("--json")
     parser.add_argument("--label", default="run")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--dataset", help="an outside set (JSON) instead of eval_dataset.py")
     args = parser.parse_args()
+    if args.dataset:
+        loaded = load_dataset(args.dataset)
+        memories, queries, pairs = (lambda: loaded[0]), (lambda: loaded[1]), (lambda: loaded[2])
     result = {"label": args.label, **run()}
     if args.json:
         Path(args.json).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
