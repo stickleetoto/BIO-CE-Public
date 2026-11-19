@@ -103,6 +103,7 @@ _DATED = re.compile(r"^\s*" + _MARKER + r"?\[(?P<date>[^\]\n]{0,40})\]\s*(?:[-â€
 _PLAIN = re.compile(r"^\s*" + _MARKER + r"(?P<content>.*\S)\s*$")
 _TAIL = re.compile(r"\s*\((?P<kind>claimed|imported)\s+(?P<date>\d{4}-\d{2}(?:-\d{2})?)\)\s*$", re.IGNORECASE)
 _WORD = re.compile(r"\w{2,}")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # what SQLiteMemoryStore refuses (tab, CR, LF pass)
 
 # 12.3: sensitive labels (local patterns only). A label never blocks anything; it only sets the default check.
 SENSITIVE_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
@@ -316,6 +317,10 @@ def _entry(raw: dict[str, Any], *, section_at: str | None) -> ParsedEntry:
     content = (dated["content"] if dated else _PLAIN.match(line)["content"]) or ""
     if raw["more"]:
         content = " ".join([content, *raw["more"]]).strip()
+    # DAY 2026-11-19 item E: control characters the store refuses (all below U+0020 but tab; a line has no CR or
+    # LF) become spaces here, so the preview shows the text that will be saved. Before, such an entry looked New
+    # and then failed its whole chunk of 100 at saving, stopping the rest of the import.
+    content = _CONTROL.sub(" ", content)
     claimed, precision = parse_date(date_text)
     tail = _TAIL.search(content)
     if tail:
