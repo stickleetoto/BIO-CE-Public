@@ -15,7 +15,9 @@ At the start of a run (the controller, not each xdist worker) :func:`problem` ch
    working folder outside the checkout).
 
 Both must be this checkout's ``src`` folder. If not, the run stops at once (``pytest.exit``) and says how to give
-the worktree its own environment (``scripts/new-worktree-venv.ps1``).
+the worktree its own environment (``scripts/new-worktree-venv.ps1``). Worktree tests always start as
+``<worktree>\\.venv\\Scripts\\python.exe -m pytest`` (owner, 2026-11-19), never through a launcher such as
+pytest.exe: a launcher names the interpreter it was made for.
 """
 
 from __future__ import annotations

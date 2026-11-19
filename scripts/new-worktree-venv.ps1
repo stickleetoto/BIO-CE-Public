@@ -12,8 +12,14 @@ main venv's installed packages (the pinned dependencies; nothing is downloaded),
 worktree's own src folder, as `pip install -e .` would. tests/worktree_guard.py stops a test run whose bio_ce,
 in the tests or in a server they start, comes from anywhere else.
 
+Always run the worktree's tests as `<worktree>\.venv\Scripts\python.exe -m pytest ...` (owner, 2026-11-19).
+Never start pytest.exe or another launcher from a .venv\Scripts folder: a launcher copied from another venv still
+names the interpreter it was made for, so it would run another checkout's code. Only site-packages is copied here
+and python.exe is made by `python -m venv`, so no launcher is copied; the rule holds for any venv.
+
 .EXAMPLE
 powershell -File scripts\new-worktree-venv.ps1 -Worktree E:\work\my-worktree
+E:\work\my-worktree\.venv\Scripts\python.exe -m pytest -q tests
 #>
 param(
     [string]$Worktree = (Get-Location).Path,
@@ -48,3 +54,4 @@ if (-not $found.StartsWith($expected, [StringComparison]::OrdinalIgnoreCase)) {
     throw "bio_ce comes from $found, not $expected"
 }
 "OK $python -> $found"
+"Run the tests with: $python -m pytest -q tests   (never pytest.exe or another launcher from .venv\Scripts)"
