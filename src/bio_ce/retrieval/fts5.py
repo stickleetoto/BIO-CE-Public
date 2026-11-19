@@ -21,6 +21,7 @@ import math
 import re
 import sqlite3
 import json
+import unicodedata
 
 from bio_ce.core.models import MemoryScope, SearchHit, SourceProvenance
 from bio_ce.korean import search_prefixes, stem
@@ -28,6 +29,7 @@ from bio_ce.korean import search_prefixes, stem
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _HANGUL = re.compile(r"^[가-힣]+$")
+_HAS_HANGUL = re.compile(r"[가-힣]")
 
 TITLE_WEIGHT = 5.0
 CONTENT_WEIGHT = 1.0
@@ -53,6 +55,25 @@ def query_terms(query: str) -> tuple[str, ...]:
         elif word.isascii() and word.isalpha() and len(word) >= 4:
             base = word[:-1] if len(word) >= 5 and word.endswith("s") and not word.endswith("ss") else word
             terms.setdefault(f'"{base}"*')
+    return tuple(terms)
+
+
+def search_terms(query: str) -> tuple[str, ...]:
+    """What the search matches: ``query_terms(query)`` as it is, then the same terms in the other Hangul form.
+
+    DAY 2026-11-19 item F: the index keeps each text as it was saved, and unicode61 does not compose Hangul, so a
+    text saved decomposed (NFD, as some Mac and web copies are) and a query typed composed (NFC), or the other way
+    round, never met, while the duplicate checks (NFKC) call them the same. The terms of the composed query (with
+    its stem prefixes) and the decomposed form of every Hangul term are added after the usual ones. A term no row
+    has adds 0.0 to bm25, so for text in one form the scores and the order stay exactly as before. Only Hangul gets
+    a second form: unicode61 already folds a Latin letter and its accent (remove_diacritics), so "café"
+    decomposed is the same token and would be counted twice.
+    """
+    terms = dict.fromkeys(query_terms(query))
+    terms.update(dict.fromkeys(query_terms(unicodedata.normalize("NFC", query))))
+    for term in list(terms):
+        if _HAS_HANGUL.search(term):
+            terms.setdefault(unicodedata.normalize("NFD", term))
     return tuple(terms)
 
 
@@ -86,7 +107,7 @@ class FTS5Retriever:
         limit: int,
         valid_at: str,
     ) -> tuple[SearchHit, ...]:
-        terms = query_terms(query)
+        terms = search_terms(query)
         if not terms:
             return ()
         expression = " OR ".join(terms)
@@ -130,7 +151,7 @@ class FTS5Retriever:
         again, added in the same order (adding a phrase the row lacks adds 0.0, which changes nothing), so the
         values are the same doubles SQLite computes. Ranking and the recency step are the ones ``search`` uses.
         """
-        term_lists = [query_terms(query) for query in queries]
+        term_lists = [search_terms(query) for query in queries]
         pool = min(200, max(limit * 4, 20)) if RECENCY_WEIGHT > 0 else limit
         parts: dict[str, dict[str, float]] = {}
         rows_by_id: dict[str, sqlite3.Row] = {}
@@ -202,4 +223,4 @@ def _hits(rows, raw_scores: list[float], *, limit: int, valid_at: str) -> tuple[
     return tuple(hits)
 
 
-__all__ = ["FTS5Retriever", "query_terms"]
+__all__ = ["FTS5Retriever", "query_terms", "search_terms"]
