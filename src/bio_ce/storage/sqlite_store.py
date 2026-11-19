@@ -752,6 +752,33 @@ class SQLiteMemoryStore:
             )
         return hits
 
+    def search_many(
+        self,
+        scope: MemoryScope,
+        queries: Sequence[str],
+        *,
+        limit: int = 10,
+        valid_at: str | datetime | None = None,
+    ) -> list[tuple[SearchHit, ...]]:
+        """``search`` for each query, in one read transaction at one time; the same hits, in the same order.
+
+        For many queries at once (the import preview, DAY 2026-11-19 item C): each search word is looked up once
+        for all of them instead of once per query.
+        """
+        _validate_scope(scope)
+        queries = list(queries)
+        if any(not isinstance(query, str) or len(query) > 8192 for query in queries):
+            raise ValidationError("query must be text of at most 8192 characters")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValidationError("limit must be an integer from 1 to 50")
+        timestamp = normalize_timestamp(valid_at, "valid_at") or utc_now()
+        with self._read_transaction():
+            results = FTS5Retriever(self._connection).search_many(scope, queries, limit=limit, valid_at=timestamp)
+        active = tuple(dict.fromkeys((hit.memory_id, hit.revision_id) for hits in results for hit in hits))
+        if active:
+            self._verify_active_snapshot(scope, active)
+        return results
+
     def close(self) -> None:
         with self._lock:
             if not self._closed:

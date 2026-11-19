@@ -55,6 +55,7 @@ SOURCES = ("chatgpt", "claude", "other")
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ITEMS = 5000
 CHUNK_SIZE = 100
+PREVIEW_BATCH = 200  # entries whose FTS candidates are looked up together (DAY 2026-11-19 item C)
 CONFLICT_LOW = 0.45  # V8: same topic, different text -> review (never an overwrite)
 SAME_DATE_COUNT = 20  # 12.1: one date this often ...
 SAME_DATE_SHARE = 0.5  # ... or on half the dated entries is probably the export date, not when it was said
@@ -558,12 +559,25 @@ class ImportPlanner:
     def recompute(self, preview: ImportPreview, keys: set[int] | None = None,
                   progress: Callable[[int, int], bool] | None = None) -> None:
         self._has_rows: dict[MemoryScope, bool] = {}
+        self._found: dict[tuple[MemoryScope, str], tuple] = {}
+        try:
+            self._recompute(preview, keys, progress)
+        finally:
+            self._found = {}  # looked up for this pass only: a later edit searches the store as it is then
+
+    def _recompute(self, preview: ImportPreview, keys: set[int] | None,
+                   progress: Callable[[int, int], bool] | None) -> None:
         seen: dict[tuple[str | None, str], int] = {}
         total = len(preview.items)
+        wanted = [item for item in preview.items if keys is None or item.key in keys]
+        position = {id(item): index for index, item in enumerate(wanted)}
         for done, item in enumerate(preview.items):
             if progress is not None and done % 25 == 0 and progress(done, total) is False:
                 raise ImportCancelled("The preview was cancelled.")
             if keys is None or item.key in keys:
+                index = position[id(item)]
+                if index % PREVIEW_BATCH == 0 and len(wanted) > 1:
+                    self._look_up(wanted[index:index + PREVIEW_BATCH])
                 self._classify(item)
             if item.state in BLOCKED:
                 continue
@@ -643,10 +657,14 @@ class ImportPlanner:
         if not query:
             return best, best_score
         mine = _word_set(text)
+        found = getattr(self, "_found", {})
         for scope in (space.curated, space.inbox):
             if not self._rows(scope):
                 continue
-            for hit in self.store.search(scope, query, limit=5):
+            hits = found.get((scope, query))
+            if hits is None:
+                hits = self.store.search(scope, query, limit=5)
+            for hit in hits:
                 try:
                     revision = self.store.read(scope, hit.memory_id)
                 except Exception:  # noqa: BLE001 - a vanished candidate is no match
@@ -660,6 +678,31 @@ class ImportPlanner:
                 if score > best_score:
                     best, best_score = revision, score
         return best, best_score
+
+    def _look_up(self, items: list[PreviewItem]) -> None:
+        """The FTS candidates ``_closest`` will ask for, for many entries at once (DAY 2026-11-19 item C).
+
+        Same query text as ``_closest`` builds; ``store.search_many`` gives each the hits ``store.search`` would.
+        An entry whose classification stops earlier (a secret, an instruction, too long) just doesn't use its hits.
+        """
+        by_scope: dict[MemoryScope, dict[str, None]] = {}
+        for item in items:
+            content = item.content.strip()
+            if not content or item.destination is None or item.destination not in self.spaces:
+                continue
+            title = make_title(content)
+            prepared = prepare_text(title, content, profile=self.profile)
+            query = _keywords(f"{title}\n{prepared.content}")
+            if not query:
+                continue
+            space = self.spaces[item.destination]
+            for scope in (space.curated, space.inbox):
+                if self._rows(scope) and (scope, query) not in self._found:
+                    by_scope.setdefault(scope, {})[query] = None
+        for scope, queries in by_scope.items():
+            wanted = list(queries)
+            for query, hits in zip(wanted, self.store.search_many(scope, wanted, limit=5)):
+                self._found[(scope, query)] = hits
 
     def _rows(self, scope: MemoryScope) -> bool:
         cache = getattr(self, "_has_rows", None)

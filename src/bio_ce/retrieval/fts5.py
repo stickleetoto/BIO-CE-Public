@@ -16,6 +16,7 @@ Ranking (night 2026-11-19, query time only; the index and what is stored are unc
 from __future__ import annotations
 
 from datetime import datetime
+import heapq
 import math
 import re
 import sqlite3
@@ -111,29 +112,94 @@ class FTS5Retriever:
                LIMIT ?""",
             (expression, scope.project, scope.namespace, valid_at, valid_at, pool),
         ).fetchall()
-        scored = sorted(((-float(row["raw_score"]) * _recency(str(row["recorded_at"]), valid_at), row)
-                         for row in rows), key=lambda pair: (-pair[0], str(pair[1]["memory_id"])))[:limit]
-        hits: list[SearchHit] = []
-        for rank, (score, row) in enumerate(scored, start=1):
-            source = SourceProvenance(
-                source_type=str(row["source_type"]),
-                source_ref=str(row["source_ref"]),
-                metadata=json.loads(row["source_metadata_json"]),
-            )
-            content = str(row["content"] or "")
-            hits.append(SearchHit(
-                memory_id=str(row["memory_id"]),
-                revision_id=str(row["revision_id"]),
-                rank=rank,
-                score=round(score, 12),
-                title=str(row["title"]),
-                preview=content[:240],
-                source=source,
-                recorded_at=str(row["recorded_at"]),
-                valid_from=None if row["valid_from"] is None else str(row["valid_from"]),
-                valid_until=None if row["valid_until"] is None else str(row["valid_until"]),
-            ))
-        return tuple(hits)
+        return _hits(rows, [float(row["raw_score"]) for row in rows], limit=limit, valid_at=valid_at)
+
+    def search_many(
+        self,
+        scope: MemoryScope,
+        queries: list[str] | tuple[str, ...],
+        *,
+        limit: int,
+        valid_at: str,
+    ) -> list[tuple[SearchHit, ...]]:
+        """``search`` for many queries at once, with the same result for each (DAY 2026-11-19 item C).
+
+        FTS5's bm25 for an OR query is the sum, over the query's phrases in order, of one value per phrase and row
+        that does not depend on the other phrases (the phrase's idf, its weighted count in the row, the row's
+        length). So each distinct phrase of all the queries is looked up once, and each query's bm25 is that sum
+        again, added in the same order (adding a phrase the row lacks adds 0.0, which changes nothing), so the
+        values are the same doubles SQLite computes. Ranking and the recency step are the ones ``search`` uses.
+        """
+        term_lists = [query_terms(query) for query in queries]
+        pool = min(200, max(limit * 4, 20)) if RECENCY_WEIGHT > 0 else limit
+        parts: dict[str, dict[str, float]] = {}
+        rows_by_id: dict[str, sqlite3.Row] = {}
+        for phrase in dict.fromkeys(term for terms in term_lists for term in terms):
+            found: dict[str, float] = {}
+            for row in self._connection.execute(
+                    f"""SELECT m.memory_id, r.revision_id, r.title, r.content,
+                              r.source_type, r.source_ref, r.source_metadata_json,
+                              r.recorded_at, r.valid_from, r.valid_until,
+                              bm25(memory_fts, 0.0, 0.0, 0.0, 0.0, {float(TITLE_WEIGHT)!r},
+                                   {float(CONTENT_WEIGHT)!r}) AS raw_score
+                       FROM memory_fts
+                       JOIN memories AS m ON m.memory_id = memory_fts.memory_id
+                       JOIN revisions AS r ON r.revision_id = m.current_revision_id
+                       WHERE memory_fts MATCH ?
+                         AND memory_fts.revision_id = m.current_revision_id
+                         AND m.project = ?
+                         AND m.namespace = ?
+                         AND r.kind IN ('assertion', 'revision')
+                         AND (r.valid_from IS NULL OR r.valid_from <= ?)
+                         AND (r.valid_until IS NULL OR r.valid_until > ?)""",
+                    (phrase, scope.project, scope.namespace, valid_at, valid_at)):
+                memory_id = str(row["memory_id"])
+                found[memory_id] = -float(row["raw_score"])  # bm25 returns -1.0 * the sum: exact to undo
+                rows_by_id.setdefault(memory_id, row)
+            parts[phrase] = found
+        results: list[tuple[SearchHit, ...]] = []
+        for terms in term_lists:
+            if not terms:
+                results.append(())
+                continue
+            # The first phrase's values as they are: SQLite starts from 0.0, and 0.0 + x is x for every x > 0.
+            sums = dict(parts[terms[0]])
+            for phrase in terms[1:]:
+                get = sums.get
+                for memory_id, value in parts[phrase].items():
+                    sums[memory_id] = get(memory_id, 0.0) + value
+            ranked = heapq.nsmallest(pool, ((-1.0 * total, memory_id) for memory_id, total in sums.items()))
+            results.append(_hits([rows_by_id[memory_id] for _raw, memory_id in ranked],
+                                 [raw for raw, _memory_id in ranked], limit=limit, valid_at=valid_at))
+        return results
+
+
+def _hits(rows, raw_scores: list[float], *, limit: int, valid_at: str) -> tuple[SearchHit, ...]:
+    """The final ranking: bm25 times the recency boost, ties by memory id; the best ``limit`` as hits."""
+    scored = sorted(((-raw * _recency(str(row["recorded_at"]), valid_at), row)
+                     for raw, row in zip(raw_scores, rows)),
+                    key=lambda pair: (-pair[0], str(pair[1]["memory_id"])))[:limit]
+    hits: list[SearchHit] = []
+    for rank, (score, row) in enumerate(scored, start=1):
+        source = SourceProvenance(
+            source_type=str(row["source_type"]),
+            source_ref=str(row["source_ref"]),
+            metadata=json.loads(row["source_metadata_json"]),
+        )
+        content = str(row["content"] or "")
+        hits.append(SearchHit(
+            memory_id=str(row["memory_id"]),
+            revision_id=str(row["revision_id"]),
+            rank=rank,
+            score=round(score, 12),
+            title=str(row["title"]),
+            preview=content[:240],
+            source=source,
+            recorded_at=str(row["recorded_at"]),
+            valid_from=None if row["valid_from"] is None else str(row["valid_from"]),
+            valid_until=None if row["valid_until"] is None else str(row["valid_until"]),
+        ))
+    return tuple(hits)
 
 
 __all__ = ["FTS5Retriever", "query_terms"]
