@@ -193,7 +193,20 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
             control.save_capture_file({**_state_row(passed.state), "last_growth_at":
                                        moment.isoformat() if passed.state.read_offset > before else
                                        (row or {}).get("last_growth_at")})
+        _measure(control, result, moment)
     return result
+
+
+def _measure(control, result: Collected, moment: datetime) -> None:
+    """R2 §10: counts of what was dropped and nearly matched, and today's waiting candidates (numbers only)."""
+    for kind, count in result.dropped.items():
+        control.bump_metric(f"secret_dropped.{kind}", count)
+    for kind, count in result.near_miss.items():
+        control.bump_metric(f"near_miss.{kind}", count)
+    waiting = control.capture_candidates(status="pending", limit=500)
+    control.set_metric("pending.count", len(waiting))
+    oldest = min((_time(candidate.created_at) for candidate in waiting), default=None)
+    control.set_metric("pending.oldest_days", (moment - oldest).days if oldest else 0)
 
 
 def run_pass(database: Path, roots: dict[str, Path], hosts: list[str], *, profile: str | None = None) -> int:

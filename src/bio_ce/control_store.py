@@ -233,6 +233,9 @@ CREATE TABLE IF NOT EXISTS capture_candidates (
 CREATE INDEX IF NOT EXISTS capture_candidates_status ON capture_candidates (status, created_at);
 CREATE INDEX IF NOT EXISTS capture_candidates_signature ON capture_candidates (signature);
 CREATE UNIQUE INDEX IF NOT EXISTS capture_candidates_once ON capture_candidates (signature);
+CREATE TABLE IF NOT EXISTS capture_metrics (
+    day TEXT NOT NULL, key TEXT NOT NULL, value INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, key)
+);
 CREATE TABLE IF NOT EXISTS capture_files (
     file_key TEXT PRIMARY KEY,
     host TEXT NOT NULL,
@@ -1051,6 +1054,30 @@ class ControlStore:
                 + ", ".join(f"{column} = excluded.{column}" for column in columns[1:]) + ", updated_at = excluded.updated_at",
                 (*values, _now()))
 
+    # Measurements (design R2 §10): numbers only, by day ------------------------------------------------------
+
+    def bump_metric(self, key: str, amount: int = 1, *, day: str | None = None) -> None:
+        """Add ``amount`` to ``key`` for ``day`` (YYYY-MM-DD, local; today by default). Keys hold no text."""
+        when = day or datetime.now().astimezone().date().isoformat()
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO capture_metrics (day, key, value) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE "
+                "SET value = value + excluded.value", (when, key[:120], int(amount)))
+
+    def set_metric(self, key: str, value: int, *, day: str | None = None) -> None:
+        """A daily snapshot (``pending.count``): the day's value is replaced, not added to."""
+        when = day or datetime.now().astimezone().date().isoformat()
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO capture_metrics (day, key, value) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE "
+                "SET value = excluded.value", (when, key[:120], int(value)))
+
+    def metrics(self, since: str) -> list[tuple[str, str, int]]:
+        """(day, key, value) from ``since`` (YYYY-MM-DD) on."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT day, key, value FROM capture_metrics WHERE day >= ? ORDER BY day, key", (since,)).fetchall()
+        return [(row[0], row[1], int(row[2])) for row in rows]
     def capture_count(self, status: str, *, decided_since: str | None = None) -> int:
         """How many candidates have ``status`` (decided on or after ``decided_since``, when given)."""
         query, values = "SELECT COUNT(*) FROM capture_candidates WHERE status = ?", [status]

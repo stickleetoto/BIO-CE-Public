@@ -127,6 +127,7 @@ class SettingsPage(Page):
 
         self._build_spaces_card(body)
         self._build_inbox_card(body)
+        self._build_measure_card(body)
 
         backup = self._card(body, t("settings.backup.title"), t("settings.backup.description"))
         backup_row = tk.Frame(backup, background=c.surface)
@@ -573,6 +574,51 @@ class SettingsPage(Page):
         self.render_engines()
         self.app.notify("info", say(self.app.engine_banner().title), title=t("settings.engine.checked"))
 
+    def _build_measure_card(self, body: tk.Misc) -> None:
+        """Measurements (design R2 §10.5): the last four weeks, numbers only, and "Copy measurements"."""
+        theme, c = self.theme, self.colors
+        card = self._card(body, t("settings.measure.title"), t("settings.measure.description"))
+        self.measure_table = tk.Frame(card, background=c.surface)
+        self.measure_table.pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        self.measure_copy = Button(card, theme, t("settings.measure.copy"), variant="secondary",
+                                   command=self.copy_measurements)
+        self.measure_copy.pack(anchor="w", pady=(theme.px(SPACE_S), 0))
+        self.measure_rows: list = []
+
+    def render_measurements(self) -> list:
+        from bio_ce.capture.metrics import weeks
+
+        theme, c = self.theme, self.colors
+        control = getattr(self.app.connection_manager, "control", None)
+        for child in self.measure_table.winfo_children():
+            child.destroy()
+        try:
+            self.measure_rows = weeks(control) if control is not None else []
+        except Exception:  # noqa: BLE001 - an older control file: nothing to show
+            self.measure_rows = []
+        columns = ("week", "approved", "rejected", "expired", "rate", "waiting", "copies")
+        for column, key in enumerate(columns):
+            tk.Label(self.measure_table, text=t(f"settings.measure.{key}"), font=theme.font("caption_strong"),
+                     background=c.surface, foreground=c.text_secondary, anchor="w").grid(
+                row=0, column=column, sticky="w", padx=(0, theme.px(SPACE_M)))
+        for row, week in enumerate(self.measure_rows, start=1):
+            rate = "—" if week.approval_rate is None else f"{week.approval_rate:.0%}"
+            values = (week.start[5:], week.approved, week.rejected, week.expired, rate, week.waiting,
+                      f"{week.copies} · {week.pastes}")
+            for column, value in enumerate(values):
+                tk.Label(self.measure_table, text=str(value), font=theme.font("caption"), background=c.surface,
+                         foreground=c.text, anchor="w").grid(row=row, column=column, sticky="w",
+                                                             padx=(0, theme.px(SPACE_M)))
+        return self.measure_rows
+
+    def copy_measurements(self) -> str:
+        from bio_ce.capture.metrics import as_text
+
+        text = as_text(self.render_measurements())
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(text)
+        self.app.notify("success", t("settings.measure.copied"), title=t("settings.measure.title"))
+        return text
     def _card(self, body: tk.Misc, title: str, description: str | None) -> tk.Frame:
         theme, c = self.theme, self.colors
         card = Card(body, theme, padding=SPACE_L)
@@ -598,6 +644,7 @@ class SettingsPage(Page):
 
     def refresh(self) -> None:
         super().refresh()
+        self.render_measurements()
         try:
             count = self.app.memory_engine().count()
         except Exception:

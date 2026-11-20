@@ -101,6 +101,16 @@ class C0RecordTests(_Fixture):
         self.assertEqual(claude_person_text(record), "keep this and this")
         self.assertIsNone(claude_person_text({"type": "user", "message": {"content": f"<command-name>{MARK}"}}))
 
+    def test_line_breaks_stay_so_a_secret_line_never_takes_the_next_one(self):
+        """2026-11-21: all whitespace was joined into one line, so a secret on one line dropped the clean sentence
+        on the next one too, and code fences could not be found."""
+        from bio_ce.capture.sanitize import clean_person
+
+        text = claude_person_text({"type": "user", "message": {"content": "my token is " + "ghp_" + "A1b2C3d4E5f6G7h8"
+                                                                          "I9j0K1l2M3n4O5p6Q7r8\n다크   모드는 별로야"}})
+        self.assertEqual(text.splitlines()[1], "다크 모드는 별로야")
+        self.assertEqual([s.text for s in clean_person(text, profile=None).sentences], ["다크 모드는 별로야"])
+
     def test_unknown_records_are_ignored_never_an_error(self):
         for record in ({}, {"type": "user"}, {"type": "user", "message": "text"}, {"type": "assistant", "message": []},
                        {"type": "response_item", "payload": "x"}, {"type": "session_meta", "payload": None}):

@@ -692,6 +692,14 @@ class BIOCEDesktop:
             return None
         self.root.clipboard_clear()
         self.root.clipboard_append(copied.text)
+        control = getattr(self.connection_manager, "control", None)
+        if control is not None:  # R2 §8.1 / §10.4: how often, how long, how many spaces (numbers only)
+            try:
+                control.bump_metric("handoff.context_copy")
+                control.bump_metric("copy.chars", len(copied.text))
+                control.bump_metric("copy.spaces", sum(1 for _space, count in copied.per_space if count))
+            except Exception:  # noqa: BLE001 - a count must never stop the copy
+                pass
         self.notify("success", t("hub.context_copied", count=copied.included), title=t("hub.copied_title"))
         return copied
 

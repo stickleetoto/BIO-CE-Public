@@ -72,6 +72,7 @@ def suggest(service: CaptureService, space: Space, text: str, *, all_mine: bool 
         if not all_mine:
             return Pasted()
         turns = [Turn(ME, text)]
+    service.control.bump_metric("handoff.paste")  # R2 §10.4: how often a conversation was pasted
     made = repeats = 0
     before_ai: str | None = None
     for turn in turns:

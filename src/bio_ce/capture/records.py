@@ -45,7 +45,10 @@ def worth_parsing(host: str, line: bytes) -> bool:
 def _clean(text: str) -> str | None:
     """Pasted parts and reminders are cut out first (D8: a person's words around a paste are kept); what then
     starts with a tag is a notice, not a person's text."""
-    kept = " ".join(_CUT.sub(" ", text).split())
+    # Line breaks stay (2026-11-21): the cleaning splits sentences and finds code blocks by lines, and a secret on
+    # one line must not take the next line's sentence with it. Spaces inside a line are collapsed.
+    lines = [" ".join(line.split()) for line in _CUT.sub(" ", text).splitlines()]
+    kept = "\n".join(line for line in lines if line)
     if not kept or _TAG_START.match(kept):
         return None
     return kept

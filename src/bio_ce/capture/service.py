@@ -34,6 +34,7 @@ from bio_ce.capture.judge import NEW, USER, Judgement, card_view
 from bio_ce.capture.match import EXISTS, UPDATE
 from bio_ce.control_store import CaptureCandidate, ControlStore
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
+from bio_ce.importer import make_title
 from bio_ce.inbox import inbox_scope
 from bio_ce.memory_policy import normalize, prepare_text
 from bio_ce.spaces import Space
@@ -103,7 +104,10 @@ class CaptureService:
 
     def expire(self, now: datetime | None = None) -> int:
         """Candidates past their 14 days are emptied and expired (§7.2); returns how many."""
-        return self.control.expire_capture_candidates(_stamp(now or datetime.now(timezone.utc)))
+        expired = self.control.expire_capture_candidates(_stamp(now or datetime.now(timezone.utc)))
+        if expired:
+            self.control.bump_metric("decided.expired", expired)
+        return expired
 
     def promote(self, now: datetime | None = None) -> int:
         """Held candidates come up while today's limit allows, oldest first; returns how many."""
@@ -143,10 +147,14 @@ class CaptureService:
                     raise CaptureError("This candidate was already decided. Nothing was changed.")
                 self.control.record(host=CAPTURE_HOST, connection_id=None, action="capture-exists",
                                     outcome="decided", memory_id=judgement.memory_id, title=None)
+                self.control.bump_metric(f"decided.duplicate.{candidate.rule_id}.{candidate.host}")
             self.control.checkpoint()
             return None
         title = (judgement.title or candidate.title).strip()
         content = (judgement.content or candidate.content).strip()
+        edited = (title, content) != (candidate.title.strip(), candidate.content.strip())  # by the user, on the card
+        if not title and content:  # a candidate without a title (a paste, a test): one from its text, as imports do
+            title = make_title(content)
         prepared = prepare_text(title, content, profile=self.profile)
         if prepared.rejection is not None:
             raise CaptureError("BIO CE won't store this text: it has a password, token, or key, or an instruction "
@@ -187,6 +195,9 @@ class CaptureService:
                 self.control.record(host=CAPTURE_HOST, connection_id=None, action=f"capture-{judgement.kind}",
                                     outcome="approved", memory_id=revision.memory_id,
                                     revision_id=revision.revision_id, title=prepared.title)
+                self.control.bump_metric(f"decided.approved.{candidate.rule_id}.{candidate.host}")
+                if edited:
+                    self.control.bump_metric("approved.edited")
         if failed is not None:
             raise CaptureError("The memory changed after this card was shown. Nothing was changed.") from failed
         self.control.checkpoint()
@@ -195,9 +206,12 @@ class CaptureService:
     def reject(self, candidate_id: int, *, now: datetime | None = None) -> bool:
         """Discard a candidate: its text is emptied, and the same sentence never comes back (§7.2)."""
         moment = now or datetime.now(timezone.utc)
+        candidate = self.control.capture_candidate(candidate_id)
         with self.control.held_write():
             done = self.control.decide_capture_candidate(candidate_id, status="rejected",
                                                          flags=[f"judged_by_{USER}"], decided_at=_stamp(moment))
+            if done and candidate is not None:
+                self.control.bump_metric(f"decided.rejected.{candidate.rule_id}.{candidate.host}")
         self.control.checkpoint()
         return done
 

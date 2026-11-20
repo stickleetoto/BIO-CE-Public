@@ -33,7 +33,10 @@
 - **Capture finds only plain statements.** Its rules catch what is said outright ("다크 모드는 별로야", "we decided to
   use SQLite") and miss what is implied; the same long sentence said in two sessions (R8) is not caught yet.
   Candidates come up at once (up to 10 a day); waiting until a conversation has been quiet for 15 minutes is not in
-  place yet. A connection that is paused does not pause capture; use Capture → Pause.- **Saving from a card waits 8 seconds** with Undo, like a delete. Nothing is written while it waits; closing the app
+  place yet. Capture follows the tool's connection: a paused connection pauses it, and disconnecting turns it off.
+- **Measurements count decisions, waiting candidates, copies and pastes only** (Settings → Measurements). Recalls
+  per session and moving conversations between tools by hand are not counted yet.
+- **Saving from a card waits 8 seconds** with Undo, like a delete. Nothing is written while it waits; closing the app
   saves what was waiting.
 - **Bulk approval does not include candidates.** "Approve all shown" acts on suggestions only; each candidate is
   decided on its own card.
