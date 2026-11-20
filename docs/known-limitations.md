@@ -31,11 +31,16 @@
   candidates in Codex's and Claude Code's conversation files (Connections → Capture) is off by default, also after
   an upgrade; while it is off BIO CE reads none of them, as before. See [Conversation capture](conversation-capture.md).
 - **Capture finds only plain statements.** Its rules catch what is said outright ("다크 모드는 별로야", "we decided to
-  use SQLite") and miss what is implied; the same long sentence said in two sessions (R8) is not caught yet.
-  Candidates come up at once (up to 10 a day); waiting until a conversation has been quiet for 15 minutes is not in
-  place yet. Capture follows the tool's connection: a paused connection pauses it, and disconnecting turns it off.
-- **Measurements count decisions, waiting candidates, copies and pastes only** (Settings → Measurements). Recalls
-  per session and moving conversations between tools by hand are not counted yet.
+  use SQLite") and miss what is implied. A message typed again in another session (R8) is caught only when its text
+  is the same once normalized, not when it was edited a little. Capture follows the tool's connection: a paused
+  connection pauses it, and disconnecting turns it off.
+- **Candidates wait for the conversation to stop.** One found in a conversation still going shows 15 minutes after
+  the tool last wrote that conversation, so up to about 25 minutes later with the 10-minute pass.
+- **The 14 days are checked, not timed exactly.** While capture is on, every pass (10 minutes); while it is off,
+  once a day and whenever the app opens. A candidate can therefore wait up to a day past its 14 days while capture
+  is off and the app stays open.
+- **Measurements count decisions, waiting candidates, copies and pastes only** (Settings → Measurements). Moving
+  conversations between tools by hand is counted but not shown yet; recalls per session are not counted.
 - **Saving from a card waits 8 seconds** with Undo, like a delete. Nothing is written while it waits; closing the app
   saves what was waiting.
 - **Bulk approval does not include candidates.** "Approve all shown" acts on suggestions only; each candidate is

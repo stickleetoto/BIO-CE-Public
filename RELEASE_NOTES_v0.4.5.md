@@ -14,7 +14,12 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 
 - **Capture** (Connections, per tool, off by default): finds sentences worth remembering in what you typed, and in
   the AI's proposal you picked or agreed to briefly; they wait as candidates for you to decide. Pause, Read now,
-  Turn off and clear.
+  Turn off and clear. A candidate shows once its conversation has been quiet 15 minutes (10 a day at most); said
+  again on the same topic before that, only the later one waits. A message you type again in another session
+  becomes a candidate too. Candidates not decided in 14 days are emptied and expire.
+- **Pasted conversation** (Import): candidates from a web AI conversation you paste; the pasted text is not kept.
+- **Measurements** (Settings): decisions, approval rate, waiting candidates, copies and pastes, by week (numbers
+  only, kept on this PC).
 - **Copy my context** (memory screen and dashboard): a short list of your approved memories to paste into a web AI
   chat. Choose spaces and a length (short, normal, everything); the preview shows exactly what is copied, and the
   dialog says how many memories were left out (length, validity, or a password, token, or key in them).
@@ -43,7 +48,9 @@ To be filled in for the candidate. So far, on development builds:
 | What | How | Result |
 |---|---|---|
 | Unit and integration tests, data-safety bundle | the owner's PC, sandboxed | PASS (numbers in the candidate report) |
-| Installer build, upgrade from v0.4.4-rc4, uninstall, reinstall | GitHub-hosted Windows runner (release qualification) | PASS for 0.4.5-dev1 and dev2 |
+| Installer build, upgrade from v0.4.4-rc4, uninstall, reinstall | GitHub-hosted Windows runner (release qualification) | PASS for 0.4.5-dev1 and dev2 (dev3: see the candidate report) |
+| Capture reads nothing before consent, keeps no conversation text, approves once (also side by side and after a crash), backups hold no candidate, file position or repeat signature | tests on the owner's PC, synthetic conversation files | PASS |
+| Capture's rules on a made-up sentence set (80 to catch, 162 to leave) | test on the owner's PC | precision 0.987, recall 0.95: **the set was written by the implementer**, so real precision is known only from the owner's evaluation |
 | The Stop hook's wrapper with the published v0.4.4-rc4 behind it | test on the owner's PC | exits 0, blocks nothing |
 | Claude Code starts the Stop handler through `cmd.exe` (exec form) | Claude Code 2.1.329, sandboxed settings, SessionStart | PASS |
 
@@ -54,3 +61,5 @@ To be filled in for the candidate. So far, on development builds:
   hook's own behavior and its start through Claude Code were checked).
 - The Stop hook's time in the installed `BIO-CE-MCP.exe` (measured with the development Python: under 300 ms).
 - The owner's GUI check of the new screens.
+- Capture on real conversation files (only synthetic files shaped like the counted records were used; the formats
+  are the tools' internal ones and can change without notice).
