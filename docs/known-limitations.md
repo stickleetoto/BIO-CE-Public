@@ -22,6 +22,32 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
+## v0.4.5 (in development; draft)
+
+- The installer and the programs it installs are **not code-signed**.
+- **Development builds (0.4.5-devN) are not releases.** They are built for the owner's own tests and are not
+  published.
+- **Finding memories in conversations is not finished.** The cards in **Suggestions → Found in conversations** and
+  the way a candidate is kept, judged and saved are in place, but BIO CE does not read conversation files yet, so no
+  candidate appears on its own. Candidates wait at most 14 days and at most 10 come up a day; the rule that waits
+  until a conversation has been quiet for 15 minutes is not in place yet.
+- **Saving from a card waits 8 seconds** with Undo, like a delete. Nothing is written while it waits; closing the app
+  saves what was waiting.
+- **Bulk approval does not include candidates.** "Approve all shown" acts on suggestions only; each candidate is
+  decided on its own card.
+- **The duplicate check of your AI tools' saves is unchanged.** When an AI tool saves a sentence that is an existing
+  memory with a few more words, BIO CE still treats it as already there (as in v0.4.4). The new check (contiguous
+  words, negations, word order) is used for candidates found in conversations only.
+- **The Stop hook experiment** (Claude Code only) runs only when the environment variable `BIO_CE_STOP_EXTRACT=1` is
+  set and the session hooks are turned on again. It asks Claude to save what you stated or confirmed, into the inbox.
+  Its hook runs through `cmd.exe` and always exits without blocking, also after going back to v0.4.4; turning the
+  session hooks off and on in v0.4.4 removes it.
+- **Copy my context** puts text on the clipboard. If Windows clipboard history is on, the text stays there too.
+  Personal is never chosen at first; when you choose it, its memories go wherever you paste the text.
+- **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by
+  v0.4.4 contains the control file whole, so it can contain the text of candidates still waiting; decide or discard
+  them before going back if that matters. Backups made by v0.4.5 contain no candidate.
+
 ## v0.4.4-rc4 (pre-release)
 
 - The installer and the programs it installs are **not code-signed**.
