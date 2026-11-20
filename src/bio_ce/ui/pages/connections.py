@@ -1432,6 +1432,10 @@ class ConnectionsPage(Page):
 
     def _disconnected(self, host: str, result: ConnectionResult) -> None:
         self._finish(host)
+        if host in CAPTURE_HOSTS and self.control is not None:  # R2 §9.2: disconnecting turns its capture off
+            from bio_ce.capture.collector import turn_off
+
+            turn_off(self.control, CAPTURE_HOSTS[host])
         name = host_name(host)
         if result.backup_file is not None:
             self.app.notify("success", t("connections.disconnected.backup", name=name)

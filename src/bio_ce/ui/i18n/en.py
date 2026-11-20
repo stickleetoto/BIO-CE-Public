@@ -1090,6 +1090,8 @@ STRINGS: dict[str, object] = {
     "import.paste.only_mine": "Paste only the parts you wrote.",
     "import.paste.found": {"one": "Added {count} memory candidate to Suggestions.", "other": "Added {count} memory candidates to Suggestions."},
     "import.paste.none": "No memory candidates found.",
+    "dashboard.capture_waiting": {"one": "{count} candidate found in conversations", "other": "{count} candidates found in conversations"},
+    "dashboard.capture_expired": {"one": "{count} candidate expired this week", "other": "{count} candidates expired this week"},
     "capture.row": "Capture",
     "capture.state.off": "Off",
     "capture.state.on": {"one": "On · {count} candidate waiting", "other": "On · {count} candidates waiting"},

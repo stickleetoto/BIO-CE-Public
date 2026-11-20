@@ -42,6 +42,9 @@ class CollectorTests(unittest.TestCase):
         self.database = self.data / "memories.sqlite3"
         self.store = SQLiteMemoryStore(self.database)
         self.control = ControlStore(control_database_for(self.database))
+        # Capture follows the tool's connection (R2 §9.2): both tools are connected, Read only.
+        for host in ("claude", "codex"):
+            self.control.create_grant(host)
         self.service = CaptureService(self.store, self.control, self.control.spaces())
 
     def tearDown(self) -> None:

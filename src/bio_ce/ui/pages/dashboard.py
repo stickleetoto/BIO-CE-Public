@@ -10,7 +10,7 @@ import tkinter as tk
 from bio_ce.connections import HostStatus, auto_memory_support
 from bio_ce.engine.contract import EngineUnavailable
 from bio_ce.ui.format import HOSTS, body_without_title, host_name, preview, relative_time
-from bio_ce.ui.hub.data import REVIEWS
+from bio_ce.ui.hub.data import REVIEWS, SUGGESTIONS
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
 from bio_ce.ui.theme import RECENT_TWO_COLUMNS_FROM, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXS
@@ -120,6 +120,11 @@ class DashboardPage(Page):
                                     command=lambda: app.open_state(REVIEWS))
         self.review_detail.pack(anchor="w")
         self.review_value.bind("<ButtonRelease-1>", lambda _e: app.open_state(REVIEWS))
+        # v0.4.5 R2 §7.2: candidates found in conversations (not in the sidebar badge) and this week's expired ones.
+        self.capture_line = Button(self.review_card.body, theme, "", variant="link",
+                                   command=lambda: app.open_state(SUGGESTIONS))
+        self.expired_line = Button(self.review_card.body, theme, "", variant="link",
+                                   command=lambda: app.show_page("connections"))
 
         lower = tk.Frame(body, background=c.bg)
         lower.pack(fill="both", expand=True, pady=(theme.px(SPACE_L), 0))
@@ -270,6 +275,7 @@ class DashboardPage(Page):
             self.status_detail.configure(text=t("dashboard.ready_detail"))
         self.count_value.configure(text="—" if count is None else f"{count:,}")
         self.count_detail.configure(text=t("dashboard.stored_detail", count=count))
+        self.show_capture()
 
         for child in self.recent_list.winfo_children():
             child.destroy()
@@ -319,6 +325,32 @@ class DashboardPage(Page):
         if count is not None and (inbox or suggestions):
             self.count_detail.configure(text=t("dashboard.inbox_and_suggestions", inbox=inbox,
                                                suggestions=suggestions))
+
+    def show_capture(self) -> tuple[int, int]:
+        """R2 §7.2: "n candidates found in conversations" (while any waits or capture is on) and "n candidates
+        expired this week" (the week starts on Monday; hidden at 0). Returns (waiting, expired)."""
+        from datetime import datetime, time as day_time, timedelta, timezone
+
+        control = getattr(self.app.connection_manager, "control", None)
+        waiting = expired = 0
+        on = bool(self.app.capture_hosts_on())
+        if control is not None:
+            try:
+                waiting = control.capture_count("pending")
+                local = datetime.now().astimezone()
+                monday = datetime.combine((local - timedelta(days=local.weekday())).date(), day_time(0),
+                                          tzinfo=local.tzinfo).astimezone(timezone.utc)
+                expired = control.capture_count("expired", decided_since=monday.isoformat().replace("+00:00", "Z"))
+            except Exception:  # noqa: BLE001 - an older control file: no lines
+                waiting = expired = 0
+        for line, count, key, shown in ((self.capture_line, waiting, "dashboard.capture_waiting", waiting or on),
+                                        (self.expired_line, expired, "dashboard.capture_expired", expired)):
+            if shown:
+                line.set_text(t(key, count=count))
+                line.pack(anchor="w")
+            else:
+                line.pack_forget()
+        return waiting, expired
 
     def show_review_count(self, reviews: int | None, _unused: int | None = None) -> None:
         """The review queue only (owner decision Q1); the old "inbox items to clean up" line is gone (§2.4)."""

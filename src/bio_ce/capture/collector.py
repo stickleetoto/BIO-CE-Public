@@ -35,11 +35,13 @@ from bio_ce.capture.extract import extract_person, extract_reply
 from bio_ce.capture.judge import RELATED, similar_memories
 from bio_ce.capture.sanitize import clean_person
 from bio_ce.capture.service import CaptureService
+from bio_ce.control_store import MODE_PAUSED
 from bio_ce.capture.sources import BUDGET, FileState, _line_end_before, file_key, find, new_state, read_new
 from bio_ce.server_lifetime import process_alive
 from bio_ce.spaces import resolve_folder
 
 SECONDS = 2.0  # §3.2: time a pass
+GRANT_HOSTS = {"claude-code": "claude", "codex": "codex"}  # capture's host name -> its connection's
 BACKFILL_DAYS = 30
 
 
@@ -119,6 +121,15 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
         agreed = None
     if agreed is None:
         result.skipped = "no consent"
+        return result
+    # R2 §9.2: capture follows the tool's connection. Read only is enough (D14); a paused connection (or "Pause
+    # all") pauses it, and a disconnected tool is not read.
+    grants = [grant for grant in control.grants() if grant.host == GRANT_HOSTS.get(host, host)]
+    if not grants:
+        result.skipped = "disconnected"
+        return result
+    if all(grant.mode == MODE_PAUSED for grant in grants):
+        result.skipped = "connection paused"
         return result
     paused = _time(control.capture_setting("capture.paused_until"))
     if paused is not None and paused > moment:

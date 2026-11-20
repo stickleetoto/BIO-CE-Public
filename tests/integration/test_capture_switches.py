@@ -43,6 +43,9 @@ class CaptureSwitchTests(unittest.TestCase):
         self.data = Path(self.temp.name) / "data"
         self.store = SQLiteMemoryStore(self.data / "memories.sqlite3")
         self.control = ControlStore(control_database_for(self.data / "memories.sqlite3"))
+        # Capture follows the tool's connection (R2 §9.2): both tools are connected, Read only.
+        for host in ("claude", "codex"):
+            self.control.create_grant(host)
         self.service = CaptureService(self.store, self.control, self.control.spaces())
         self.root = self.fixture.claude_dir
 
@@ -112,6 +115,15 @@ class CaptureSwitchTests(unittest.TestCase):
         self.assertEqual(self.control.capture_candidate(approved.candidate_id).status, "approved")
         self.assertIsNone(self.control.capture_setting(f"capture.consent.{CLAUDE}"))
         self.assertEqual(self.control.capture_files_of(CLAUDE), [])
+
+    def test_a_paused_or_disconnected_connection_stops_capture(self):
+        turn_on(self.control, CLAUDE, self.root, backfill_days=0)
+        self.control.pause_all()
+        self.assertEqual(self.collect().skipped, "connection paused")
+        for grant in self.control.grants():
+            if grant.host == "claude":
+                self.control.revoke(grant.connection_id)
+        self.assertEqual(self.collect().skipped, "disconnected")
 
     def test_each_pass_leaves_one_activity_entry_with_counts_only(self):
         turn_on(self.control, CLAUDE, self.root, backfill_days=30)

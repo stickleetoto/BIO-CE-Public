@@ -1034,6 +1034,8 @@ STRINGS: dict[str, object] = {
     "import.paste.only_mine": "내가 쓴 부분만 붙여 넣어 주세요.",
     "import.paste.found": {"one": "기억 후보 {count}개를 제안 탭에 올렸습니다.", "other": "기억 후보 {count}개를 제안 탭에 올렸습니다."},
     "import.paste.none": "기억 후보를 찾지 못했습니다.",
+    "dashboard.capture_waiting": {"one": "대화에서 찾은 후보 {count}개", "other": "대화에서 찾은 후보 {count}개"},
+    "dashboard.capture_expired": {"one": "이번 주 만료된 후보 {count}개", "other": "이번 주 만료된 후보 {count}개"},
     "capture.row": "대화 수집",
     "capture.state.off": "꺼짐",
     "capture.state.on": {"one": "켜짐 · 대기 후보 {count}개", "other": "켜짐 · 대기 후보 {count}개"},

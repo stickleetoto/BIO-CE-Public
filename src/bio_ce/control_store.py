@@ -1051,6 +1051,14 @@ class ControlStore:
                 + ", ".join(f"{column} = excluded.{column}" for column in columns[1:]) + ", updated_at = excluded.updated_at",
                 (*values, _now()))
 
+    def capture_count(self, status: str, *, decided_since: str | None = None) -> int:
+        """How many candidates have ``status`` (decided on or after ``decided_since``, when given)."""
+        query, values = "SELECT COUNT(*) FROM capture_candidates WHERE status = ?", [status]
+        if decided_since is not None:
+            query += " AND decided_at >= ?"
+            values.append(decided_since)
+        with self._lock:
+            return int(self._connection.execute(query, values).fetchone()[0])
     def capture_files_of(self, host: str) -> list[dict]:
         with self._lock:
             rows = self._connection.execute("SELECT * FROM capture_files WHERE host = ?", (host,)).fetchall()

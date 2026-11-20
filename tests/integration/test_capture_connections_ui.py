@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import tempfile
@@ -35,6 +36,7 @@ class CaptureConnectionsUiTests(unittest.TestCase):
         self.connections = FakeManagedConnections(self.paths.user_database)
         self.control = self.connections.control
         self.control.set_mode(self.connections.grant.connection_id, MODE_AUTO_MEMORY)
+        self.control.create_grant("claude")  # capture follows the tool's connection (R2 §9.2)
         self.root = new_tk_root()
         self.app = BIOCEDesktop(self.root, self.service, self.paths, self.connections)
         self.root.after_cancel(self.app._maintenance_after)
@@ -93,6 +95,28 @@ class CaptureConnectionsUiTests(unittest.TestCase):
             self.assertIn("동의하고 켜기", dialog.agree_button.text)
         finally:
             dialog.destroy()
+
+    def test_the_dashboard_lines(self):
+        dashboard = self.app.dashboard
+        self.assertEqual(dashboard.show_capture(), (0, 0))
+        self.assertFalse(dashboard.capture_line.winfo_manager(), "off and nothing waiting: no line")
+        self.assertFalse(dashboard.expired_line.winfo_manager())
+        with patch.object(self.page, "ask_capture_consent", return_value=30), patch.object(self.app, "notify"):
+            self.page.toggle_capture("claude")
+            self.app.tasks.wait(30)
+        waiting, expired = dashboard.show_capture()
+        self.assertGreater(waiting, 0)
+        self.assertEqual(expired, 0)
+        self.assertIn(f"대화에서 찾은 후보 {waiting}개", dashboard.capture_line.text)
+        self.assertFalse(dashboard.expired_line.winfo_manager(), "none expired this week: hidden")
+        self.capture_service().expire(datetime.now(timezone.utc) + timedelta(days=15))
+        waiting, expired = dashboard.show_capture()
+        self.assertEqual(waiting, 0)
+        self.assertGreater(expired, 0)
+        self.assertIn(f"이번 주 만료된 후보 {expired}개", dashboard.expired_line.text)
+
+    def capture_service(self):
+        return self.service.capture(self.control, self.app.spaces())
 
     def test_pause_resume_and_clear(self):
         with patch.object(self.page, "ask_capture_consent", return_value=30), patch.object(self.app, "notify"):
