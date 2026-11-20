@@ -14,9 +14,11 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 
 - **Capture** (Connections, per tool, off by default): finds sentences worth remembering in what you typed, and in
   the AI's proposal you picked or agreed to briefly; they wait as candidates for you to decide. Pause, Read now,
-  Turn off and clear. A candidate shows once its conversation has been quiet 15 minutes (10 a day at most); said
-  again on the same topic before that, only the later one waits. A message you type again in another session
-  becomes a candidate too. Candidates not decided in 14 days are emptied and expire.
+  Turn off and clear. A candidate shows once its conversation has been quiet 15 minutes (10 a day at most).
+  Candidates on the same topic share one card that shows them all; you choose which to save, and none is dropped
+  for being said later. A message you type again in another session (the same text, punctuation and spacing
+  aside) becomes a candidate too. Candidates not decided in 14 days are emptied and expire; each card says how
+  many days are left.
 - **Pasted conversation** (Import): candidates from a web AI conversation you paste; the pasted text is not kept.
 - **Measurements** (Settings): decisions, approval rate, waiting candidates, copies and pastes, by week (numbers
   only, kept on this PC).

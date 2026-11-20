@@ -10,7 +10,9 @@ A candidate is one sentence found in a conversation that may be worth keeping. I
   (``judge.card_view``). Already there by the quick check is kept as ``duplicate`` (``judged_by_quick``) with its
   text emptied at once; anything else waits as ``pending``, or ``held`` past the daily limit (D6: 10 a day, R9
   ones at most 3) or, from a collection pass, until its session has been quiet 15 minutes (§7.1; ``promote``),
-  with the memory it relates to. The same sentence (its HMAC signature) never becomes a second candidate: it counts
+  with the memory it relates to. A later one in the same session replaces a held one only when the earlier one is
+  already there in it, by the quick check (``_replace_restated``). The same sentence (its HMAC signature) never
+  becomes a second candidate: it counts
   ``seen_count`` up, also after it was rejected or expired (§7.2). A candidate expires 14 days after it was made.
 - **Decide** (the card): ``approve(candidate_id, judgement)`` with the user's ``Judgement``. ``exists`` writes no
   memory (``duplicate``); ``update`` revises the chosen memory only while it is still the revision the card showed
@@ -32,7 +34,7 @@ import hashlib
 import hmac
 
 from bio_ce.capture.judge import NEW, USER, Judgement, card_view
-from bio_ce.capture.match import EXISTS, UPDATE
+from bio_ce.capture.match import EXISTS, UPDATE, quick_match
 from bio_ce.control_store import CAPTURE_SHOWN_R9_KEY, CaptureCandidate, ControlStore
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
 from bio_ce.curation import topic_overlap
@@ -46,7 +48,7 @@ DAILY_LIMIT = 10  # D6: candidates shown a day; the rest wait (held)
 R9_DAILY_LIMIT = 3  # R2 §7.2: of those, R9 ones (the short replies) at most 3
 EXPIRE_DAYS = 14  # D6: from the day a candidate was made
 QUIET = timedelta(minutes=15)  # R2 §7.1: a session's candidates wait until its file has not grown this long
-RESTATED_OVERLAP = 0.6  # R2 §7.1: a later one on the same topic in the same session replaces a held one
+RESTATED_OVERLAP = 0.6  # R2 §7.3: candidates on the same topic share one card
 CAPTURE_HOST = "bio-ce-capture"
 
 
@@ -104,8 +106,7 @@ class CaptureService:
         status = "pending" if asked or (room and not hold) else "held"
         extra = list(view.quick.flags()) if view.quick is not None else []  # the quick check saw an update
         if hold and session_id:
-            self._replace_restated(host, session_id, space.space_id, f"{title}\n{content}", moment,
-                                   record_ref=record_ref)
+            self._replace_restated(host, session_id, space.space_id, title, content, moment, record_ref=record_ref)
         return self.control.add_capture_candidate(counted=not asked,
             created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref, said_at=said_at,
             space_id=space.space_id, rule_id=rule_id, category=category, evidence=evidence, title=title,
@@ -114,18 +115,22 @@ class CaptureService:
             related_revision_id=related.revision_id if related else None, signature=signature, status=status,
             expires_at=_stamp(moment + timedelta(days=EXPIRE_DAYS)), decided_at=None)
 
-    def _replace_restated(self, host: str, session_id: str, space_id: str, text: str, moment: datetime, *,
-                          record_ref: str = "") -> None:
-        """R2 §7.1: said again in the same session on the same topic (overlap 0.6 or more) — a correction — so the
-        earlier one, still held (no card shown yet), closes as ``duplicate`` (flag ``restated``) with its text
-        emptied. One already shown stays: its card may be on screen. One found in the same message (an R8 whole
-        message and a sentence of it) is not a correction of it."""
+    def _replace_restated(self, host: str, session_id: str, space_id: str, title: str, content: str,
+                          moment: datetime, *, record_ref: str = "") -> None:
+        """Said again in the same session (R2 §7.1, owner 2026-11-21): the earlier one, still held (no card shown
+        yet), closes as ``duplicate`` (flag ``restated``) with its text emptied **only** when the quick check
+        (``match.quick_match``) finds it already there in the later one, word for word in order and with the same
+        negations: the later one says all it said, so nothing is lost. A later sentence on the same topic that says
+        something else ("라멘 좋아함", then "돈코츠는 싫음") replaces nothing: both wait, and the card of their topic
+        shows both for the user to choose (``group``). One already shown stays: its card may be on screen. One found
+        in the same message (an R8 whole message and a sentence of it) is not a correction of it."""
         closed = 0
+        later = [("later", title, content)]
         for earlier in self.control.capture_candidates(status="held", session=(host, session_id), limit=500):
             if record_ref and earlier.record_ref == record_ref:
                 continue
-            if earlier.space_id == space_id and topic_overlap(
-                    text, f"{earlier.title}\n{earlier.content}") >= RESTATED_OVERLAP:
+            found = quick_match(earlier.title, earlier.content, later)
+            if earlier.space_id == space_id and found is not None and found.kind == EXISTS:
                 if self.control.decide_capture_candidate(earlier.candidate_id, status="duplicate",
                                                          flags=("restated",), decided_at=_stamp(moment)):
                     closed += 1
@@ -135,8 +140,10 @@ class CaptureService:
 
     def group(self, candidates) -> list[tuple[CaptureCandidate, list[CaptureCandidate]]]:
         """R2 §7.3 (last row): waiting candidates of one space on the same topic (overlap 0.6 or more with any of
-        the group) make one card. The most detailed (longest text, then the newest) leads (v0.4.4 §9.1).
-        Returns (lead, others) in the order the first of each group came."""
+        the group) make one card. The most detailed (longest text, then the newest) is chosen at first (v0.4.4
+        §9.1); the card shows every one of them and the user chooses which to save (owner 2026-11-21). Deciding one
+        decides only that one: the others keep waiting. Returns (lead, others) in the order the first of each group
+        came."""
         groups: list[list[CaptureCandidate]] = []
         for candidate in candidates:
             text = f"{candidate.title}\n{candidate.content}"
@@ -152,22 +159,6 @@ class CaptureService:
             lead = max(found, key=lambda item: (len(item.content.strip()), item.created_at, item.candidate_id))
             result.append((lead, [item for item in found if item is not lead]))
         return result
-
-    def close_grouped(self, candidate_ids, *, now: datetime | None = None) -> int:
-        """The others of a card's group once its lead was decided: closed as ``duplicate`` (flag ``grouped``,
-        judged by the user) with their text emptied (§11.3). Returns how many were still open."""
-        moment = now or datetime.now(timezone.utc)
-        closed = 0
-        with self.control.held_write():
-            for candidate_id in candidate_ids:
-                if self.control.decide_capture_candidate(candidate_id, status="duplicate",
-                                                         flags=("grouped", f"judged_by_{USER}"),
-                                                         decided_at=_stamp(moment)):
-                    closed += 1
-            if closed:
-                self.control.bump_metric("grouped", closed)
-        self.control.checkpoint()
-        return closed
 
     def expire(self, now: datetime | None = None) -> int:
         """Candidates past their 14 days are emptied and expired (§7.2); returns how many."""

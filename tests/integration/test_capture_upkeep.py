@@ -112,22 +112,20 @@ class CaptureUpkeepTests(unittest.TestCase):
         return self.service.submit(self.general, title="", content=content, rule_id="R4", host=CLAUDE, now=now,
                                    session_id=session, hold=True)
 
-    def test_said_again_in_the_same_session_only_the_later_one_waits(self):
-        """R2 §7.1: a later sentence on the same topic (overlap 0.6 or more) in the same session replaces the
-        earlier one; it was said again, corrected."""
+    def test_said_again_in_the_same_session_both_wait(self):
+        """Owner 2026-11-21 (D-103), replacing R2 §7.1's "the later one replaces": a later sentence on the same topic
+        that says something else replaces nothing; the card of their topic shows both and the user chooses
+        (``test_capture_restated_kept``)."""
         now = datetime.now(timezone.utc)
         first = self.held("배포는 금요일에 하자", session="s1", now=now)
         other = self.held("다크 모드는 별로야", session="s1", now=now)
         elsewhere = self.held("배포는 금요일에 하자 정말로", session="s2", now=now)
         later = self.held("아니다, 배포는 목요일에 하자", session="s1", now=now + timedelta(minutes=2))
         self.assertIsNotNone(later)
-        gone = self.control.capture_candidate(first.candidate_id)
-        self.assertEqual((gone.status, gone.title, gone.content, gone.quote), ("duplicate", "", "", ""))
-        self.assertIn("restated", gone.flags)
-        for kept in (other, elsewhere, later):
+        for kept in (first, other, elsewhere, later):
             self.assertEqual(self.control.capture_candidate(kept.candidate_id).status, "held", kept.content)
         values = {key: value for _day, key, value in self.control.metrics("2000-01-01")}
-        self.assertEqual(values.get("restated"), 1)
+        self.assertNotIn("restated", values)
 
     def test_a_session_is_quiet_only_once_its_file_was_looked_at_again(self):
         """Review 2026-11-21: after the app was closed for a while, the remembered file times are old; nothing of

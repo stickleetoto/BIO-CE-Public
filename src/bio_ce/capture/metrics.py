@@ -11,8 +11,9 @@ From ``capture_metrics`` (day, key, value):
 - **copy and paste** (R2 §10.4): "Copy my context" and "Pasted conversation" uses.
 
 Counted but not shown yet: conversations moved between tools by hand (``handoff.detected``, ``repeats.py``).
-Not measured yet (R2 §10.3, §10.4): recalls per session (the hooks would have to keep a count) and the owner's own
-``handoff_log`` file (its place and format are to be confirmed with the owner first).
+Not measured yet (R2 §10.3): recalls per session (the hooks would have to keep a count). Nothing reads a hand-kept
+log of copy and paste: R2 §10.4's link to one was dropped because its file could not be found (owner 2026-11-21);
+the counts above are the app's own.
 """
 
 from __future__ import annotations

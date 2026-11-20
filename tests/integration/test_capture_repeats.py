@@ -70,6 +70,31 @@ class CaptureRepeatTests(unittest.TestCase):
                          ("R8", "recurring_fact", CONTEXT))
         self.assertNotIn("long", other.found.flags)
 
+    def test_the_same_text_means_nfc_without_punctuation_and_extra_spaces(self):
+        """Owner 2026-11-21 (D-92): only the same text after NFC, punctuation removed and white space made single
+        spaces is typed again; nothing else is folded, and no similarity is measured."""
+        import unicodedata
+
+        from bio_ce.capture.repeats import normalized
+
+        base = "Deploy the garden planner only on Fridays and write the release notes in English"
+        self.assertEqual(normalized("  Deploy, the garden planner!  only on Fridays... "),
+                         "Deploy the garden planner only on Fridays")
+        self.assertEqual(normalized(unicodedata.normalize("NFD", "배포는 금요일")), "배포는 금요일")
+        self.say(base, session="s1", at=self.now - timedelta(days=1))
+        spaced = "Deploy the garden planner, only on Fridays —  and write the release notes in English!"
+        self.assertIsNotNone(self.say(spaced, session="s2", at=self.now).found, "a dash is punctuation too")
+        plus = "Deploy the garden planner only on Fridays + write the release notes in English"
+        self.assertIsNone(self.say(plus, session="s5", at=self.now).found, "a symbol is not punctuation: kept")
+        same = "Deploy the garden planner only on Fridays, and write the release notes in English."
+        self.assertIsNotNone(self.say(same, session="s3", at=self.now).found, "commas and a full stop")
+        self.assertIsNone(self.say(base.lower(), session="s4", at=self.now).found, "letter case is not folded")
+        decomposed = unicodedata.normalize("NFD", CONTEXT)
+        self.say(CONTEXT, session="k1", at=self.now - timedelta(days=1))
+        self.assertIsNotNone(self.say(decomposed, session="k2", at=self.now).found, "NFD is the same as NFC")
+        self.assertIsNone(self.say(CONTEXT.replace("금요일", "목요일"), session="k3", at=self.now).found,
+                          "one word changed: not the same text")
+
     def test_a_copy_with_the_same_time_is_not_typed_again(self):
         """Review 2026-11-21: a resumed or forked conversation can copy earlier messages into a new file with their
         original time. Typed again means at another time."""

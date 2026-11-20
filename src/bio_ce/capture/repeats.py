@@ -14,16 +14,20 @@ messages, not single sentences (§5.3 caps a sentence at 300).
 - **A copy is not typed again:** an occurrence at the same time (within a second) as another one is a resumed or
   forked conversation's copy of it.
 
-``capture_repeats`` keeps a message's signature (the candidates' HMAC), where (tool, session), when and its length,
-never its text, for 14 days. "Again" is the same text once normalized: R2 asks for similarity 0.9, which a signature
-cannot measure without keeping the text, so this matches exactly (decision record D-92).
+``capture_repeats`` keeps a message's signature (an HMAC with the capture key), where (tool, session), when and its
+length, never its text, for 14 days. "Again" is the same text once normalized (owner 2026-11-21, D-92): Unicode NFC,
+punctuation removed, runs of white space made one space. Nothing else is folded (letter case, full-width forms and
+symbols stay), and no similarity is measured: that would need the text kept.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 from typing import Iterable
+import unicodedata
 
 from bio_ce.capture.extract import Found
 from bio_ce.capture.sanitize import Sentence
@@ -53,14 +57,27 @@ def _when(value: str) -> datetime | None:
         return None
 
 
+def normalized(text: str) -> str:
+    """What "the same text" compares (owner 2026-11-21): NFC, no punctuation, white space as single spaces."""
+    composed = unicodedata.normalize("NFC", text)
+    kept = "".join(" " if unicodedata.category(char).startswith("P") else char for char in composed)
+    return " ".join(kept.split())
+
+
+def signature(service, text: str) -> str:
+    """The message's HMAC (the capture key, §11.1) over its normalized text; only this is kept."""
+    return hmac.new(service.control.capture_key(), b"repeat\n" + normalized(text).encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
 def note(service, *, host: str, session_id: str, said_at: datetime, sentences: Iterable[Sentence]) -> Repeat:
     """Remember one message and say whether it is an R8 candidate or a hand-off (see the module)."""
     kept = list(sentences)
     text = " ".join(sentence.text for sentence in kept)
     if len(text) < SHORTEST or not session_id:
         return Repeat()
-    signature = service.signature("", text)
-    new, seen = service.control.note_capture_repeat(signature, host, session_id, _stamp(said_at), len(text))
+    signature_ = signature(service, text)
+    new, seen = service.control.note_capture_repeat(signature_, host, session_id, _stamp(said_at), len(text))
     # A resumed or forked conversation can copy earlier messages into a new file with their original time: typed
     # again means at another time (review 2026-11-21).
     times = [(other_host, other_session, when) for other_host, other_session, at in seen
@@ -86,4 +103,4 @@ def prune(control, now: datetime) -> int:
     return control.prune_capture_repeats(_stamp(now - WINDOW))
 
 
-__all__ = ["HANDOFF_SHORTEST", "LONG", "Repeat", "SHORTEST", "note", "prune"]
+__all__ = ["HANDOFF_SHORTEST", "LONG", "Repeat", "SHORTEST", "normalized", "note", "prune", "signature"]

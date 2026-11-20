@@ -179,20 +179,19 @@ class SuggestionsView(tk.Frame):
                 view = service.view(candidate)
             except Exception:  # noqa: BLE001 - a card that can't be drawn is left out; the rest still show
                 continue
-            together = tuple(other.candidate_id for other in others)
             card = CaptureCard(self.scroll.body, theme, candidate, view, space_name=space_label(space),
-                               others=others,
-                               on_judge=lambda judgement, key=candidate.candidate_id, more=together:
-                               self.decide(key, judgement, others=more))
+                               others=others, on_judge=lambda _judgement: None)
+            # The buttons decide the candidate the user chose on the card; the rest of its group keeps waiting.
+            card.on_judge = lambda judgement, shown=card: self.decide(shown.chosen.candidate_id, judgement)
             card.pack(fill="x", pady=(0, theme.px(SPACE_M)))
             for button in card.buttons.values():
                 self.app.gate(button, "review")
             self.capture_cards[candidate.candidate_id] = card
 
-    def decide(self, candidate_id: int, judgement, *, others: tuple[int, ...] = ()) -> bool:
+    def decide(self, candidate_id: int, judgement) -> bool:
         """Apply the card's choice after 8 seconds in which Undo takes it back (R2 §7.4, like every delete):
-        nothing is written while it waits, and the card is hidden. ``others``: the rest of the card's group
-        (§7.3), closed once the lead was decided; left waiting if it could not be."""
+        nothing is written while it waits, and the candidate leaves its card. The rest of a grouped card (§7.3)
+        is not decided with it: it waits, as the next card (owner 2026-11-21)."""
         service = self.capture()
         if service is None or not self.app.require_action("review"):
             return False
@@ -200,16 +199,13 @@ class SuggestionsView(tk.Frame):
         def run() -> None:
             try:
                 service.approve(candidate_id, judgement)
-                if others:
-                    service.close_grouped(others)
             except CaptureError as exc:
                 self.app.notify("warning", say(exc), title=t("capture.not_saved"))
             except Exception:  # noqa: BLE001 - shown to the user
                 self.app.notify("error", t("capture.failed"), title=t("capture.not_saved"))
             self.app.data_changed()
 
-        keys = {f"capture:{key}" for key in (candidate_id, *others)}
-        self.app.pending.defer(keys, run, message=t(f"capture.waiting.{judgement.kind}"),
+        self.app.pending.defer({f"capture:{candidate_id}"}, run, message=t(f"capture.waiting.{judgement.kind}"),
                                title=t("capture.title"), on_undo=self.hub.refresh)
         self.hub.refresh()
         return True

@@ -26,8 +26,12 @@ conversations** until you choose **Already there**, **Update this memory**, or *
   pause is never read.
 - **Candidates wait for the conversation to stop.** One found in a conversation still going shows in Suggestions
   once the tool has not written that conversation for 15 minutes, up to 10 a day (at most 3 of them from short
-  replies). If you say something again on the same topic before then (a correction), only the later one waits.
-  The 14 days also run while capture is off: the app checks once a day and whenever it opens.
+  replies). Saying something again on the same topic replaces nothing: "I like ramen", then "I don't like
+  tonkotsu" are both kept. Only when the earlier sentence is wholly part of the later one (the same words in the
+  same order, no "not" on one side only) does the later one take its place. Candidates on the same topic share one
+  card that shows each of them in full; you choose the one to save, and the others wait as the next card.
+  Each card says how many days are left before its candidate is erased. The 14 days also run while capture is
+  off: the app checks once a day and whenever it opens.
 
 ## What it keeps
 
@@ -37,7 +41,9 @@ conversations** until you choose **Already there**, **Update this memory**, or *
 - For each conversation file: how far it was read (a byte position and a hash of its first 4 KB), never text.
 - For a message of 40 characters or more: its signature (a keyed hash), the tool, session, time and length, for 14
   days, never its text. A message typed again in another session becomes a candidate ("you keep telling the AI
-  this"); 200 characters or more typed again in the other tool is counted as moved by hand (a number).
+  this"); 200 characters or more typed again in the other tool is counted as moved by hand (a number). "Again"
+  means the same text once punctuation and extra spaces are left out (Unicode NFC); a message edited even a little
+  is a different one.
 - Counts of what was dropped (for example "2 sentences with a token"), never the sentences.
 - Backups made by v0.4.5 contain no candidate.
 
@@ -83,3 +89,5 @@ so look once more when you approve. When you approve, BIO CE's memory policy che
 | Approved once, also side by side or after a crash | `test_capture_candidates.py` |
 | No AI tool sees a candidate before you approve it | `tests/integration/test_capture_not_visible_to_ai.py` |
 | A candidate waits until its conversation is quiet 15 minutes; text gone after 14 days, capture off too | `tests/integration/test_capture_upkeep.py`, `test_capture_connections_ui.py` (daily maintenance) |
+| Said again on the same topic: both kept, one card shows both with their days left, you choose | `tests/integration/test_capture_restated_kept.py`, `test_capture_grouped_ui.py` |
+| A backup restored and the files read again: no candidate twice | `tests/integration/test_capture_restore_reread.py` |

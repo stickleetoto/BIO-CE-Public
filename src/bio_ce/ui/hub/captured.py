@@ -17,6 +17,8 @@ The "Found in conversations" section of the Suggestions tab lists these cards on
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import math
 from typing import Callable
 import tkinter as tk
 
@@ -30,6 +32,25 @@ from bio_ce.ui.widgets import Button, Card, Pill, TextArea, WrapLabel
 BUTTON_KEYS = {EXISTS: "capture.card.exists", UPDATE: "capture.card.update", NEW: "capture.card.new"}
 # The hosts a candidate is stored with (R2 §11.1) and the names every screen uses for them.
 _HOSTS = {"claude-code": "claude", "claude": "claude", "codex": "codex"}
+
+
+def days_left(expires_at: str | None, now: datetime | None = None) -> int | None:
+    """Whole days, rounded up, until a candidate is erased (at least 1 while it still waits); None: no date."""
+    if not expires_at:
+        return None
+    try:
+        when = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    seconds = (when - (now or datetime.now(timezone.utc))).total_seconds()
+    return max(1, math.ceil(seconds / 86_400))
+
+
+def _days_note(expires_at: str | None) -> str:
+    days = days_left(expires_at)
+    return "" if days is None else t("capture.card.expires_in", count=days)
 
 
 def _host(stored: str) -> str:
@@ -53,37 +74,45 @@ class CaptureCard(Card):
         self.view = view
         self.on_judge = on_judge
         self.rows: dict[str, tk.Frame] = {}
+        self.space_name = space_name
+        self.chosen = candidate  # the one the buttons decide (a grouped card: the user may choose another)
         head = tk.Frame(self.body, background=c.surface)
         head.pack(fill="x")
         Pill(head, theme, t("capture.card.found"), "info").pack(side="left")
-        # The rule that found it (R1 … R9) is an internal value: not shown (leak scan 2026-11-21).
-        where = [_host(candidate.host), format_timestamp(candidate.said_at, empty=""), space_name]
-        self.head_line = tk.Label(head, text=" · ".join(part for part in where if part), font=theme.font("caption"),
+        self.head_line = tk.Label(head, text="", font=theme.font("caption"),
                                   background=c.surface, foreground=c.text_muted)
         self.head_line.pack(side="left", padx=(theme.px(SPACE_S), 0))
+        # A candidate is erased 14 days after it was found (D6): the card says how long is left (owner 2026-11-21).
+        self.expires_note = tk.Label(self.body, text="", font=theme.font("caption"), background=c.surface,
+                                     foreground=c.text_muted, anchor="w")
+        self.expires_note.pack(fill="x")
         # A sentence found in a conversation has no title: say what happens to an empty one (self check 2026-11-21).
         self.title_hint = tk.Label(self.body, text=t("capture.card.title_hint"), font=theme.font("caption"),
                                    background=c.surface, foreground=c.text_muted, anchor="w")
         if not candidate.title:
             self.title_hint.pack(fill="x", pady=(theme.px(SPACE_S), 0))
         self.title_var = tk.StringVar(master=self, value=candidate.title)
-        tk.Entry(self.body, textvariable=self.title_var, font=theme.font("body_strong"), background=c.surface_alt,
-                 foreground=c.text, insertbackground=c.text, relief="flat").pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        self.title_entry = tk.Entry(self.body, textvariable=self.title_var, font=theme.font("body_strong"),
+                                    background=c.surface_alt, foreground=c.text, insertbackground=c.text, relief="flat")
+        self.title_entry.pack(fill="x", pady=(theme.px(SPACE_S), 0))
         self.text = TextArea(self.body, theme, font="body")
         self.text.text.configure(height=3)
         self.text.set(candidate.content)
         self.text.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
-        if candidate.quote:
-            WrapLabel(self.body, t("capture.card.quote", quote=short(candidate.quote, 200)), font=theme.font("caption"),
-                      foreground=c.text_muted).pack(fill="x", pady=(theme.px(SPACE_XS), 0))
-        # R2 §7.3: the same topic found more than once is this one card; deciding it decides them all.
-        self.group_note = WrapLabel(self.body, t("capture.card.grouped", count=len(others)) if others else "",
+        self.quote = WrapLabel(self.body, "", font=theme.font("caption"), foreground=c.text_muted)
+        # R2 §7.3: the same topic found more than once is this one card. Every one of them is shown in full and the
+        # user chooses the text to save; the others are not closed and wait for the next card (owner 2026-11-21).
+        members = (candidate, *others)
+        self.members = {getattr(member, "candidate_id", 0): member for member in members}
+        self.pick = tk.IntVar(master=self, value=getattr(candidate, "candidate_id", 0))
+        self.member_rows: dict[int, tk.Frame] = {}
+        self.group_note = WrapLabel(self.body, t("capture.card.grouped", count=len(members)) if others else "",
                                     font=theme.font("caption"), foreground=c.text_muted)
         if others:
             self.group_note.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
-            for other in others:
-                WrapLabel(self.body, "· " + short(other.content, 120), font=theme.font("caption"),
-                          foreground=c.text_muted).pack(fill="x")
+            for member in members:
+                self._member(member)
+        self._show_chosen()
         self.target = tk.StringVar(master=self, value=view.similar[0].memory_id if view.similar else "")
         self._similar(view)
         buttons = tk.Frame(self.body, background=c.surface)
@@ -98,6 +127,53 @@ class CaptureCard(Card):
         if not view.similar:
             self.buttons[EXISTS].set_enabled(False)
             self.buttons[UPDATE].set_enabled(False)
+
+    def _member(self, member) -> None:
+        theme, c = self.theme, self.theme.colors
+        row = tk.Frame(self.body, background=c.surface)
+        row.pack(fill="x", pady=(theme.px(SPACE_XXS), 0))
+        tk.Radiobutton(row, variable=self.pick, value=member.candidate_id, command=self.choose_picked,
+                       background=c.surface, activebackground=c.surface, selectcolor=c.surface_alt,
+                       highlightthickness=0, borderwidth=0).pack(side="left", anchor="n")
+        text = tk.Frame(row, background=c.surface)
+        text.pack(side="left", fill="x", expand=True)
+        WrapLabel(text, member.content, font=theme.font("caption"), foreground=c.text_secondary).pack(fill="x")
+        when = [format_timestamp(member.said_at, empty=""), _days_note(member.expires_at)]
+        tk.Label(text, text=" · ".join(part for part in when if part), font=theme.font("caption"),
+                 background=c.surface, foreground=c.text_muted, anchor="w").pack(fill="x")
+        self.member_rows[member.candidate_id] = row
+
+    def choose_picked(self) -> None:
+        self.choose(self.pick.get())
+
+    def choose(self, candidate_id: int) -> None:
+        """Put one of the card's candidates in the title and text boxes: the buttons now decide that one."""
+        member = self.members.get(candidate_id)
+        if member is None:
+            return
+        self.pick.set(candidate_id)
+        self.chosen = member
+        self.title_var.set(member.title)
+        self.text.set(member.content)
+        self._show_chosen()
+
+    def _show_chosen(self) -> None:
+        chosen, theme = self.chosen, self.theme
+        # The rule that found it (R1 … R9) is an internal value: not shown (leak scan 2026-11-21).
+        where = [_host(chosen.host), format_timestamp(chosen.said_at, empty=""), self.space_name]
+        self.head_line.configure(text=" · ".join(part for part in where if part))
+        self.expires_note.configure(text=_days_note(getattr(chosen, "expires_at", None)))
+        if not self.expires_note.cget("text"):
+            self.expires_note.pack_forget()
+        if chosen.title:
+            self.title_hint.pack_forget()
+        elif not self.title_hint.winfo_manager():
+            self.title_hint.pack(fill="x", pady=(theme.px(SPACE_S), 0), before=self.title_entry)
+        self.quote.configure(text=t("capture.card.quote", quote=short(chosen.quote, 200)) if chosen.quote else "")
+        if chosen.quote and not self.quote.winfo_manager():
+            self.quote.pack(fill="x", pady=(theme.px(SPACE_XS), 0), after=self.text)
+        elif not chosen.quote:
+            self.quote.pack_forget()
 
     def _similar(self, view: CardView) -> None:
         theme, c = self.theme, self.theme.colors
@@ -179,4 +255,4 @@ class CaptureCard(Card):
         return judgement
 
 
-__all__ = ["BUTTON_KEYS", "CaptureCard"]
+__all__ = ["BUTTON_KEYS", "CaptureCard", "days_left"]
