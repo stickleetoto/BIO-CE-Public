@@ -1,0 +1,113 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""Design R2 §7.1-§7.2 in the running app: candidates expire and held ones come up without anyone calling a test
+helper.
+
+- a candidate older than 14 days is emptied and expired by a pass (``run_pass``), also when every host is off
+  (turning capture off keeps the candidates, so their 14 days must still run);
+- a candidate found while its session is still going waits ``held``; once the host has not written the
+  conversation file for 15 minutes, a pass brings it up (pending);
+- held candidates come up in the §7.2 order within the daily limit: seen most often, then R1·R2·R4, then
+  R3·R5·R6·R7·R8, then R4b, then R9 (at most 3 a day)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from bio_ce.capture.collector import collect_once, run_pass, upkeep
+from bio_ce.capture.service import CaptureService
+from bio_ce.control_store import ControlStore, control_database_for
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests.capture_fixtures import _claude_user, _write, make
+
+CLAUDE = "claude-code"
+
+
+class CaptureUpkeepTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="bio-ce-upkeep-")
+        self.fixture = make(Path(self.temp.name))
+        self.data = Path(self.temp.name) / "data"
+        self.database = self.data / "memories.sqlite3"
+        self.store = SQLiteMemoryStore(self.database)
+        self.control = ControlStore(control_database_for(self.database))
+        self.control.create_grant("claude")
+        self.service = CaptureService(self.store, self.control, self.control.spaces())
+        self.general = next(space for space in self.control.spaces() if space.space_id == "general")
+
+    def tearDown(self) -> None:
+        self.store.close()
+        self.control.close()
+        self.temp.cleanup()
+
+    def turn_on(self) -> None:
+        self.control.set_capture_setting(f"capture.enabled.{CLAUDE}", "1")
+        self.control.set_capture_setting(f"capture.consent.{CLAUDE}", json.dumps(
+            {"version": 1, "at": datetime.now(timezone.utc).isoformat(), "backfill_days": 0}))
+
+    def collect(self, now: datetime):
+        return collect_once(self.service, host=CLAUDE, root=self.fixture.claude_dir, data_folder=self.data, now=now)
+
+    def statuses(self) -> dict[str, str]:
+        return {c.content: c.status for status in ("held", "pending", "expired")
+                for c in self.control.capture_candidates(status=status)}
+
+    def submit(self, content: str, rule_id: str, *, now: datetime, hold: bool = True):
+        return self.service.submit(self.general, title="", content=content, rule_id=rule_id, host=CLAUDE, now=now,
+                                   hold=hold)
+
+    def test_a_pass_expires_old_candidates_even_with_every_host_off(self):
+        old = datetime.now(timezone.utc) - timedelta(days=15)
+        self.submit("다크 모드는 별로야", "R3", now=old, hold=False)
+        self.assertEqual(self.statuses(), {"다크 모드는 별로야": "pending"})
+        self.assertEqual(run_pass(self.database, {}, []), 0)
+        self.control.close()
+        self.control = ControlStore(control_database_for(self.database))
+        (expired,) = self.control.capture_candidates(status="expired")
+        self.assertEqual((expired.title, expired.content, expired.quote), ("", "", ""))
+
+    def test_a_candidate_waits_while_its_session_goes_on(self):
+        self.turn_on()
+        start = datetime.now(timezone.utc)
+        self.collect(start + timedelta(seconds=30))  # from now on: nothing yet
+        _write(self.fixture.claude_file, [_claude_user("탭은 안 씀", at=start.isoformat())], append=True)
+        os.utime(self.fixture.claude_file, (start.timestamp(), start.timestamp()))
+        self.collect(start + timedelta(minutes=1))
+        self.assertEqual(self.statuses(), {"탭은 안 씀": "held"}, "the session is still going")
+        later = start + timedelta(minutes=10)  # the host writes again (an answer, another message)
+        _write(self.fixture.claude_file, [_claude_user("ok", at=later.isoformat())], append=True)
+        os.utime(self.fixture.claude_file, (later.timestamp(), later.timestamp()))
+        self.collect(start + timedelta(minutes=16))
+        self.assertEqual(self.statuses(), {"탭은 안 씀": "held"}, "6 minutes since the last write")
+        self.collect(start + timedelta(minutes=26))
+        self.assertEqual(self.statuses(), {"탭은 안 씀": "pending"}, "15 minutes quiet: it comes up")
+
+    def test_held_ones_come_up_in_the_design_order_within_the_limits(self):
+        now = datetime.now(timezone.utc)
+        for index in range(5):
+            self.submit(f"그 보고서는 매주 금요일 {index}시에 보내자", "R9a", now=now - timedelta(minutes=index))
+        self.submit("배포는 늘 수동으로 해", "R4b", now=now)
+        self.submit("다크 모드는 별로야", "R3", now=now)
+        self.submit("앞으로 커밋 메시지는 영어로 써", "R1", now=now)
+        self.submit("나는 문서를 한국어로 읽어", "R2", now=now)
+        self.assertEqual(set(self.statuses().values()), {"held"})
+        self.assertEqual(upkeep(self.service, now + timedelta(minutes=1)), (0, 7))
+        statuses = self.statuses()
+        for content in ("배포는 늘 수동으로 해", "다크 모드는 별로야", "앞으로 커밋 메시지는 영어로 써",
+                        "나는 문서를 한국어로 읽어"):
+            self.assertEqual(statuses[content], "pending", content)
+        r9 = sorted(content for content, status in statuses.items() if status == "pending" and "보고서" in content)
+        self.assertEqual(r9, [f"그 보고서는 매주 금요일 {index}시에 보내자" for index in range(3)],
+                         "R9 at most 3 a day, the most recent first")
+        self.assertEqual(upkeep(self.service, now + timedelta(minutes=2)), (0, 0), "R9 is full today")
+        self.assertEqual(upkeep(self.service, now + timedelta(days=1)), (0, 2), "the next day")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,6 +22,9 @@ conversations** until you choose **Already there**, **Update this memory**, or *
 - It runs only while the BIO CE app is open: 5 seconds after it opens, then every 10 minutes, and when you press
   **Read now**. **Pause** (1 hour, today, or until you resume) applies to every tool, and what is said during a
   pause is never read.
+- **Candidates wait for the conversation to stop.** One found in a conversation still going shows in Suggestions
+  once the tool has not written that conversation for 15 minutes, up to 10 a day (at most 3 of them from short
+  replies). The 14 days also run while capture is off: the app checks once a day and whenever it opens.
 
 ## What it keeps
 
@@ -73,3 +76,4 @@ so look once more when you approve. When you approve, BIO CE's memory policy che
 | The tools' files are never changed | `test_capture_c1_sources.py`, `test_capture_c0_records.py` |
 | Approved once, also side by side or after a crash | `test_capture_candidates.py` |
 | No AI tool sees a candidate before you approve it | `tests/integration/test_capture_not_visible_to_ai.py` |
+| A candidate waits until its conversation is quiet 15 minutes; text gone after 14 days, capture off too | `tests/integration/test_capture_upkeep.py`, `test_capture_connections_ui.py` (daily maintenance) |

@@ -115,6 +115,17 @@ class CaptureConnectionsUiTests(unittest.TestCase):
         self.assertGreater(expired, 0)
         self.assertIn(f"이번 주 만료된 후보 {expired}개", dashboard.expired_line.text)
 
+    def test_the_daily_maintenance_expires_candidates_while_capture_is_off(self):
+        general = next(space for space in self.app.spaces() if space.space_id == "general")
+        self.capture_service().submit(general, title="", content="다크 모드는 별로야", rule_id="R3", host="claude-code",
+                                      now=datetime.now(timezone.utc) - timedelta(days=15))
+        self.assertIsNone(self.control.capture_setting("capture.enabled.claude-code"), "capture is off")
+        self.app.inbox_maintenance()
+        self.root.after_cancel(self.app._maintenance_after)
+        (expired,) = self.control.capture_candidates(status="expired")
+        self.assertEqual((expired.title, expired.content), ("", ""))
+        self.assertEqual(self.control.capture_candidates(status="pending"), [])
+
     def capture_service(self):
         return self.service.capture(self.control, self.app.spaces())
 

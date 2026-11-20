@@ -79,7 +79,7 @@ class MetricsTests(unittest.TestCase):
         _write(self.fixture.claude_file, [_claude_user(f"{SECRET}\n다크 모드는 별로야",
                                                        at=datetime.now(timezone.utc).isoformat())], append=True)
         collect_once(self.service, host="claude-code", root=self.fixture.claude_dir, data_folder=self.data,
-                     now=datetime.now(timezone.utc) + timedelta(minutes=1))
+                     now=datetime.now(timezone.utc) + timedelta(minutes=16))  # R2 §7.1: the session is quiet
         values = {key: value for _day, key, value in self.control.metrics("2000-01-01")}
         self.assertEqual(values["secret_dropped.GitHub token"], 1)
         self.assertEqual(values["pending.count"], 1)

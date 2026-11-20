@@ -403,6 +403,12 @@ class DesktopMemoryService:
         from bio_ce.capture.service import CaptureService
         return CaptureService(self._store, control, spaces, profile=os.environ.get("USERPROFILE"))
 
+    def capture_upkeep(self, control: ControlStore) -> tuple[int, int]:
+        """Expire candidates past their 14 days and bring held ones up (R2 §7.1-§7.2), whether capture is on or
+        off; returns (expired, came up)."""
+        from bio_ce.capture.collector import upkeep
+        return upkeep(self.capture(control, control.spaces()))
+
     def curation(self, control: ControlStore, spaces) -> "CurationService":
         """Sorting suggestions for the inbox (v0.4.3 C) over this app's writable connection."""
         from bio_ce.curation import CurationService

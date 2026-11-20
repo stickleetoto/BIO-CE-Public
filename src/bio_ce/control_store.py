@@ -254,6 +254,10 @@ CREATE TABLE IF NOT EXISTS capture_files (
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
 CAPTURE_SHOWN_KEY = "capture.shown"  # app_settings row: "YYYY-MM-DD:n", candidates come up that day (D6)
+CAPTURE_SHOWN_R9_KEY = "capture.shown_r9"  # the same for R9 ones (R2 §7.2: at most 3 a day)
+# R2 §7.2: held ones come up by seen_count, then this rank, then the most recent.
+_CAPTURE_RANK = ("CASE WHEN rule_id IN ('R1', 'R2', 'R4') THEN 0 WHEN rule_id IN ('R3', 'R5', 'R6', 'R7', 'R8') "
+                 "THEN 1 WHEN rule_id = 'R4b' THEN 2 ELSE 3 END")
 
 
 SAVE_CURATED = "curated"
@@ -945,6 +949,8 @@ class ControlStore:
                 return None
             if counted and values.get("status") == "pending":
                 self._count_shown(str(values["created_at"])[:10], 1)
+                if str(values.get("rule_id", "")).startswith("R9"):
+                    self._count_shown(str(values["created_at"])[:10], 1, key=CAPTURE_SHOWN_R9_KEY)
             row = self._connection.execute("SELECT * FROM capture_candidates WHERE candidate_id = ?",
                                            (cursor.lastrowid,)).fetchone()
         return self._capture_row(row)
@@ -975,23 +981,24 @@ class ControlStore:
             rows = self._connection.execute(query, values).fetchall()
         return [self._capture_row(row) for row in rows]
 
-    def capture_candidates_shown_on(self, day: str) -> int:
+    def capture_candidates_shown_on(self, day: str, *, key: str = CAPTURE_SHOWN_KEY) -> int:
         """How many candidates came up (pending) on ``day`` (YYYY-MM-DD, UTC): the daily limit counts these.
-        An app_settings row ``capture.shown`` = "day:count", so a held one promoted later counts on its day."""
+        An app_settings row ``capture.shown`` = "day:count", so a held one promoted later counts on its day
+        (``capture.shown_r9`` counts the R9 ones among them)."""
         with self._lock:
-            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
-                                           (CAPTURE_SHOWN_KEY,)).fetchone()
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
         when, _, count = (row[0] if row else "").partition(":")
         return int(count) if when == day and count.isdigit() else 0
 
-    def _count_shown(self, day: str, more: int) -> None:
+    def _count_shown(self, day: str, more: int, *, key: str = CAPTURE_SHOWN_KEY) -> None:
         if more <= 0:
             return
-        value = f"{day}:{self.capture_candidates_shown_on(day) + more}"
+        value = f"{day}:{self.capture_candidates_shown_on(day, key=key) + more}"
         self._connection.execute(
             "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            (CAPTURE_SHOWN_KEY, value, _now()))
+            (key, value, _now()))
+
     def decide_capture_candidate(self, candidate_id: int, *, status: str, flags, decided_at: str,
                                  result_memory_id: str | None = None, result_revision_id: str | None = None,
                                  related_memory_id: str | None = None,
@@ -1026,14 +1033,33 @@ class ControlStore:
             self.checkpoint()
         return cursor.rowcount
 
-    def promote_capture_candidates(self, room: int, now: str) -> int:
+    def promote_capture_candidates(self, room: int, now: str, *, quiet_before: str, r9_room: int) -> int:
+        """Bring up to ``room`` held candidates up (R2 §7.1-§7.2), at most ``r9_room`` of them R9 ones, skipping
+        those whose session's file grew after ``quiet_before`` (the session is still going)."""
+        if room <= 0:
+            return 0
         with self._write():
-            cursor = self._connection.execute(
-                "UPDATE capture_candidates SET status = 'pending' WHERE candidate_id IN "
-                "(SELECT candidate_id FROM capture_candidates WHERE status = 'held' ORDER BY seen_count DESC, "
-                "created_at DESC LIMIT ?)", (int(room),))
-            self._count_shown(now[:10], cursor.rowcount)
-        return cursor.rowcount
+            rows = self._connection.execute(
+                "SELECT candidate_id, rule_id FROM capture_candidates AS c WHERE status = 'held' AND NOT EXISTS "
+                "(SELECT 1 FROM capture_files AS f WHERE c.session_id != '' AND f.host = c.host "
+                "AND f.session_id = c.session_id AND f.last_growth_at > ?) "
+                f"ORDER BY seen_count DESC, {_CAPTURE_RANK}, created_at DESC, candidate_id DESC",
+                (quiet_before,)).fetchall()
+            chosen, r9 = [], 0
+            for candidate_id, rule_id in rows:
+                if len(chosen) >= room:
+                    break
+                if str(rule_id).startswith("R9"):
+                    if r9 >= r9_room:
+                        continue
+                    r9 += 1
+                chosen.append(int(candidate_id))
+            for candidate_id in chosen:
+                self._connection.execute("UPDATE capture_candidates SET status = 'pending' WHERE candidate_id = ? "
+                                         "AND status = 'held'", (candidate_id,))
+            self._count_shown(now[:10], len(chosen))
+            self._count_shown(now[:10], r9, key=CAPTURE_SHOWN_R9_KEY)
+        return len(chosen)
 
     # Capture: files read and settings (design R2 §3.3, §11.1) ------------------------------------------------
 

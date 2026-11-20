@@ -1149,8 +1149,10 @@ STRINGS: dict[str, object] = {
     "capture.pause.today": "Today",
     "capture.pause.forever": "Until I resume",
     "capture.pause.confirm": "Pause",
-    "capture.ran": {"one": "Found {count} new candidate in conversations.",
-                    "other": "Found {count} new candidates in conversations."},
+    "capture.ran": {"one": "Found {count} new candidate in conversations. From a conversation still going, it shows "
+                           "in Suggestions 15 minutes after the conversation stops.",
+                    "other": "Found {count} new candidates in conversations. Those from a conversation still going "
+                             "show in Suggestions 15 minutes after the conversation stops."},
     "capture.ran_none": "No new candidates.",
     "capture.run_failed": "BIO CE couldn't read the conversations. Try again in a moment.",
     "capture.preview.title": "Capture comparison (evaluation)",

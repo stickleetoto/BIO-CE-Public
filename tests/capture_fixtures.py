@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
+import time
 
 MARK = "MARKER-not-a-person-9c41"
 CLAUDE_SESSION = "11111111-aaaa-4bbb-8ccc-000000000001"
@@ -173,9 +175,15 @@ def write_codex(root: Path, fixture: Fixture) -> Path:
 
 
 def make(root: Path) -> Fixture:
+    """The conversations are over: their files were last written an hour ago (R2 §7.1 brings a session's
+    candidates up once its file has been quiet for 15 minutes). A test that writes more sets its own times."""
     fixture = Fixture(root / "claude", root / "codex")
     write_claude(fixture.claude_dir, fixture)
     write_codex(fixture.codex_home, fixture)
+    hour_ago = time.time() - 3600
+    for path in (*fixture.claude_dir.rglob("*"), *fixture.codex_home.rglob("*")):
+        if path.is_file():
+            os.utime(path, (hour_ago, hour_ago))
     return fixture
 
 

@@ -8,8 +8,9 @@ A candidate is one sentence found in a conversation that may be worth keeping. I
 
 - **Submit** (the collection path, 2-C): the quick check, then the five similar ones, then a card
   (``judge.card_view``). Already there by the quick check is kept as ``duplicate`` (``judged_by_quick``) with its
-  text emptied at once; anything else waits as ``pending``, or ``held`` past the daily limit (D6: 10 a day), with
-  the memory it relates to. The same sentence (its HMAC signature) never becomes a second candidate: it counts
+  text emptied at once; anything else waits as ``pending``, or ``held`` past the daily limit (D6: 10 a day, R9
+  ones at most 3) or, from a collection pass, until its session has been quiet 15 minutes (§7.1; ``promote``),
+  with the memory it relates to. The same sentence (its HMAC signature) never becomes a second candidate: it counts
   ``seen_count`` up, also after it was rejected or expired (§7.2). A candidate expires 14 days after it was made.
 - **Decide** (the card): ``approve(candidate_id, judgement)`` with the user's ``Judgement``. ``exists`` writes no
   memory (``duplicate``); ``update`` revises the chosen memory only while it is still the revision the card showed
@@ -32,7 +33,7 @@ import hmac
 
 from bio_ce.capture.judge import NEW, USER, Judgement, card_view
 from bio_ce.capture.match import EXISTS, UPDATE
-from bio_ce.control_store import CaptureCandidate, ControlStore
+from bio_ce.control_store import CAPTURE_SHOWN_R9_KEY, CaptureCandidate, ControlStore
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
 from bio_ce.importer import make_title
 from bio_ce.inbox import inbox_scope
@@ -41,7 +42,9 @@ from bio_ce.spaces import Space
 
 APPROVED_SOURCE_TYPE = "conversation-capture-user-approved"
 DAILY_LIMIT = 10  # D6: candidates shown a day; the rest wait (held)
+R9_DAILY_LIMIT = 3  # R2 §7.2: of those, R9 ones (the short replies) at most 3
 EXPIRE_DAYS = 14  # D6: from the day a candidate was made
+QUIET = timedelta(minutes=15)  # R2 §7.1: a session's candidates wait until its file has not grown this long
 CAPTURE_HOST = "bio-ce-capture"
 
 
@@ -73,9 +76,10 @@ class CaptureService:
     def submit(self, space: Space, *, title: str, content: str, rule_id: str, host: str, category: str = "recurring_fact",
                evidence: str = "user_stated", quote: str = "", session_id: str = "", record_ref: str = "",
                said_at: str | None = None, flags: tuple[str, ...] = (), now: datetime | None = None,
-               asked: bool = False
+               asked: bool = False, hold: bool = False
                ) -> CaptureCandidate | None:
-        """Keep one candidate; None when the same sentence was a candidate before (only counted)."""
+        """Keep one candidate; None when the same sentence was a candidate before (only counted). ``hold``: it
+        waits ``held`` whatever today's count (a collection pass: its session may still be going, §7.1)."""
         moment = now or datetime.now(timezone.utc)
         signature = self.signature(title, content)
         if self.control.count_capture_signature(signature):
@@ -90,9 +94,12 @@ class CaptureService:
                 related_revision_id=quick.revision_id, signature=signature, status="duplicate",
                 expires_at=None, decided_at=_stamp(moment))
         related = view.similar[0] if view.similar and view.expanded else None
-        shown_today = self.control.capture_candidates_shown_on(_stamp(moment)[:10])
+        day = _stamp(moment)[:10]
+        room = self.control.capture_candidates_shown_on(day) < DAILY_LIMIT and (
+            not rule_id.startswith("R9")
+            or self.control.capture_candidates_shown_on(day, key=CAPTURE_SHOWN_R9_KEY) < R9_DAILY_LIMIT)
         # A pasted conversation (R2 §8.2) is the user's own request: its candidates come up at once, outside the limit.
-        status = "pending" if asked or shown_today < DAILY_LIMIT else "held"
+        status = "pending" if asked or (room and not hold) else "held"
         extra = list(view.quick.flags()) if view.quick is not None else []  # the quick check saw an update
         return self.control.add_capture_candidate(counted=not asked,
             created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref, said_at=said_at,
@@ -110,10 +117,14 @@ class CaptureService:
         return expired
 
     def promote(self, now: datetime | None = None) -> int:
-        """Held candidates come up while today's limit allows, oldest first; returns how many."""
+        """Held candidates come up while today's limit allows (§7.2 order, R9 at most 3 a day), except those whose
+        session's file grew in the last 15 minutes (§7.1); returns how many."""
         moment = now or datetime.now(timezone.utc)
-        room = DAILY_LIMIT - self.control.capture_candidates_shown_on(_stamp(moment)[:10])
-        return self.control.promote_capture_candidates(room, _stamp(moment)) if room > 0 else 0
+        day = _stamp(moment)[:10]
+        room = DAILY_LIMIT - self.control.capture_candidates_shown_on(day)
+        r9_room = R9_DAILY_LIMIT - self.control.capture_candidates_shown_on(day, key=CAPTURE_SHOWN_R9_KEY)
+        return self.control.promote_capture_candidates(room, _stamp(moment), quiet_before=_stamp(moment - QUIET),
+                                                       r9_room=max(0, r9_room))
 
     def view(self, candidate: CaptureCandidate):
         """What the candidate's card shows now (``judge.card_view``: the quick check, the five similar ones)."""

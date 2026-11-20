@@ -56,7 +56,7 @@ class CaptureSwitchTests(unittest.TestCase):
 
     def collect(self, now=None):
         result = collect_once(self.service, host=CLAUDE, root=self.root, data_folder=self.data,
-                              now=now or datetime.now(timezone.utc) + timedelta(minutes=1))
+                              now=now or datetime.now(timezone.utc) + timedelta(minutes=16))  # R2 §7.1: quiet
         record_run(self.control, CLAUDE, result)
         return result
 

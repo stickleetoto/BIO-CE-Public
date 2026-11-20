@@ -17,6 +17,11 @@ with a related memory, topic overlap 0.45 or more), and for a short reply with t
 the conversation's folder (``spaces.resolve_folder``; never Personal). The new position is kept after the file's
 candidates are kept, so a pass cut short reads the rest next time (and a repeat is only counted, by its signature).
 
+What a pass finds waits ``held`` (R2 §7.1): the session may still be going. ``upkeep`` (end of every pass, and the
+app's daily maintenance, which also runs while capture is off) expires candidates past their 14 days and brings
+held ones up once their session's file has not been written for 15 minutes (``capture_files.last_growth_at`` is
+when the host last wrote it), in the §7.2 order within the daily limit.
+
 Limits a pass (R2 §3.2): 64 MB of new bytes and 2 seconds. Nothing is read before consent, and the memories file is
 never written here (only an approval writes a memory).
 """
@@ -34,7 +39,7 @@ import time
 from bio_ce.capture.extract import extract_person, extract_reply
 from bio_ce.capture.judge import RELATED, similar_memories
 from bio_ce.capture.sanitize import clean_person
-from bio_ce.capture.service import CaptureService
+from bio_ce.capture.service import CaptureService, _stamp
 from bio_ce.control_store import MODE_PAUSED
 from bio_ce.capture.sources import BUDGET, FileState, _line_end_before, file_key, find, new_state, read_new
 from bio_ce.server_lifetime import process_alive
@@ -163,6 +168,7 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
                     state, since = new_state(key, host, root, path, from_now=True), None
             if state.state != "active":
                 continue
+            written = _stamp(datetime.fromtimestamp(path.stat().st_mtime, timezone.utc))  # the host's last write
             before = state.read_offset
             passed = read_new(state, root, with_ai=True, since=since, budget=budget - used)
             used += max(0, passed.state.read_offset - before)
@@ -185,16 +191,21 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
                                           rule_id=candidate.rule_id, host=host, category=candidate.category,
                                           evidence=candidate.evidence, quote=candidate.quote,
                                           session_id=said.session_id, record_ref=said.record_ref,
-                                          said_at=said.said_at, flags=tuple(candidate.flags), now=moment)
+                                          said_at=said.said_at, flags=tuple(candidate.flags), now=moment, hold=True)
                     if saved is None:
                         result.repeats += 1
                     else:
                         result.candidates += 1
-            control.save_capture_file({**_state_row(passed.state), "last_growth_at":
-                                       moment.isoformat() if passed.state.read_offset > before else
-                                       (row or {}).get("last_growth_at")})
+            control.save_capture_file({**_state_row(passed.state), "last_growth_at": written})
+        upkeep(service, moment)
         _measure(control, result, moment)
     return result
+
+
+def upkeep(service: CaptureService, now: datetime | None = None) -> tuple[int, int]:
+    """Expire what is past its 14 days, then bring held ones up (§7.1-§7.2); returns (expired, came up)."""
+    moment = now or datetime.now(timezone.utc)
+    return service.expire(moment), service.promote(moment)
 
 
 def _measure(control, result: Collected, moment: datetime) -> None:
@@ -223,6 +234,7 @@ def run_pass(database: Path, roots: dict[str, Path], hosts: list[str], *, profil
             result = collect_once(service, host=host, root=roots[host], data_folder=database.parent, profile=profile)
             record_run(control, host, result)
             found += result.candidates
+        upkeep(service)  # also when every host was off or skipped: the 14 days still run
         return found
     finally:
         store.close()
@@ -302,4 +314,4 @@ def _related(service: CaptureService, space, text: str) -> bool:
 
 
 __all__ = ["BACKFILL_DAYS", "CONSENT_VERSION", "Collected", "SECONDS", "collect_once", "pause", "record_run", "run_pass",
-           "resume", "turn_off", "turn_off_and_clear", "turn_on"]
+           "resume", "turn_off", "turn_off_and_clear", "turn_on", "upkeep"]

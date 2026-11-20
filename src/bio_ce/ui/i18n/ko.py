@@ -1088,7 +1088,10 @@ STRINGS: dict[str, object] = {
     "capture.pause.today": "오늘",
     "capture.pause.forever": "다시 켤 때까지",
     "capture.pause.confirm": "일시정지",
-    "capture.ran": {"one": "대화에서 새 후보 {count}개를 찾았습니다.", "other": "대화에서 새 후보 {count}개를 찾았습니다."},
+    "capture.ran": {"one": "대화에서 새 후보 {count}개를 찾았습니다. 진행 중인 대화의 후보는 대화가 15분 멈춘 뒤 제안 탭에 "
+                           "보입니다.",
+                    "other": "대화에서 새 후보 {count}개를 찾았습니다. 진행 중인 대화의 후보는 대화가 15분 멈춘 뒤 제안 탭에 "
+                             "보입니다."},
     "capture.ran_none": "새 후보가 없습니다.",
     "capture.run_failed": "대화를 읽지 못했습니다. 잠시 뒤 다시 해 보세요.",
     "capture.preview.title": "수집 방식 비교 (평가용)",

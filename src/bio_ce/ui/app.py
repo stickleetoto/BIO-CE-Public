@@ -871,7 +871,16 @@ class BIOCEDesktop:
     def inbox_maintenance(self) -> None:
         """Daily inbox pass (expiry proposals, due discards); every two minutes while a clean-up waits."""
         self._maintenance_after = None
-        control = getattr(self.connection_manager, "control", None) if self.allowed("review").enabled else None
+        own = getattr(self.connection_manager, "control", None)
+        if own is not None and not self._capture_busy:
+            # R2 §7.2: a candidate's 14 days run while capture is off too (turning it off keeps the candidates).
+            try:
+                expired, came_up = self.service.capture_upkeep(own)
+            except Exception:  # noqa: BLE001 - an older control file, or tried again on the next pass
+                expired = came_up = 0
+            if expired or came_up:
+                self.data_changed()
+        control = own if self.allowed("review").enabled else None
         delay = 24 * 60 * 60 * 1000
         if control is not None:
             try:
