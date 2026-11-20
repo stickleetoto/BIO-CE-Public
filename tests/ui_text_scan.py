@@ -35,7 +35,8 @@ KEY = re.compile(r"[A-Z]|F\d{1,2}")  # a key name: E, M, F5
 # Shown as they are: paths, file names and kinds, version numbers, IDs (copied for support), the automatic backups'
 # file-name prefix.
 _KEEP_AS_IS = (re.compile(r"\S*[\\/]\S*"), re.compile(r"\S*\.(?:sqlite3|json|toml|md|zip|exe|ps1|txt|log)(?![A-Za-z])"),
-               re.compile(r"v?\d+(?:\.\d+)+(?:-?rc\d+)?"), re.compile(r"\b(?:mem|rev)_[0-9a-f…]+"),
+               re.compile(r"v?\d+(?:\.\d+)+(?:-?(?:rc|dev)\d+)?"),  # a version, a development build's too (0.4.5-dev1)
+re.compile(r"\b(?:mem|rev)_[0-9a-f…]+"),
                re.compile(r"\bauto-…"),
                # Codex's settings key and BIO CE's server name as they are written in config.toml.
                re.compile(r"omit_tools_from(?: = \[\"code_mode\"\])?"), re.compile(r"(?<![\w-])bio-ce(?![\w-])"))

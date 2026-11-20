@@ -179,6 +179,9 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("memory store was opened read-only", "svc.store.readonly"),
     # context_copy.py (v0.4.5 "Copy my context", engine part)
     ("budget must be a positive number of characters, or None for everything", "svc.copy.budget"),
+    # capture/judge.py (v0.4.5 candidate card)
+    ("unknown judgement", "svc.capture.unknown_judgement"),
+    ("an existing or updated memory needs its ID", "svc.capture.judgement_needs_id"),
     ("{field} must not be empty", "svc.model.empty"),
     ("{field} exceeds {limit} characters", "svc.model.too_long"),
     ("{field} contains a control character", "svc.model.control_character"),

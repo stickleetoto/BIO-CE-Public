@@ -125,6 +125,32 @@ class HookContractSnapshotTests(unittest.TestCase):
         self.assertEqual(new, old["outputs"])
         self.assertTrue(all(text for _code, text in new.values()), "positive control: every event printed context")
 
+    def test_after_going_back_to_v044_turning_hooks_off_and_on_takes_the_stop_hook_away(self):
+        """The spike guide's rollback (2026-11-20): v0.4.4 doesn't know ``stop`` (its command line exits 2, which
+        Claude Code reads as "don't stop"), so a Stop hook left from this build must go. v0.4.4's own install and
+        remove take every handler of its program, the Stop one too."""
+        old_src = self.export_tag_src()
+        command = host_hooks.HookCommand(self.exe, self.database, self.grant.connection_id, self.token)
+        settings = {"reinstall": self.root / "back" / "a" / "settings.json",
+                    "remove": self.root / "back" / "b" / "settings.json"}
+        for path in settings.values():
+            host_hooks.install_hooks("claude", path, command, stop_extract=True)
+            self.assertIn("Stop", json.loads(path.read_text(encoding="utf-8"))["hooks"])
+        child = (
+            "import sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\n"
+            "from bio_ce import host_hooks\n"
+            "command = host_hooks.HookCommand(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.argv[5])\n"
+            "host_hooks.install_hooks('claude', Path(sys.argv[6]), command)\n"
+            "host_hooks.remove_hooks(Path(sys.argv[7]), Path(sys.argv[2]))\n")
+        done = subprocess.run([sys.executable, "-c", child, str(old_src), str(self.exe), str(self.database),
+                               self.grant.connection_id, self.token, str(settings["reinstall"]),
+                               str(settings["remove"])], capture_output=True, text=True, timeout=120, cwd=self.root)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        reinstalled = json.loads(settings["reinstall"].read_text(encoding="utf-8"))["hooks"]
+        self.assertNotIn("Stop", reinstalled)
+        self.assertEqual(set(reinstalled), {"SessionStart", "UserPromptSubmit"})
+        self.assertNotIn("hooks", json.loads(settings["remove"].read_text(encoding="utf-8")))
+
 
 if __name__ == "__main__":
     unittest.main()

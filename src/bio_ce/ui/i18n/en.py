@@ -1569,6 +1569,8 @@ STRINGS: dict[str, object] = {
     "svc.store.query": "query must be text of at most 8192 characters",
     "svc.store.readonly": "memory store was opened read-only",
     "svc.copy.budget": "budget must be a positive number of characters, or None for everything",
+    "svc.capture.unknown_judgement": "unknown judgement",
+    "svc.capture.judgement_needs_id": "an existing or updated memory needs its ID",
     "svc.model.empty": "{field} must not be empty",
     "svc.model.too_long": "{field} exceeds {limit} characters",
     "svc.model.control_character": "{field} contains a control character",
