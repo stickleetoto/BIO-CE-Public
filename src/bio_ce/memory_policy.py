@@ -14,12 +14,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from functools import lru_cache
 import math
 import re
 import unicodedata
-
-from bio_ce.korean import SUBJECTS, stem
 
 
 CATEGORIES = {
@@ -222,69 +219,19 @@ def normalize(text: str) -> str:
     return " ".join(re.findall(r"\w+", text))
 
 
-# Compare Korean by word stems, without the subject (night 2026-11-19): "사용자는 주말에 자전거를 탄다" and "나 주말에
-# 자전거 타" are the same fact, and "사용자는 다크 테마를 선호한다" no longer shares half its letters with "사용자는 한국어
-# 답변을 선호한다" through "사용자는 …를 선호한다". Only the comparison changes; what is stored never does.
-KOREAN_FORMS = True
+# The duplicate, merge, conflict, and import checks compare text as v0.4.4 does (owner, 2026-11-20). The night's
+# Korean-stem comparison was taken out: on an outside evaluation set it found no more duplicates and made more
+# wrong update suggestions. Korean stems stay in search (bio_ce.korean, retrieval.fts5); a new duplicate check is
+# left to the v0.4.5 capture design.
 
 
-def comparable(text: str) -> str:
-    """``normalize(text)`` with each Korean word cut to its stem and the subject words ("사용자는", "나") left out."""
-    if not KOREAN_FORMS:
-        return normalize(text)
-    return _stem_form(text)
-
-
-@lru_cache(maxsize=8192)
-def _stem_form(text: str) -> str:
-    # Cached: the import preview and the suggestion finder compare the same memory texts with many lines.
-    kept = []
-    for word in normalize(text).split():
-        base = stem(word)
-        if word not in SUBJECTS and base not in SUBJECTS:
-            kept.append(base)
-    return " ".join(kept)
-
-
-CONTAINED_MIN_CHARS = 8
-
-
-def said_inside(content: str, text: str) -> bool:
-    """``content`` is said inside ``text``: as typed (the earlier check), or, for a casual or differently inflected
-    Korean sentence, by stems ("나 주말에 자전거 타" inside "사용자는 주말에 자전거를 탄다"). The stem form must be
-    at least ``CONTAINED_MIN_CHARS`` long, so a word or two never counts."""
-    if normalize(content) in normalize(text):
-        return True
-    if not KOREAN_FORMS:
-        return False
-    mine = comparable(content)
-    return len(mine) >= CONTAINED_MIN_CHARS and mine in comparable(text)
-
-
-def _ratio(a: str, b: str) -> float:
+def similarity(left: str, right: str) -> float:
+    a, b = normalize(left), normalize(right)
     if not a or not b:
         return 0.0
     if a == b:
         return 1.0
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
-
-
-def similarity(left: str, right: str) -> float:
-    """How alike two texts read (0 to 1): the higher of the letters as typed and the Korean stems without the subject.
-    Never lower than before the stems were added (night 2026-11-19), so nothing found alike before is missed now;
-    "different topic" is decided by ``curation.topic_overlap``, not by this."""
-    plain = _ratio(normalize(left), normalize(right))
-    if not KOREAN_FORMS or plain == 1.0:
-        return plain
-    a, b = comparable(left), comparable(right)
-    if not a or not b:
-        return plain
-    if a == b:
-        return 1.0
-    matcher = SequenceMatcher(None, a, b, autojunk=False)
-    if matcher.real_quick_ratio() <= plain or matcher.quick_ratio() <= plain:  # upper bounds: can't beat plain
-        return plain
-    return max(plain, matcher.ratio())
 
 
 def decide_create(
@@ -308,7 +255,7 @@ def decide_create(
         return Decision(REJECT, (f"category must be one of: {', '.join(CATEGORIES)}",))
     candidate = f"{title}\n{content}"
     for memory_id, text in existing:
-        if similarity(candidate, text) >= DUPLICATE_THRESHOLD or said_inside(content, text):
+        if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
             return Decision(DUPLICATE, ("an equivalent memory already exists; update it instead if the user "
                                         "changed something",), duplicate_of=memory_id)
     if category == "correction":
@@ -361,7 +308,7 @@ def decide_collect(
         return Decision(REJECT, ("a question is not a lasting fact; store the answer the user confirmed instead",))
     candidate = f"{title}\n{content}"
     for memory_id, text in existing:
-        if similarity(candidate, text) >= DUPLICATE_THRESHOLD or said_inside(content, text):
+        if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
             return Decision(DUPLICATE, ("an equivalent memory already exists",), duplicate_of=memory_id)
     if _CREDENTIAL_WORDS.search(f"{title} {content}"):
         return Decision(REVIEW, ("mentions credentials or sensitive identifiers",))

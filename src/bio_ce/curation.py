@@ -28,7 +28,7 @@ from typing import Any, Iterable
 
 from bio_ce.control_store import ControlStore, ControlStoreError
 from bio_ce.core.models import MemoryNotFoundError, MemoryRevision, MemoryScope, SourceProvenance
-from bio_ce.memory_policy import DUPLICATE_THRESHOLD, comparable, detect_secrets, normalize, similarity
+from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
 from bio_ce.spaces import Space
 from bio_ce.inbox import kept_scope
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
@@ -560,7 +560,7 @@ def _marks(text: str, common: frozenset[str]) -> set[str]:
     """Two-letter pieces of the words that carry the meaning (not stop words or words most items share).
     Pieces, not whole words, so "달리기를" and "달리기는" still match."""
     marks: set[str] = set()
-    for word in _WORD.findall(comparable(text)):
+    for word in _WORD.findall(normalize(text)):
         if word not in _STOP and word not in common:
             marks |= {word[index:index + 2] for index in range(len(word) - 1)}
     return marks
@@ -584,7 +584,7 @@ def _common_words(texts: Iterable[str]) -> frozenset[str]:
         return frozenset()
     counts: dict[str, int] = defaultdict(int)
     for text in texts:
-        for word in set(_WORD.findall(comparable(text))):  # the same words _marks looks at
+        for word in set(_WORD.findall(normalize(text))):
             counts[word] += 1
     return frozenset(word for word, count in counts.items() if count * 5 >= len(texts) * 4)
 
