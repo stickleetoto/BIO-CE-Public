@@ -1,0 +1,203 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""Capture candidates: kept, judged, approved (design R2 stage C4: §7.1-§7.5, §7.3a B, §11.1, §11.3).
+
+A candidate is one sentence found in a conversation that may be worth keeping. It lives in ``control.sqlite3``
+(``capture_candidates``), never in the memories file, until the user approves it on its card.
+
+- **Submit** (the collection path, 2-C): the quick check, then the five similar ones, then a card
+  (``judge.card_view``). Already there by the quick check is kept as ``duplicate`` (``judged_by_quick``) with its
+  text emptied at once; anything else waits as ``pending``, or ``held`` past the daily limit (D6: 10 a day), with
+  the memory it relates to. The same sentence (its HMAC signature) never becomes a second candidate: it counts
+  ``seen_count`` up, also after it was rejected or expired (§7.2). A candidate expires 14 days after it was made.
+- **Decide** (the card): ``approve(candidate_id, judgement)`` with the user's ``Judgement``. ``exists`` writes no
+  memory (``duplicate``); ``update`` revises the chosen memory only while it is still the revision the card showed
+  (``store.revise`` refuses otherwise, nothing changes); ``new`` adds a memory. The memory's source names the
+  candidate (``capture:<id>``) and carries the quote, ``judged_by`` and the judgement (§6 D7, Q5). The final text
+  goes through ``prepare_text`` like every write: a secret or an instruction is refused and nothing is written.
+- **Once:** the control write lock comes first and the candidate must still be pending inside it, so a second
+  approval (a double click, another process) finds it decided and changes nothing. A crash after the memory was
+  written but before the candidate was marked leaves it pending; approving again finds the memory by its source
+  (``store.made_by``) and only marks it.
+- **Text emptied** (§11.3): a decided candidate keeps no title, text or quote; secure_delete is on for the control
+  file and the write-ahead log is folded in when no reader holds it (else at the next decision).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+
+from bio_ce.capture.judge import NEW, USER, Judgement, card_view
+from bio_ce.capture.match import EXISTS, UPDATE
+from bio_ce.control_store import CaptureCandidate, ControlStore
+from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
+from bio_ce.inbox import inbox_scope
+from bio_ce.memory_policy import normalize, prepare_text
+from bio_ce.spaces import Space
+
+APPROVED_SOURCE_TYPE = "conversation-capture-user-approved"
+DAILY_LIMIT = 10  # D6: candidates shown a day; the rest wait (held)
+EXPIRE_DAYS = 14  # D6: from the day a candidate was made
+CAPTURE_HOST = "bio-ce-capture"
+
+
+class CaptureError(ValueError):
+    """A candidate can't be decided (already decided, gone, or its text is refused). Nothing was changed."""
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+class CaptureService:
+    def __init__(self, store, control: ControlStore, spaces, *, profile: str | None = None) -> None:
+        self.store = store
+        self.control = control
+        self.spaces = {space.space_id: space for space in spaces}
+        self.profile = profile
+
+    # Signature -----------------------------------------------------------------------------------------------
+
+    def signature(self, title: str, content: str) -> str:
+        """HMAC of the normalized sentence (§11.1): the same sentence again is the same candidate."""
+        key = self.control.capture_key()
+        text = " ".join(normalize(f"{title}\n{content}").split())
+        return hmac.new(key, text.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    # Submit ----------------------------------------------------------------------------------------------------
+
+    def submit(self, space: Space, *, title: str, content: str, rule_id: str, host: str, category: str = "fact",
+               evidence: str = "user_stated", quote: str = "", session_id: str = "", record_ref: str = "",
+               said_at: str | None = None, flags: tuple[str, ...] = (), now: datetime | None = None
+               ) -> CaptureCandidate | None:
+        """Keep one candidate; None when the same sentence was a candidate before (only counted)."""
+        moment = now or datetime.now(timezone.utc)
+        signature = self.signature(title, content)
+        if self.control.count_capture_signature(signature):
+            return None
+        view = card_view(self.store, space, title, content)
+        if not view.needs_card:  # already there: the quick check decided, no card
+            quick = view.quick
+            return self.control.add_capture_candidate(
+                created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref,
+                said_at=said_at, space_id=space.space_id, rule_id=rule_id, category=category, evidence=evidence,
+                title="", content="", quote="", flags=[*flags, *quick.flags()], related_memory_id=quick.memory_id,
+                related_revision_id=quick.revision_id, signature=signature, status="duplicate",
+                expires_at=None, decided_at=_stamp(moment))
+        related = view.similar[0] if view.similar and view.expanded else None
+        shown_today = self.control.capture_candidates_shown_on(_stamp(moment)[:10])
+        status = "pending" if shown_today < DAILY_LIMIT else "held"
+        extra = list(view.quick.flags()) if view.quick is not None else []  # the quick check saw an update
+        return self.control.add_capture_candidate(
+            created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref, said_at=said_at,
+            space_id=space.space_id, rule_id=rule_id, category=category, evidence=evidence, title=title,
+            content=content, quote=quote, flags=[*flags, *extra],
+            related_memory_id=related.memory_id if related else None,
+            related_revision_id=related.revision_id if related else None, signature=signature, status=status,
+            expires_at=_stamp(moment + timedelta(days=EXPIRE_DAYS)), decided_at=None)
+
+    def expire(self, now: datetime | None = None) -> int:
+        """Candidates past their 14 days are emptied and expired (§7.2); returns how many."""
+        return self.control.expire_capture_candidates(_stamp(now or datetime.now(timezone.utc)))
+
+    def promote(self, now: datetime | None = None) -> int:
+        """Held candidates come up while today's limit allows, oldest first; returns how many."""
+        moment = now or datetime.now(timezone.utc)
+        room = DAILY_LIMIT - self.control.capture_candidates_shown_on(_stamp(moment)[:10])
+        return self.control.promote_capture_candidates(room, _stamp(moment)) if room > 0 else 0
+
+    def view(self, candidate: CaptureCandidate):
+        """What the candidate's card shows now (``judge.card_view``: the quick check, the five similar ones)."""
+        space = self.spaces.get(candidate.space_id)
+        if space is None:
+            raise CaptureError("This candidate's space is gone.")
+        return card_view(self.store, space, candidate.title, candidate.content)
+
+    # Decide ----------------------------------------------------------------------------------------------------
+
+    def _pending(self, candidate_id: int) -> CaptureCandidate:
+        candidate = self.control.capture_candidate(candidate_id)
+        if candidate is None:
+            raise CaptureError("This candidate is gone.")
+        if candidate.status not in ("pending", "held"):
+            raise CaptureError("This candidate was already decided. Nothing was changed.")
+        return candidate
+
+    def approve(self, candidate_id: int, judgement: Judgement, *, now: datetime | None = None):
+        """Apply the card's judgement; returns the memory revision written (None for "already there")."""
+        moment = now or datetime.now(timezone.utc)
+        candidate = self._pending(candidate_id)
+        space = self.spaces.get(candidate.space_id)
+        if space is None:
+            raise CaptureError("This candidate's space is gone.")
+        if judgement.kind == EXISTS:
+            with self.control.held_write():
+                if not self.control.decide_capture_candidate(
+                        candidate_id, status="duplicate", flags=judgement.flags(), decided_at=_stamp(moment),
+                        related_memory_id=judgement.memory_id, related_revision_id=judgement.revision_id):
+                    raise CaptureError("This candidate was already decided. Nothing was changed.")
+                self.control.record(host=CAPTURE_HOST, connection_id=None, action="capture-exists",
+                                    outcome="decided", memory_id=judgement.memory_id, title=None)
+            self.control.checkpoint()
+            return None
+        title = (judgement.title or candidate.title).strip()
+        content = (judgement.content or candidate.content).strip()
+        prepared = prepare_text(title, content, profile=self.profile)
+        if prepared.rejection is not None:
+            raise CaptureError("BIO CE won't store this text: it has a password, token, or key, or an instruction "
+                               "for an AI. Edit it and save again.")
+        if prepared.absolute_paths:
+            raise CaptureError("This text still names a folder on this PC. Edit it out and save again.")
+        scope = (inbox_scope(space.curated) if judgement.inbox else space.curated) if judgement.kind == UPDATE \
+            else space.curated
+        source_ref = f"capture:{candidate_id}"
+        source = SourceProvenance(APPROVED_SOURCE_TYPE, source_ref, {
+            "host": candidate.host, "session_id": candidate.session_id, "said_at": candidate.said_at or "",
+            "quote": candidate.quote, "rule_id": candidate.rule_id, **judgement.provenance()})
+        failed: Exception | None = None
+        with self.control.held_write():
+            if self.control.capture_candidate(candidate_id).status not in ("pending", "held"):
+                raise CaptureError("This candidate was already decided. Nothing was changed.")
+            made = self.store.made_by(scope, source_ref)
+            revision = None
+            if made:  # a crash after the memory write: it is there; only mark the candidate
+                memory_id, revision_id = made[-1]
+                revision = self.store.read(scope, memory_id)
+            else:
+                try:
+                    if judgement.kind == NEW:
+                        revision = self.store.add(scope, title=prepared.title, content=prepared.content,
+                                                  source=source)
+                    else:
+                        revision = self.store.revise(scope, judgement.memory_id,
+                                                     expected_revision_id=judgement.revision_id,
+                                                     title=prepared.title, content=prepared.content, source=source)
+                except (RevisionConflictError, MemoryNotFoundError) as exc:
+                    failed = exc
+            if failed is None:
+                self.control.decide_capture_candidate(
+                    candidate_id, status="approved", flags=judgement.flags(), decided_at=_stamp(moment),
+                    result_memory_id=revision.memory_id, result_revision_id=revision.revision_id,
+                    related_memory_id=judgement.memory_id, related_revision_id=judgement.revision_id)
+                self.control.record(host=CAPTURE_HOST, connection_id=None, action=f"capture-{judgement.kind}",
+                                    outcome="approved", memory_id=revision.memory_id,
+                                    revision_id=revision.revision_id, title=prepared.title)
+        if failed is not None:
+            raise CaptureError("The memory changed after this card was shown. Nothing was changed.") from failed
+        self.control.checkpoint()
+        return revision
+
+    def reject(self, candidate_id: int, *, now: datetime | None = None) -> bool:
+        """Discard a candidate: its text is emptied, and the same sentence never comes back (§7.2)."""
+        moment = now or datetime.now(timezone.utc)
+        with self.control.held_write():
+            done = self.control.decide_capture_candidate(candidate_id, status="rejected",
+                                                         flags=[f"judged_by_{USER}"], decided_at=_stamp(moment))
+        self.control.checkpoint()
+        return done
+
+
+__all__ = ["APPROVED_SOURCE_TYPE", "CAPTURE_HOST", "CaptureError", "CaptureService", "DAILY_LIMIT", "EXPIRE_DAYS"]

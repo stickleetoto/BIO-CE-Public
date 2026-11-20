@@ -164,6 +164,7 @@ def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapp
 
 
 STOP_LOCK_WAIT = 2.0  # seconds a hook waits for another hook's count write before giving up (it then passes)
+RENAME_WAIT = 1.0  # seconds a count write tries its rename while another program has the file open
 
 
 @contextmanager
@@ -207,15 +208,18 @@ def _write_runtime_json(path: Path, data: Mapping[str, Any]) -> None:
     (the comparison tool) can make the rename fail for a moment on Windows, so it tries again briefly."""
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-    for attempt in range(40):
+    # Up to a second: on a busy PC (the full test run, a virus scanner opening the new file) 200 ms was too short
+    # for 2 of 240 side-by-side writes (2026-11-21). Uncontended, the first rename succeeds.
+    deadline = time.monotonic() + RENAME_WAIT
+    while True:
         try:
             os.replace(temporary, path)
             return
         except PermissionError:
-            if attempt == 39:
+            if time.monotonic() >= deadline:
                 temporary.unlink(missing_ok=True)
                 raise
-            time.sleep(0.005)
+            time.sleep(0.01)
 
 
 def record_stop_timing(database: Path, asked: bool, milliseconds: float) -> None:

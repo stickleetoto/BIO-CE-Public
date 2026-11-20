@@ -120,6 +120,19 @@ class CaptureCardUiTests(unittest.TestCase):
         card.buttons[NEW].command()
         self.assertEqual((self.judged[0].kind, self.judged[0].title), (NEW, "Deploys"))
 
+    def test_the_host_is_named_as_on_every_screen_never_as_stored(self):
+        """Self screen check 2026-11-21: the card said "claude-code" (the stored value, R2 §11.1)."""
+        view = card_view(self.store, self.space, "Deploys", "The user deploys on Fridays.")
+        for stored, shown in (("claude-code", "Claude Code"), ("codex", "Codex"), ("web-paste", "붙여넣은 대화"),
+                              ("something-else", None)):
+            card = CaptureCard(self.root, self.theme, Candidate("Deploys", "x", host=stored), view, space_name="일반",
+                               on_judge=self.judged.append)
+            line = card.head_line.cget("text")
+            self.assertNotIn(stored, line)
+            if shown:
+                self.assertIn(shown, line)
+            card.destroy()
+
     def test_an_update_found_by_the_quick_check_is_open_with_update_as_the_main_button(self):
         card = self.card("The user drinks barley tea every morning and stopped coffee in 2025.")
         self.assertTrue(card.band.winfo_ismapped())

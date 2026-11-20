@@ -201,6 +201,44 @@ CREATE TABLE IF NOT EXISTS curation_proposals (
 CREATE INDEX IF NOT EXISTS curation_proposals_status ON curation_proposals (status, run_at);
 CREATE INDEX IF NOT EXISTS curation_proposals_signature ON curation_proposals (signature);
 """
+# v0.4.5 capture candidates (design R2 §11.1, owner 2026-11-21 "추가 전용", same user_version as the v0.4.3 tables
+# and the v0.4.5 list index). Older versions never read them, so a rollback keeps working (test_capture_rollback).
+_SCHEMA_V045 = """
+CREATE TABLE IF NOT EXISTS capture_candidates (
+    candidate_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    host TEXT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    record_ref TEXT NOT NULL DEFAULT '',
+    said_at TEXT,
+    space_id TEXT NOT NULL DEFAULT 'general',
+    rule_id TEXT NOT NULL,
+    category TEXT NOT NULL,
+    evidence TEXT NOT NULL DEFAULT 'user_stated',
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    quote TEXT NOT NULL DEFAULT '',
+    flags_json TEXT NOT NULL DEFAULT '[]',
+    related_memory_id TEXT,
+    related_revision_id TEXT,
+    seen_count INTEGER NOT NULL DEFAULT 1,
+    signature TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'held'
+        CHECK (status IN ('held', 'pending', 'approved', 'rejected', 'expired', 'duplicate')),
+    expires_at TEXT,
+    decided_at TEXT,
+    result_memory_id TEXT,
+    result_revision_id TEXT
+);
+CREATE INDEX IF NOT EXISTS capture_candidates_status ON capture_candidates (status, created_at);
+CREATE INDEX IF NOT EXISTS capture_candidates_signature ON capture_candidates (signature);
+CREATE UNIQUE INDEX IF NOT EXISTS capture_candidates_once ON capture_candidates (signature);
+"""
+CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
+CAPTURE_OPEN = ("held", "pending")
+CAPTURE_SHOWN_KEY = "capture.shown"  # app_settings row: "YYYY-MM-DD:n", candidates come up that day (D6)
+
+
 SAVE_CURATED = "curated"
 SAVE_COLLECT = "collect"
 SAVE_MODES = (SAVE_CURATED, SAVE_COLLECT)
@@ -294,6 +332,33 @@ class ReviewItem:
     resolution: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class CaptureCandidate:
+    candidate_id: int
+    created_at: str
+    host: str
+    session_id: str
+    record_ref: str
+    said_at: str | None
+    space_id: str
+    rule_id: str
+    category: str
+    evidence: str
+    title: str
+    content: str
+    quote: str
+    flags: tuple[str, ...]
+    related_memory_id: str | None
+    related_revision_id: str | None
+    seen_count: int
+    signature: str
+    status: str
+    expires_at: str | None
+    decided_at: str | None
+    result_memory_id: str | None
+    result_revision_id: str | None
+
+
 def control_database_for(memory_database: str | Path) -> Path:
     """The control file sits beside the memory database it governs."""
     path = Path(memory_database).expanduser().resolve()
@@ -333,6 +398,7 @@ class ControlStore:
         self._connection.executescript(_SCHEMA)
         self._connection.executescript(_SCHEMA_V042)
         self._connection.executescript(_SCHEMA_V043)
+        self._connection.executescript(_SCHEMA_V045)
         with self._write():
             self._connection.execute(
                 "INSERT OR IGNORE INTO spaces (space_id, kind, project, display_name, created_at) "
@@ -826,6 +892,131 @@ class ControlStore:
         return grant.can_read and allowed[0], grant.can_write and allowed[1]
 
     # Personal -----------------------------------------------------------------
+
+    # Capture candidates (v0.4.5 design R2 stage C4) ------------------------------------------------------
+
+    def capture_key(self) -> bytes:
+        """The signatures' HMAC key, made once (a random value kept in app_settings)."""
+        with self._write():
+            self._connection.execute(
+                "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (CAPTURE_KEY, secrets.token_hex(32), _now()))
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (CAPTURE_KEY,)).fetchone()
+        return bytes.fromhex(row[0])
+
+    @staticmethod
+    def _capture_row(row: sqlite3.Row) -> CaptureCandidate:
+        values = dict(row)
+        try:
+            flags = tuple(str(flag) for flag in json.loads(values.pop("flags_json") or "[]"))
+        except ValueError:
+            flags = ()
+        return CaptureCandidate(flags=flags, **values)
+
+    def add_capture_candidate(self, *, flags, **values) -> CaptureCandidate | None:
+        """Insert a candidate; None when its signature is already known (the existing one counts it again)."""
+        values["flags_json"] = json.dumps(sorted(set(flags)))
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        with self._write():
+            cursor = self._connection.execute(
+                f"INSERT INTO capture_candidates ({columns}) VALUES ({marks}) ON CONFLICT(signature) DO UPDATE "
+                "SET seen_count = seen_count + 1", tuple(values.values()))
+            if not cursor.lastrowid or self._connection.execute(
+                    "SELECT seen_count FROM capture_candidates WHERE signature = ?",
+                    (values["signature"],)).fetchone()[0] > 1:
+                return None
+            if values.get("status") == "pending":
+                self._count_shown(str(values["created_at"])[:10], 1)
+            row = self._connection.execute("SELECT * FROM capture_candidates WHERE candidate_id = ?",
+                                           (cursor.lastrowid,)).fetchone()
+        return self._capture_row(row)
+
+    def count_capture_signature(self, signature: str) -> bool:
+        """True (and counted again) when this sentence was a candidate before, in any status (§7.2)."""
+        with self._write():
+            cursor = self._connection.execute(
+                "UPDATE capture_candidates SET seen_count = seen_count + 1 WHERE signature = ?", (signature,))
+        return cursor.rowcount > 0
+
+    def capture_candidate(self, candidate_id: int) -> CaptureCandidate | None:
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM capture_candidates WHERE candidate_id = ?",
+                                           (int(candidate_id),)).fetchone()
+        return self._capture_row(row) if row is not None else None
+
+    def capture_candidates(self, *, status: str = "pending", space_id: str | None = None,
+                           limit: int = 200) -> list[CaptureCandidate]:
+        query = "SELECT * FROM capture_candidates WHERE status = ?"
+        values: list[Any] = [status]
+        if space_id is not None:
+            query += " AND space_id = ?"
+            values.append(space_id)
+        query += " ORDER BY created_at DESC, candidate_id DESC LIMIT ?"
+        values.append(int(limit))
+        with self._lock:
+            rows = self._connection.execute(query, values).fetchall()
+        return [self._capture_row(row) for row in rows]
+
+    def capture_candidates_shown_on(self, day: str) -> int:
+        """How many candidates came up (pending) on ``day`` (YYYY-MM-DD, UTC): the daily limit counts these.
+        An app_settings row ``capture.shown`` = "day:count", so a held one promoted later counts on its day."""
+        with self._lock:
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
+                                           (CAPTURE_SHOWN_KEY,)).fetchone()
+        when, _, count = (row[0] if row else "").partition(":")
+        return int(count) if when == day and count.isdigit() else 0
+
+    def _count_shown(self, day: str, more: int) -> None:
+        if more <= 0:
+            return
+        value = f"{day}:{self.capture_candidates_shown_on(day) + more}"
+        self._connection.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            (CAPTURE_SHOWN_KEY, value, _now()))
+    def decide_capture_candidate(self, candidate_id: int, *, status: str, flags, decided_at: str,
+                                 result_memory_id: str | None = None, result_revision_id: str | None = None,
+                                 related_memory_id: str | None = None,
+                                 related_revision_id: str | None = None) -> bool:
+        """Close an open candidate and empty its text (§11.3); False when it was not open (decided already)."""
+        with self._write():
+            row = self._connection.execute("SELECT flags_json FROM capture_candidates WHERE candidate_id = ? "
+                                           "AND status IN ('held', 'pending')", (int(candidate_id),)).fetchone()
+            if row is None:
+                return False
+            try:
+                kept = list(json.loads(row[0] or "[]"))
+            except ValueError:
+                kept = []
+            self._connection.execute(
+                "UPDATE capture_candidates SET status = ?, decided_at = ?, title = '', content = '', quote = '', "
+                "flags_json = ?, result_memory_id = ?, result_revision_id = ?, "
+                "related_memory_id = COALESCE(?, related_memory_id), "
+                "related_revision_id = COALESCE(?, related_revision_id) "
+                "WHERE candidate_id = ? AND status IN ('held', 'pending')",
+                (status, decided_at, json.dumps(sorted(set(kept) | set(flags))), result_memory_id,
+                 result_revision_id, related_memory_id, related_revision_id, int(candidate_id)))
+        return True
+
+    def expire_capture_candidates(self, now: str) -> int:
+        with self._write():
+            cursor = self._connection.execute(
+                "UPDATE capture_candidates SET status = 'expired', decided_at = ?, title = '', content = '', "
+                "quote = '' WHERE status IN ('held', 'pending') AND expires_at IS NOT NULL AND expires_at <= ?",
+                (now, now))
+        if cursor.rowcount:
+            self.checkpoint()
+        return cursor.rowcount
+
+    def promote_capture_candidates(self, room: int, now: str) -> int:
+        with self._write():
+            cursor = self._connection.execute(
+                "UPDATE capture_candidates SET status = 'pending' WHERE candidate_id IN "
+                "(SELECT candidate_id FROM capture_candidates WHERE status = 'held' ORDER BY seen_count DESC, "
+                "created_at DESC LIMIT ?)", (int(room),))
+            self._count_shown(now[:10], cursor.rowcount)
+        return cursor.rowcount
 
     def personal_enabled(self) -> bool:
         with self._lock:
@@ -1330,6 +1521,8 @@ def _review(row: sqlite3.Row) -> ReviewItem:
 
 __all__ = [
     "AccessDenied",
+    "CAPTURE_KEY",
+    "CaptureCandidate",
     "INBOX_SETTINGS",
     "SAVE_MODES",
     "SAVE_CURATED",

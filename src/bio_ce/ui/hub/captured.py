@@ -28,6 +28,19 @@ from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XS, SPACE_XXS
 from bio_ce.ui.widgets import Button, Card, Pill, TextArea, WrapLabel
 
 BUTTON_KEYS = {EXISTS: "capture.card.exists", UPDATE: "capture.card.update", NEW: "capture.card.new"}
+# The hosts a candidate is stored with (R2 §11.1) and the names every screen uses for them.
+_HOSTS = {"claude-code": "claude", "claude": "claude", "codex": "codex"}
+
+
+def _host(stored: str) -> str:
+    """The host as screens name it; a pasted conversation by its label; anything else is not shown."""
+    if stored == "web-paste":
+        return t("capture.card.web_paste")
+    known = _HOSTS.get(stored)
+    if known is None:
+        return ""
+    name = host_name(known)
+    return name if name != known else ""
 
 
 class CaptureCard(Card):
@@ -43,10 +56,10 @@ class CaptureCard(Card):
         head = tk.Frame(self.body, background=c.surface)
         head.pack(fill="x")
         Pill(head, theme, t("capture.card.found"), "info").pack(side="left")
-        where = [host_name(candidate.host) if candidate.host else "", format_timestamp(candidate.said_at, empty=""),
-                 space_name, candidate.rule_id]
-        tk.Label(head, text=" · ".join(part for part in where if part), font=theme.font("caption"),
-                 background=c.surface, foreground=c.text_muted).pack(side="left", padx=(theme.px(SPACE_S), 0))
+        where = [_host(candidate.host), format_timestamp(candidate.said_at, empty=""), space_name, candidate.rule_id]
+        self.head_line = tk.Label(head, text=" · ".join(part for part in where if part), font=theme.font("caption"),
+                                  background=c.surface, foreground=c.text_muted)
+        self.head_line.pack(side="left", padx=(theme.px(SPACE_S), 0))
         self.title_var = tk.StringVar(master=self, value=candidate.title)
         tk.Entry(self.body, textvariable=self.title_var, font=theme.font("body_strong"), background=c.surface_alt,
                  foreground=c.text, insertbackground=c.text, relief="flat").pack(fill="x", pady=(theme.px(SPACE_S), 0))

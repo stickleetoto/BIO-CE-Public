@@ -136,6 +136,25 @@ def kept_to_erase(store: SQLiteMemoryStore, scope: MemoryScope, memory_ids: list
     return [memory_id for memory_id in kept if memory_id not in claimed]
 
 
+def kept_to_forget(store: SQLiteMemoryStore, scope: MemoryScope, memory_id: str) -> list[str]:
+    """What "Forget completely" of ``memory_id`` erases with it (shown before, V5): its kept items that no other
+    memory keeps. Read as :func:`forget_memory` reads them: from the current revision, or, for a deleted memory,
+    from its last revision before the deletion (a deleted memory has no current revision, so the count was 0)."""
+    try:
+        store.history(scope, memory_id)
+        originals = kept_originals(store, scope, [memory_id])
+    except MemoryNotFoundError:
+        try:
+            history = store.retracted_history(scope, memory_id)
+        except MemoryNotFoundError:
+            return []
+        live = [revision for revision in history if revision.kind is not RevisionKind.RETRACTION]
+        seeds = _kept_in(dict(live[-1].source.metadata)) if live else []
+        originals = _kept_chain(store, scope, [], found=list(dict.fromkeys(seeds)))
+    claimed = still_kept_for_others(store, originals, leaving=[memory_id])
+    return [kept_id for kept_id in originals if kept_id not in claimed]
+
+
 def erase_kept_for(store: SQLiteMemoryStore, control: ControlStore, scope: MemoryScope, kept: list[str], *,
                    host: str = DESKTOP_HOST, connection_id: str | None = None,
                    leaving: list[str] | tuple[str, ...] = ()) -> int:
@@ -333,5 +352,5 @@ def run_expiry(store: SQLiteMemoryStore, control: ControlStore, *, now: datetime
     return ExpiryResult(proposed, discarded, waiting)
 
 
-__all__ = ["DISCARD_NOTICE", "ExpiryResult", "run_expiry", "DiscardResult", "discard_inbox_items", "finish_pending_cleanups", "inbox_scope",
+__all__ = ["DISCARD_NOTICE", "kept_to_forget", "ExpiryResult", "run_expiry", "DiscardResult", "discard_inbox_items", "finish_pending_cleanups", "inbox_scope",
            "ForgetResult", "forget_memory", "kept_to_erase", "still_kept_for_others"]

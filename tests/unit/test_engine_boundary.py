@@ -32,6 +32,8 @@ ALLOWED_SERVICE_CALLS = {
     "export_text",
     # v0.4.5 "Copy my context" (design R2 §8.1; Community-only, read only; gated by the browse action)
     "copy_text",
+    # v0.4.5 candidates found in conversations (design R2 stage C4; Community-only, gated by the review action)
+    "capture",
     # v0.4.3 how many inbox items are kept for an undo (Community-only, read only; said in the delete dialogs)
     "kept_count",
     # v0.4.4 Forget completely, also for retracted memories, which only it lists (Community-only; gated by retract)

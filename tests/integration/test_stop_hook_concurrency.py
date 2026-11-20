@@ -78,13 +78,15 @@ class StopHookConcurrencyTests(unittest.TestCase):
 
     def test_side_by_side_no_write_is_lost_and_the_files_stay_whole(self):
         processes = [self.worker("sess-shared" if index % 2 else f"sess-{index}", 40) for index in range(6)]
-        results = []
+        results, failures = [], []
         for process in processes:
             out, err = process.communicate(timeout=120)
             self.assertEqual(process.returncode, 0, err)
             self.assertEqual(err, "")
             results.append(json.loads(out.strip().splitlines()[-1]))
-        self.assertEqual([result["failed"] for result in results], [0] * 6, "a hook call failed under contention")
+            failures.extend(line for line in out.splitlines() if line.startswith("FAILED"))
+        self.assertEqual([result["failed"] for result in results], [0] * 6,
+                         f"a hook call failed under contention: {failures}")
         self.whole()
         timing = json.loads((self.extract / "timing.json").read_text(encoding="utf-8"))
         self.assertEqual(sum(row["count"] for row in timing.values()), 6 * 40, "a timing write was lost")

@@ -15,8 +15,10 @@ import tkinter as tk
 from tkinter import ttk
 
 from bio_ce import curation
+from bio_ce.capture.service import CaptureError
 from bio_ce.curation import MERGE, PROMOTE, UPDATE_EXISTING, CurationError
 from bio_ce.ui.format import format_timestamp, preview as short
+from bio_ce.ui.hub.captured import CaptureCard
 from bio_ce.ui.hub.common import control_of, space_label
 from bio_ce.ui.hub.data import ALL_SPACES
 from bio_ce.ui.i18n import t
@@ -46,6 +48,8 @@ class SuggestionsView(tk.Frame):
         self.colors = c
         self.cards: dict[int, dict] = {}
         self.shown: list = []
+        self.candidates: list = []
+        self.capture_cards: dict[int, CaptureCard] = {}
         self._batches: list[tuple[str, str]] = []
         top = FlowFrame(self, gap=theme.px(SPACE_S), background=c.bg)
         top.pack(fill="x", pady=(0, theme.px(SPACE_M)))
@@ -127,21 +131,81 @@ class SuggestionsView(tk.Frame):
         hidden = self.app.pending.hidden()
         self.shown = [s for s in found if (space_filter == ALL_SPACES or s.space_id == space_filter)
                       and f"suggestions:{s.proposal_id}" not in hidden]
+        try:
+            candidates = control.capture_candidates(status="pending") if control is not None else []
+        except Exception:  # noqa: BLE001 - an older control file: the tab shows suggestions only
+            candidates = []
+        known = {space.space_id for space in self.app.spaces()}
+        self.candidates = [c for c in candidates if c.space_id in known
+                           and (space_filter == ALL_SPACES or c.space_id == space_filter)
+                           and f"capture:{c.candidate_id}" not in hidden]
         for child in self.scroll.body.winfo_children():
             child.destroy()
         self.cards = {}
-        if not self.shown:
+        self.capture_cards = {}
+        if not self.shown and not self.candidates:
             self.scroll.pack_forget()
             self.empty.pack(fill="both", expand=True)
         else:
             self.empty.pack_forget()
             self.scroll.pack(fill="both", expand=True)
         spaces = {space.space_id: space for space in self.app.spaces()}
+        if self.candidates:
+            self._candidates(spaces)
         for suggestion in self.shown:
             self._card(service, suggestion, spaces)
         allowed = self.app.allowed("review").enabled
         self.approve_all.set_enabled(bool(self.shown) and allowed)
         self.reject_all.set_enabled(bool(self.shown) and allowed)
+
+    # Found in conversations (design R2 §7.4, §7.3a B) ----------------------------------------------------------
+
+    def capture(self):
+        control = self.control
+        if control is None:
+            return None
+        return self.app.service.capture(control, self.app.spaces())
+
+    def _candidates(self, spaces) -> None:
+        """The "Found in conversations" part: one card per pending candidate, above the suggestions. The quick
+        check and the five similar memories are worked out again as the card is drawn (memories change)."""
+        theme, c = self.theme, self.colors
+        service = self.capture()
+        tk.Label(self.scroll.body, text=t("capture.section", count=len(self.candidates)), font=theme.font("body_strong"),
+                 background=c.bg, foreground=c.text, anchor="w").pack(fill="x", pady=(0, theme.px(SPACE_S)))
+        for candidate in self.candidates:
+            space = spaces.get(candidate.space_id)
+            try:
+                view = service.view(candidate)
+            except Exception:  # noqa: BLE001 - a card that can't be drawn is left out; the rest still show
+                continue
+            card = CaptureCard(self.scroll.body, theme, candidate, view, space_name=space_label(space),
+                               on_judge=lambda judgement, key=candidate.candidate_id: self.decide(key, judgement))
+            card.pack(fill="x", pady=(0, theme.px(SPACE_M)))
+            for button in card.buttons.values():
+                self.app.gate(button, "review")
+            self.capture_cards[candidate.candidate_id] = card
+
+    def decide(self, candidate_id: int, judgement) -> bool:
+        """Apply the card's choice after 8 seconds in which Undo takes it back (R2 §7.4, like every delete):
+        nothing is written while it waits, and the card is hidden."""
+        service = self.capture()
+        if service is None or not self.app.require_action("review"):
+            return False
+
+        def run() -> None:
+            try:
+                service.approve(candidate_id, judgement)
+            except CaptureError as exc:
+                self.app.notify("warning", say(exc), title=t("capture.not_saved"))
+            except Exception:  # noqa: BLE001 - shown to the user
+                self.app.notify("error", t("capture.failed"), title=t("capture.not_saved"))
+            self.app.data_changed()
+
+        self.app.pending.defer({f"capture:{candidate_id}"}, run, message=t(f"capture.waiting.{judgement.kind}"),
+                               title=t("capture.title"), on_undo=self.hub.refresh)
+        self.hub.refresh()
+        return True
 
     def _card(self, service, suggestion, spaces) -> None:
         theme, c = self.theme, self.colors

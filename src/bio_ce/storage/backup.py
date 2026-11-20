@@ -181,6 +181,14 @@ def _copy_control_snapshot(source: Path, destination: Path, *, memory_sha256: st
         destination_connection = sqlite3.connect(str(destination), timeout=5.0)
         source_connection.backup(destination_connection, pages=128, sleep=0.05)
         destination_connection.commit()
+        # Design R2 §11.4: a backup keeps no capture candidate. Their text waits only for the user's decision, and
+        # a restore never reads them back (RESTORED_FROM_BACKUP); VACUUM leaves no deleted page with their text.
+        if destination_connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'capture_candidates'").fetchone():
+            destination_connection.execute("PRAGMA secure_delete = ON")
+            destination_connection.execute("DELETE FROM capture_candidates")
+            destination_connection.commit()
+            destination_connection.execute("VACUUM")
         mode = destination_connection.execute("PRAGMA journal_mode = DELETE").fetchone()
         if mode is None or str(mode[0]).lower() != "delete":
             raise BackupError("BIO CE could not finalize the connection records snapshot.")

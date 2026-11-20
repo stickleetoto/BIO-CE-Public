@@ -151,9 +151,18 @@ class HubData:
             suggestions = self.app.service.curation(control, self.app.spaces()).suggestions()
         except Exception:  # noqa: BLE001
             return []
-        return [HubItem(SUGGESTIONS, f"{SUGGESTIONS}:{s.proposal_id}", str(s.proposal_id), spaces[s.space_id],
-                        s.draft_title, s.draft_content, s.run_at, s)
-                for s in suggestions if s.space_id in spaces]
+        found = [HubItem(SUGGESTIONS, f"{SUGGESTIONS}:{s.proposal_id}", str(s.proposal_id), spaces[s.space_id],
+                         s.draft_title, s.draft_content, s.run_at, s)
+                 for s in suggestions if s.space_id in spaces]
+        # Candidates found in conversations (R2 §7.4: the "Found in conversations" part of this tab), under
+        # "capture:<id>" so a decision waiting its 8 seconds hides the card.
+        try:
+            candidates = control.capture_candidates(status="pending")
+        except Exception:  # noqa: BLE001 - an older control file, or a busy one: the tab still shows suggestions
+            candidates = []
+        found += [HubItem(SUGGESTIONS, f"capture:{c.candidate_id}", str(c.candidate_id), spaces[c.space_id], c.title,
+                          c.content, c.created_at, c) for c in candidates if c.space_id in spaces]
+        return found
 
     def _reviews(self, space_filter: str) -> list[HubItem]:
         control = getattr(self.app.connection_manager, "control", None)

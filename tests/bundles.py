@@ -36,6 +36,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_kept_still_referenced.py": None,  # rc4: forget never takes another memory's kept item
     "tests/integration/test_forget_kept_ui.py": None,  # rc4: the same through the app (Ctrl+Z, a covered Undo)
     "tests/integration/test_moved_memory_kept.py": None,  # v0.4.5 V4: a moved memory's kept items go with it
+    "tests/integration/test_forget_retracted_kept_count.py": None,  # v0.4.5 V5: the count is what forget erases
+    # v0.4.5 C4 capture candidates: approved once (twice, side by side, after a crash), text gone, backups clean
+    "tests/integration/test_capture_candidates.py": None,
     "tests/integration/test_import.py": ("never_stored",),
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,

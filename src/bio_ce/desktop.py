@@ -53,6 +53,7 @@ from bio_ce.inbox import (
     kept_originals,
     kept_scope,
     kept_to_erase,
+    kept_to_forget,
     run_expiry,
 )
 from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
@@ -240,8 +241,10 @@ class DesktopMemoryService:
     def kept_count(self, memory_id: str, *, inbox: bool = False) -> int:
         """How many inbox items kept for this memory go with it when it is deleted (shown before): those no other
         memory still keeps."""
-        scope = inbox_scope(self.scope) if inbox else self.scope
-        return len(kept_to_erase(self._store, scope, [memory_id]))
+        if inbox:
+            return len(kept_to_erase(self._store, inbox_scope(self.scope), [memory_id]))
+        # A deleted memory too (V5): what "Forget completely" erases, read as the forget reads it.
+        return len(kept_to_forget(self._store, self.scope, memory_id))
 
     def approve_review(
         self, control: ControlStore, review_id: int, *, title: str | None = None, content: str | None = None
@@ -394,6 +397,11 @@ class DesktopMemoryService:
         """The text of "Copy my context" (design R2 §8.1); reading only."""
         from bio_ce.context_copy import build_copy_text
         return build_copy_text(self._store, spaces, budget=budget, language=language)
+
+    def capture(self, control: ControlStore, spaces):
+        """Candidates found in conversations (design R2 stage C4) over this app's writable connection."""
+        from bio_ce.capture.service import CaptureService
+        return CaptureService(self._store, control, spaces, profile=os.environ.get("USERPROFILE"))
 
     def curation(self, control: ControlStore, spaces) -> "CurationService":
         """Sorting suggestions for the inbox (v0.4.3 C) over this app's writable connection."""

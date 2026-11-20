@@ -179,6 +179,14 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("memory store was opened read-only", "svc.store.readonly"),
     # context_copy.py (v0.4.5 "Copy my context", engine part)
     ("budget must be a positive number of characters, or None for everything", "svc.copy.budget"),
+    # capture/service.py (v0.4.5 candidates found in conversations)
+    ("This candidate is gone.", "svc.capture.gone"),
+    ("This candidate's space is gone.", "svc.capture.space_gone"),
+    ("This candidate was already decided. Nothing was changed.", "svc.capture.decided"),
+    ("BIO CE won't store this text: it has a password, token, or key, or an instruction for an AI. Edit it and "
+     "save again.", "svc.capture.refused"),
+    ("This text still names a folder on this PC. Edit it out and save again.", "svc.capture.path"),
+    ("The memory changed after this card was shown. Nothing was changed.", "svc.capture.changed"),
     # capture/judge.py (v0.4.5 candidate card)
     ("unknown judgement", "svc.capture.unknown_judgement"),
     ("an existing or updated memory needs its ID", "svc.capture.judgement_needs_id"),
