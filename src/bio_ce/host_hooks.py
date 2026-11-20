@@ -159,7 +159,7 @@ def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapp
             stops, since = 0, moment
             # When it asked, for the comparison tool (design R2 §5.7) to find the AI turn that followed. Times only.
             asked = (asked + [moment.isoformat()])[-STOP_ASKED_KEPT:]
-        _write_json(state, {"stops": stops, "since": since.isoformat(), "asked": asked})
+        _write_runtime_json(state, {"stops": stops, "since": since.isoformat(), "asked": asked})
     return ask
 
 
@@ -202,7 +202,7 @@ else:  # pragma: no cover - CE runs on Windows; this keeps the module importable
         fcntl.flock(fileno, (fcntl.LOCK_EX | fcntl.LOCK_NB) if lock else fcntl.LOCK_UN)
 
 
-def _write_json(path: Path, data: Mapping[str, Any]) -> None:
+def _write_runtime_json(path: Path, data: Mapping[str, Any]) -> None:
     """Whole or not at all: a temporary file of this process's own, then a rename. A reader that has the file open
     (the comparison tool) can make the rename fail for a moment on Windows, so it tries again briefly."""
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -238,7 +238,7 @@ def record_stop_timing(database: Path, asked: bool, milliseconds: float) -> None
             count, total, most = 0, 0.0, 0.0
         data[key] = {"count": count + 1, "ms_total": round(total + milliseconds, 3),
                      "ms_max": round(max(most, milliseconds), 3)}
-        _write_json(path, data)
+        _write_runtime_json(path, data)
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
@@ -473,8 +473,50 @@ def install_hooks(host: str, path: Path, command: HookCommand, *, stop_extract: 
             group = {"matcher": "startup|resume|clear|compact", **group}
         hooks.setdefault(HOOK_EVENTS[event], []).append(group)
     if stop_extract and host == "claude":
-        hooks.setdefault(STOP_EVENT_NAME, []).append({"hooks": [_handler(host, STOP, command)]})
+        handler = stop_handler(command)
+        if handler is not None:  # no quote-free command line on this PC: no Stop hook rather than an unsafe one
+            hooks.setdefault(STOP_EVENT_NAME, []).append({"hooks": [handler]})
     _write_json(path, data)
+
+
+def stop_handler(command: HookCommand) -> dict[str, Any] | None:
+    """The Stop handler, run through ``cmd.exe`` so that it always exits 0 and prints nothing when it fails
+    (owner 2026-11-21, release-blocking). Claude Code reads a Stop hook's exit 2 as "don't stop, here is why"
+    (hooks reference), and an older BIO CE (v0.4.4) answers ``hook stop`` with an argparse error, exit 2: a build
+    rolled back without turning the spike off would keep Claude from stopping. Also a removed program or any crash.
+
+    Exec form (``command`` + ``args``: Claude Code starts ``cmd.exe`` itself, no Git Bash or PowerShell, measured
+    2026-11-21 with Claude Code 2.1.329). The inner line goes to ``cmd /s /c`` as one argument, and the argument is
+    quoted on its way in, so the line itself must hold no quote: every part is a plain word or its short (8.3) path.
+    None when a part can't be made so (then no Stop hook is installed). The saving request stays the JSON decision
+    on stdout with exit 0; stderr goes to ``nul``; ``exit /b 0`` makes every failure a quiet pass. v0.4.4's
+    ``_is_ours`` still finds the handler (" hook " and the program's path in its text), so its hook switch and
+    disconnect take it away."""
+    parts = [str(command.executable), *command.arguments("claude", STOP)]
+    words = []
+    for part in parts:
+        word = _plain_word(part)
+        if word is None:
+            return None
+        words.append(word)
+    line = " ".join(words) + " 2>nul & exit /b 0"
+    return {"type": "command", "command": str(_cmd_exe()), "args": ["/d", "/s", "/c", line], "timeout": 10}
+
+
+_NOT_PLAIN = re.compile(r"[\s\"'&|<>^%;,()!]")
+
+
+def _plain_word(value: str) -> str | None:
+    """``value`` as cmd.exe takes it without quotes: itself, the short path of an option's path value
+    (``--token=…`` stays as it is), or None."""
+    if not _NOT_PLAIN.search(value):
+        return value
+    short = _short_path(value)
+    return short if short and not _NOT_PLAIN.search(short) else None
+
+
+def _cmd_exe() -> Path:
+    return Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32" / "cmd.exe"
 
 
 def remove_hooks(path: Path, executable: Path) -> bool:

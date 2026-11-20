@@ -218,7 +218,10 @@ class StopHookRegistrationTests(unittest.TestCase):
         data = self.install("claude", stop_extract=True)
         (group,) = data["hooks"]["Stop"]
         (handler,) = group["hooks"]
-        self.assertEqual(handler["args"][:2], ["hook", "stop"])
+        # Since 2026-11-21 (owner 1-A, PROGRESS D-64) the Stop handler runs the program through cmd.exe so it can
+        # never exit 2; the program's own arguments are inside the one line cmd.exe runs.
+        self.assertEqual(handler["args"][:3], ["/d", "/s", "/c"])
+        self.assertIn(" hook stop --host claude ", handler["args"][3])
         self.assertEqual(handler["timeout"], 10)
         self.assertNotIn("Stop", self.install("codex", stop_extract=True)["hooks"])
 

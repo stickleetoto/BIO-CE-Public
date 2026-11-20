@@ -106,6 +106,21 @@ class StopHookConcurrencyTests(unittest.TestCase):
             self.assertEqual(run_hook(request, StringIO(json.dumps({"session_id": "sess-killed"})), StringIO()), 0)
         self.whole()
 
+    def test_a_reader_holding_the_file_for_a_moment_does_not_fail_the_write(self):
+        """1-B audit 2026-11-21: the count writer's own helper (a temporary file of its process, the rename tried
+        again) was shadowed by a later function of the same name, so a reader (the comparison tool) holding
+        timing.json open made the write fail. Python opens files without delete sharing, as such a reader does."""
+        import threading
+        from bio_ce.host_hooks import record_stop_timing
+
+        record_stop_timing(self.database, False, 1.0)
+        path = self.extract / "timing.json"
+        held = path.open("rb")
+        threading.Timer(0.08, held.close).start()
+        record_stop_timing(self.database, False, 2.0)  # raised PermissionError while the reader held it
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["passed"]["count"], 2)
+        self.assertEqual(list(self.extract.glob("*.tmp")), [])
+
     def test_a_half_written_file_starts_the_count_again(self):
         request = HookRequest(STOP, "claude", self.database, self.grant.connection_id, self.token)
         from io import StringIO
