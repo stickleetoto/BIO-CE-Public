@@ -128,6 +128,42 @@ class CaptureService:
             self.control.bump_metric("restated", closed)
             self.control.checkpoint()  # §11.3: the emptied text leaves the write-ahead log too
 
+    def group(self, candidates) -> list[tuple[CaptureCandidate, list[CaptureCandidate]]]:
+        """R2 §7.3 (last row): waiting candidates of one space on the same topic (overlap 0.6 or more with any of
+        the group) make one card. The most detailed (longest text, then the newest) leads (v0.4.4 §9.1).
+        Returns (lead, others) in the order the first of each group came."""
+        groups: list[list[CaptureCandidate]] = []
+        for candidate in candidates:
+            text = f"{candidate.title}\n{candidate.content}"
+            for found in groups:
+                if found[0].space_id == candidate.space_id and any(
+                        topic_overlap(text, f"{other.title}\n{other.content}") >= RESTATED_OVERLAP for other in found):
+                    found.append(candidate)
+                    break
+            else:
+                groups.append([candidate])
+        result = []
+        for found in groups:
+            lead = max(found, key=lambda item: (len(item.content.strip()), item.created_at, item.candidate_id))
+            result.append((lead, [item for item in found if item is not lead]))
+        return result
+
+    def close_grouped(self, candidate_ids, *, now: datetime | None = None) -> int:
+        """The others of a card's group once its lead was decided: closed as ``duplicate`` (flag ``grouped``,
+        judged by the user) with their text emptied (§11.3). Returns how many were still open."""
+        moment = now or datetime.now(timezone.utc)
+        closed = 0
+        with self.control.held_write():
+            for candidate_id in candidate_ids:
+                if self.control.decide_capture_candidate(candidate_id, status="duplicate",
+                                                         flags=("grouped", f"judged_by_{USER}"),
+                                                         decided_at=_stamp(moment)):
+                    closed += 1
+            if closed:
+                self.control.bump_metric("grouped", closed)
+        self.control.checkpoint()
+        return closed
+
     def expire(self, now: datetime | None = None) -> int:
         """Candidates past their 14 days are emptied and expired (§7.2); returns how many."""
         expired = self.control.expire_capture_candidates(_stamp(now or datetime.now(timezone.utc)))

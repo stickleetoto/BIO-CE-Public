@@ -45,7 +45,7 @@ def _host(stored: str) -> str:
 
 class CaptureCard(Card):
     def __init__(self, master: tk.Misc, theme, candidate, view: CardView, *, space_name: str,
-                 on_judge: Callable[[Judgement], None]) -> None:
+                 on_judge: Callable[[Judgement], None], others=()) -> None:
         super().__init__(master, theme, padding=SPACE_L)
         c = theme.colors
         self.theme = theme
@@ -71,6 +71,14 @@ class CaptureCard(Card):
         if candidate.quote:
             WrapLabel(self.body, t("capture.card.quote", quote=short(candidate.quote, 200)), font=theme.font("caption"),
                       foreground=c.text_muted).pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+        # R2 §7.3: the same topic found more than once is this one card; deciding it decides them all.
+        self.group_note = WrapLabel(self.body, t("capture.card.grouped", count=len(others)) if others else "",
+                                    font=theme.font("caption"), foreground=c.text_muted)
+        if others:
+            self.group_note.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+            for other in others:
+                WrapLabel(self.body, "· " + short(other.content, 120), font=theme.font("caption"),
+                          foreground=c.text_muted).pack(fill="x")
         self.target = tk.StringVar(master=self, value=view.similar[0].memory_id if view.similar else "")
         self._similar(view)
         buttons = tk.Frame(self.body, background=c.surface)
