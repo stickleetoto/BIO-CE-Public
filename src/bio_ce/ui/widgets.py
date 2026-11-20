@@ -616,27 +616,6 @@ class ClampLabel(tk.Label):
             self.configure(text=text, wraplength=0)  # already broken into lines that fit
 
 
-def keep_side_pane(split: ttk.Panedwindow, theme: Theme, need: Callable[[], int], *, share: float = 0.4,
-                   list_min: int = 200) -> Callable[[], None]:
-    """Keep the right pane of ``split`` at least ``share`` of it, or ``need()`` px (its widest button with margins);
-    the left pane keeps ``list_min`` px. Runs whenever the split is resized or its divider is released."""
-
-    def keep() -> None:
-        try:
-            total = split.winfo_width()
-            if total < theme.px(400) or len(split.panes()) < 2:
-                return
-            wanted = min(max(int(total * share), need()), total - theme.px(list_min))
-            if total - int(split.sashpos(0)) < wanted:
-                split.sashpos(0, total - wanted)
-        except tk.TclError:
-            return  # the window is closing
-
-    split.bind("<Configure>", lambda _e: split.after_idle(keep), add="+")
-    split.bind("<ButtonRelease-1>", lambda _e: split.after_idle(keep), add="+")
-    return keep
-
-
 class ElideLabel(tk.Label):
     """One line of text that ends in "…" when it doesn't fit, instead of being cut off at the edge."""
 

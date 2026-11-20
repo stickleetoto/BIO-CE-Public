@@ -19,13 +19,11 @@ STRINGS: dict[str, object] = {
     "common.save": "Save",
     "common.undo": "Undo",
     "common.items": {"one": "{count} item", "other": "{count} items"},
-    "common.memories": {"one": "{count} memory", "other": "{count} memories"},
     # Settings: language
     "settings.language.title": "Language",
     "settings.language.auto": "Same as Windows",
     "settings.language.note": "The text of this app. What AI hosts read from BIO CE stays in English.",
     # Settings: automatic backups
-    "settings.backups.keep": "Keep the latest {count} automatic backups",
     "settings.backups.keep_label": "Automatic backups to keep",
     "settings.backups.keep_range": "pairs (1–100)",
     "settings.backups.keep_note": "Before moving memories between spaces or restoring a backup, BIO CE saves a backup "
@@ -132,9 +130,7 @@ STRINGS: dict[str, object] = {
     "hub.drawer.valid_until": "Valid until",
     "hub.drawer.copy": "Copy {name}",
     "hub.drawer.copied": "{name} copied to the clipboard.",
-    "hub.drawer.revision": "Revision {number}",
     "hub.drawer.updated": "updated {when}",
-    "hub.drawer.source_short": "Source: {source}",
     "hub.drawer.no_text": "This memory has a title but no text.",
     "hub.drawer.revision_line": "Revision {number} · {kind} · {when}",
     "hub.drawer.current": "CURRENT",

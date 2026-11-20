@@ -19,13 +19,11 @@ STRINGS: dict[str, object] = {
     "common.save": "저장",
     "common.undo": "실행 취소",
     "common.items": {"other": "항목 {count}개"},
-    "common.memories": {"other": "기억 {count}개"},
     # Settings: language
     "settings.language.title": "언어",
     "settings.language.auto": "Windows와 같게",
     "settings.language.note": "이 앱의 글자입니다. AI 도구가 BIO CE에서 읽는 내용은 영어로 남습니다.",
     # Settings: automatic backups
-    "settings.backups.keep": "자동 백업을 최근 {count}개만 보관",
     "settings.backups.keep_label": "보관할 자동 백업",
     "settings.backups.keep_range": "쌍 (1~100)",
     "settings.backups.keep_note": "공간 사이로 기억을 옮기거나 백업을 복원하기 전에 BIO CE가 스스로 백업(auto-…)을 "
@@ -129,9 +127,7 @@ STRINGS: dict[str, object] = {
     "hub.drawer.valid_until": "유효 끝",
     "hub.drawer.copy": "{name} 복사",
     "hub.drawer.copied": "{name}을(를) 클립보드에 복사했습니다.",
-    "hub.drawer.revision": "버전 {number}",
     "hub.drawer.updated": "{when} 수정",
-    "hub.drawer.source_short": "출처: {source}",
     "hub.drawer.no_text": "제목만 있고 본문이 없는 기억입니다.",
     "hub.drawer.revision_line": "버전 {number} · {kind} · {when}",
     "hub.drawer.current": "현재",
