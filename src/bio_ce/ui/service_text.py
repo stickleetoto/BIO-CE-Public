@@ -177,6 +177,8 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("memory changed during read; retry the request", "svc.store.changed"),
     ("query must be text of at most 8192 characters", "svc.store.query"),
     ("memory store was opened read-only", "svc.store.readonly"),
+    # context_copy.py (v0.4.5 "Copy my context", engine part)
+    ("budget must be a positive number of characters, or None for everything", "svc.copy.budget"),
     ("{field} must not be empty", "svc.model.empty"),
     ("{field} exceeds {limit} characters", "svc.model.too_long"),
     ("{field} contains a control character", "svc.model.control_character"),

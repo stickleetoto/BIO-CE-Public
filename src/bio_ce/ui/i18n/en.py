@@ -1145,6 +1145,10 @@ STRINGS: dict[str, object] = {
                            "left out of \"Confirm dates\" unless you choose them yourself.",
     "import.show_unreadable": {"one": "Show {count:,} line BIO CE couldn't read",
                                "other": "Show {count:,} lines BIO CE couldn't read"},
+    "import.replaced_controls": {"one": "{count:,} invisible control character became a blank. Line breaks and tabs "
+                                        "stay as they are.",
+                                 "other": "{count:,} invisible control characters became blanks. Line breaks and "
+                                          "tabs stay as they are."},
     "import.detail.existing": "Existing memory: “{title}”",
     "import.detail.mentions": "Mentions {project}: move it to that project space?",
     "import.detail.general": "General: shared with every connected host",
@@ -1525,6 +1529,7 @@ STRINGS: dict[str, object] = {
     "svc.store.changed": "memory changed during read; retry the request",
     "svc.store.query": "query must be text of at most 8192 characters",
     "svc.store.readonly": "memory store was opened read-only",
+    "svc.copy.budget": "budget must be a positive number of characters, or None for everything",
     "svc.model.empty": "{field} must not be empty",
     "svc.model.too_long": "{field} exceeds {limit} characters",
     "svc.model.control_character": "{field} contains a control character",

@@ -151,6 +151,18 @@ Run the Windows regression suite:
 .\.venv\Scripts\python.exe -m pytest -q tests
 ```
 
+In a git worktree, give it its own environment first and always start the tests as `python -m pytest` with that
+environment's interpreter:
+
+```powershell
+powershell -File scripts\new-worktree-venv.ps1 -Worktree <worktree folder>
+<worktree folder>\.venv\Scripts\python.exe -m pytest -q tests
+```
+
+Don't run `pytest.exe` or any other program from `.venv\Scripts`: a copied launcher still names the interpreter it
+was made for, so it would test another checkout's code. The tests stop at once when that happens
+(`tests/worktree_guard.py`).
+
 The suite covers store revision/retraction, concurrency freshness, scope binding and cross-scope isolation, the Tkinter UI against a temporary SQLite database, MCP stdio with the official SDK (including 18 synthetic Auto memory scenarios), isolated Codex/Claude configuration, backup/restore hygiene, single-instance locking, and installer packaging policy (including an Inno Setup compile check). Current totals are in [the final RC report](docs/release-v0.3-rc1-final-report.md).
 
 The existing 1k/10k FTS5 CPU measurements are synthetic, local, in-process measurements. They exclude MCP framing, host scheduling, and model inference. They are not general end-user latency guarantees. Methodology is in [CPU Benchmark Methodology](docs/benchmark-methodology.md).

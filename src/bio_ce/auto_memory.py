@@ -12,6 +12,7 @@ the review queue, and every outcome is written to the audit log.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,6 +35,7 @@ from bio_ce.core.models import (
     MemoryScope,
     RevisionConflictError,
     SourceProvenance,
+    validate_revision_id,
 )
 from bio_ce.memory_policy import (
     DUPLICATE,
@@ -50,7 +52,7 @@ from bio_ce.memory_policy import (
     normalize,
     prepare_text,
 )
-from bio_ce.inbox import erase_kept_for, kept_originals
+from bio_ce.inbox import _kept_chain, _kept_in, erase_kept_for, kept_originals
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
@@ -129,13 +131,14 @@ class AutoMemoryWriter:
             if decision.action == REVIEW:
                 return self._redacted(self._queue(host, "create", title, content, decision.summary, detail),
                                       prepared)
-            revision = store.add(self.scope, title=title, content=content,
-                                 source=self._source(category, confidence, evidence, reason))
+            with self.control.held_write():  # a locked control file fails here, before the memory is stored
+                revision = store.add(self.scope, title=title, content=content,
+                                     source=self._source(category, confidence, evidence, reason))
+                self.control.record(host=host, connection_id=self.connection_id, action="create",
+                                    outcome="created", memory_id=revision.memory_id,
+                                    revision_id=revision.revision_id, title=title, detail=detail)
         finally:
             store.close()
-        self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="created",
-                            memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
-                            detail=detail)
         return self._redacted({"status": "created", "memory_id": revision.memory_id,
                                "revision_id": revision.revision_id, "revision_number": revision.revision_number},
                               prepared)
@@ -153,6 +156,8 @@ class AutoMemoryWriter:
         reason: str = "",
     ) -> dict[str, Any]:
         host = self._authorize_write()
+        # DAY 2026-11-19 item G: a malformed id is an invalid request, not "the memory changed since it was read".
+        validate_revision_id(expected_revision_id)
         prepared = prepare_text(title, content, profile=os.environ.get("USERPROFILE"))
         if prepared.rejection is not None:
             detail = self._detail(change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
@@ -198,10 +203,14 @@ class AutoMemoryWriter:
                                                   memory_id=memory_id, expected_revision_id=expected_revision_id),
                                       prepared)
             try:
-                revision = store.revise(
-                    self.scope, memory_id, expected_revision_id=expected_revision_id, title=title,
-                    content=content, source=self._source(change_type, confidence, evidence, reason),
-                )
+                with self.control.held_write():  # a locked control file fails here, before the memory changes
+                    revision = store.revise(
+                        self.scope, memory_id, expected_revision_id=expected_revision_id, title=title,
+                        content=content, source=self._source(change_type, confidence, evidence, reason),
+                    )
+                    self.control.record(host=host, connection_id=self.connection_id, action="update",
+                                        outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
+                                        title=title, detail=detail)
             except RevisionConflictError:
                 self.control.record(host=host, connection_id=self.connection_id, action="update",
                                     outcome="conflict", memory_id=memory_id, title=title, detail=detail)
@@ -209,8 +218,6 @@ class AutoMemoryWriter:
                         "reasons": ["the memory changed while saving; read it again and retry"]}
         finally:
             store.close()
-        self.control.record(host=host, connection_id=self.connection_id, action="update", outcome="updated",
-                            memory_id=memory_id, revision_id=revision.revision_id, title=title, detail=detail)
         return self._redacted({"status": "updated", "memory_id": memory_id, "revision_id": revision.revision_id,
                                "revision_number": revision.revision_number}, prepared)
 
@@ -221,6 +228,7 @@ class AutoMemoryWriter:
         BIO CE, and without an answer it is discarded when the waiting period ends.
         """
         host = self._authorize_write()
+        validate_revision_id(expected_revision_id)  # malformed: invalid request, not a conflict (item G)
         if self._collecting() and self._in_inbox(memory_id):
             return self._collect_retract(host, memory_id=memory_id, expected_revision_id=expected_revision_id,
                                          reason=reason)
@@ -287,13 +295,14 @@ class AutoMemoryWriter:
                                                   scope=self.inbox), prepared)
             source = self._source(category, confidence, evidence, reason, stage="inbox",
                                   guess=evidence == "inferred")
-            revision = store.add(self.inbox, title=title, content=content, source=source)
+            with self.control.held_write():  # a locked control file fails here, before the item is stored
+                revision = store.add(self.inbox, title=title, content=content, source=source)
+                self.control.inbox_seen(revision.memory_id)
+                self.control.record(host=host, connection_id=self.connection_id, action="create",
+                                    outcome="created", memory_id=revision.memory_id,
+                                    revision_id=revision.revision_id, title=title, detail=detail)
         finally:
             store.close()
-        self.control.inbox_seen(revision.memory_id)
-        self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="created",
-                            memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
-                            detail=detail)
         return self._redacted({"status": "created", "stage": "inbox", "memory_id": revision.memory_id,
                                "revision_id": revision.revision_id, "revision_number": revision.revision_number,
                                "message": "Saved in the inbox. The user sorts the inbox in BIO CE."}, prepared)
@@ -331,18 +340,20 @@ class AutoMemoryWriter:
                                                   memory_id=memory_id, expected_revision_id=expected_revision_id,
                                                   scope=self.inbox), prepared)
             try:
-                revision = store.revise(self.inbox, memory_id, expected_revision_id=expected_revision_id, title=title,
-                                        content=content, source=self._source(change_type, confidence, evidence,
-                                                                             reason, stage="inbox",
-                                                                             guess=evidence == "inferred"))
+                with self.control.held_write():  # a locked control file fails here, before the item changes
+                    revision = store.revise(self.inbox, memory_id, expected_revision_id=expected_revision_id,
+                                            title=title, content=content,
+                                            source=self._source(change_type, confidence, evidence, reason,
+                                                                stage="inbox", guess=evidence == "inferred"))
+                    self.control.touch_inbox([memory_id])
+                    self.control.record(host=host, connection_id=self.connection_id, action="update",
+                                        outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
+                                        title=title, detail=detail)
             except RevisionConflictError:
                 return {"status": "conflict", "memory_id": memory_id, "stage": "inbox",
                         "reasons": ["the memory changed while saving; read it again and retry"]}
         finally:
             store.close()
-        self.control.touch_inbox([memory_id])
-        self.control.record(host=host, connection_id=self.connection_id, action="update", outcome="updated",
-                            memory_id=memory_id, revision_id=revision.revision_id, title=title, detail=detail)
         return self._redacted({"status": "updated", "stage": "inbox", "memory_id": memory_id,
                                "revision_id": revision.revision_id, "revision_number": revision.revision_number},
                               prepared)
@@ -395,11 +406,12 @@ class AutoMemoryWriter:
                     "personal": True, "reasons": ["the Personal inbox already has this"]}
         self._check_rate(host)
         source = self._source(category, confidence, evidence, reason, stage="inbox", guess=evidence == "inferred")
-        revision = store.add(inbox, title=title, content=content, source=source)
-        self.control.inbox_seen(revision.memory_id)
-        self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="created",
-                            memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
-                            detail=detail)
+        with self.control.held_write():  # a locked control file fails here, before the item is stored
+            revision = store.add(inbox, title=title, content=content, source=source)
+            self.control.inbox_seen(revision.memory_id)
+            self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="created",
+                                memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
+                                detail=detail)
         return self._redacted({
             "status": "created", "stage": "inbox", "memory_id": revision.memory_id,
             "revision_id": revision.revision_id, "revision_number": revision.revision_number,
@@ -486,13 +498,14 @@ class AutoMemoryWriter:
                 return {"status": "queued_for_review", "review_id": pending.review_id,
                         "reasons": [why, "the same request is already waiting for the user"],
                         "message": "The user will review this in BIO CE before anything changes."}
-        review_id = self.control.enqueue_review(
-            host=host, connection_id=self.connection_id, kind=kind, title=title, content=content,
-            review_reason=why, memory_id=memory_id, expected_revision_id=expected_revision_id,
-            metadata={**detail, "project": scope.project, "namespace": scope.namespace},
-        )
-        self.control.record(host=host, connection_id=self.connection_id, action=kind, outcome="queued",
-                            memory_id=memory_id, title=title, detail={**detail, "review_id": review_id})
+        with self.control.held_write():  # the item and its audit entry are written together or not at all
+            review_id = self.control.enqueue_review(
+                host=host, connection_id=self.connection_id, kind=kind, title=title, content=content,
+                review_reason=why, memory_id=memory_id, expected_revision_id=expected_revision_id,
+                metadata={**detail, "project": scope.project, "namespace": scope.namespace},
+            )
+            self.control.record(host=host, connection_id=self.connection_id, action=kind, outcome="queued",
+                                memory_id=memory_id, title=title, detail={**detail, "review_id": review_id})
         return {"status": "queued_for_review", "review_id": review_id, "reasons": [why],
                 "message": "The user will review this in BIO CE before anything changes."}
 
@@ -538,30 +551,78 @@ class ReviewService:
             {"host": item.host, "review_id": item.review_id, "kind": "update-as-new" if as_new else item.kind,
              "edited": final_title != item.title or final_content != (item.content or "")},
         )
-        try:
-            if item.kind == "create" or as_new:
-                revision = self.store.add(scope, title=final_title, content=final_content, source=source)
-            elif item.kind == "update":
-                revision = self.store.revise(scope, item.memory_id, expected_revision_id=item.expected_revision_id,
-                                             title=final_title, content=final_content, source=source)
+        # DAY 2026-11-19: for a create or an update the control write lock comes first (a locked control file fails
+        # before the memory is written) and the item's mark joins that transaction. A retraction erases the items
+        # kept for it, which checkpoints the control file: that can't run inside an open transaction, so it keeps
+        # its own writes. Either way, a crash after the memory write and before the mark leaves the item pending,
+        # and approving it again finishes it (_applied) instead of writing the change a second time.
+        failed: Exception | None = None
+        with (self.control.held_write() if item.kind != "retract" or as_new else nullcontext()):
+            revision = self._applied(item, scope, source.source_ref, as_new)
+            if revision is None:
+                try:
+                    if item.kind == "create" or as_new:
+                        revision = self.store.add(scope, title=final_title, content=final_content, source=source)
+                    elif item.kind == "update":
+                        revision = self.store.revise(scope, item.memory_id,
+                                                     expected_revision_id=item.expected_revision_id,
+                                                     title=final_title, content=final_content, source=source)
+                    else:
+                        kept = kept_originals(self.store, scope, [item.memory_id])  # before: a retracted one can't
+                        revision = self.store.retract(scope, item.memory_id,
+                                                      expected_revision_id=item.expected_revision_id, source=source)
+                        erase_kept_for(self.store, self.control, scope, kept,  # the items kept for it go with it
+                                       leaving=[item.memory_id])
+                except (RevisionConflictError, MemoryNotFoundError) as exc:
+                    failed = exc
+            if failed is not None:
+                self.control.resolve_review(review_id, REVIEW_FAILED, "the memory changed after the request")
+                self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
+                                    outcome="failed", memory_id=item.memory_id, title=item.title)
             else:
-                kept = kept_originals(self.store, scope, [item.memory_id])  # read before: a retracted one can't be
-                revision = self.store.retract(scope, item.memory_id,
-                                              expected_revision_id=item.expected_revision_id, source=source)
-                erase_kept_for(self.store, self.control, scope, kept,  # the items kept for it go with it
-                               leaving=[item.memory_id])
-        except (RevisionConflictError, MemoryNotFoundError) as exc:
-            self.control.resolve_review(review_id, REVIEW_FAILED, "the memory changed after the request")
-            self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
-                                outcome="failed", memory_id=item.memory_id, title=item.title)
+                self.control.resolve_review(review_id, REVIEW_APPROVED, "approved by the user as a new memory"
+                                            if as_new else "approved by the user")
+                self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
+                                    outcome="approved-as-new" if as_new else "approved",
+                                    memory_id=revision.memory_id, revision_id=revision.revision_id,
+                                    title=final_title)
+        if failed is not None:
             raise RevisionConflictError("The memory changed after this request was made. Nothing was changed.") \
-                from exc
-        self.control.resolve_review(review_id, REVIEW_APPROVED,
-                                    "approved by the user as a new memory" if as_new else "approved by the user")
-        self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
-                            outcome="approved-as-new" if as_new else "approved", memory_id=revision.memory_id,
-                            revision_id=revision.revision_id, title=final_title)
+                from failed
         return revision
+
+    def _applied(self, item: ReviewItem, scope: MemoryScope, source_ref: str,
+                 as_new: bool) -> MemoryRevision | None:
+        """The revision this item's approval already wrote (a crash before the item was marked), or None."""
+        made = self.store.made_by(scope, source_ref)
+        if not made:
+            return None
+        memory_id, revision_id = made[-1]
+        if item.kind == "create" or as_new:
+            try:
+                return self.store.read(scope, memory_id)
+            except MemoryNotFoundError:  # retracted since: it was applied; never add it again
+                return self.store.retracted_history(scope, memory_id)[-1]
+        if memory_id != item.memory_id:
+            return None
+        if item.kind == "update":
+            try:
+                current = self.store.read(scope, memory_id)
+            except MemoryNotFoundError:
+                return None
+            return current if current.revision_id == revision_id else None
+        try:
+            history = self.store.retracted_history(scope, memory_id)
+        except MemoryNotFoundError:
+            return None
+        if history[-1].revision_id != revision_id:
+            return None
+        # The retraction is there; the kept originals may not have been erased yet (the crash came between).
+        before = history[-2] if len(history) > 1 else None
+        if before is not None:
+            kept = _kept_chain(self.store, scope, [], found=_kept_in(dict(before.source.metadata)))
+            erase_kept_for(self.store, self.control, scope, kept, leaving=[memory_id])
+        return history[-1]
 
     def reject(self, review_id: int) -> ReviewItem:
         item = self._pending(review_id)

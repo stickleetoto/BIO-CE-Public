@@ -219,6 +219,12 @@ def normalize(text: str) -> str:
     return " ".join(re.findall(r"\w+", text))
 
 
+# The duplicate, merge, conflict, and import checks compare text as v0.4.4 does (owner, 2026-11-20). The night's
+# Korean-stem comparison was taken out: on an outside evaluation set it found no more duplicates and made more
+# wrong update suggestions. Korean stems stay in search (bio_ce.korean, retrieval.fts5); a new duplicate check is
+# left to the v0.4.5 capture design.
+
+
 def similarity(left: str, right: str) -> float:
     a, b = normalize(left), normalize(right)
     if not a or not b:

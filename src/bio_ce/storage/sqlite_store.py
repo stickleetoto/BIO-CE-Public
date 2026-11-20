@@ -79,6 +79,7 @@ class SQLiteMemoryStore:
         else:
             database_uri = self.path
         self._lock = threading.RLock()
+        self._together = 0
         self._closed = False
         self._connection = sqlite3.connect(
             database_uri,
@@ -151,6 +152,13 @@ class SQLiteMemoryStore:
 
                 CREATE INDEX IF NOT EXISTS revisions_memory_order
                     ON revisions(memory_id, revision_number);
+
+                -- v0.4.5 (owner approval 2026-11-19), added only: a space's list in its own order and its counts
+                -- read that space's rows, not every memory (100,000 memories: the memory screen took 4.6 s and
+                -- more). user_version stays 1: an older BIO CE checks only the version and the tables, never
+                -- drops it, and SQLite keeps it up to date whatever version writes (rollback, then upgrade again).
+                CREATE INDEX IF NOT EXISTS memories_scope_updated
+                    ON memories(project, namespace, updated_at DESC, memory_id, current_revision_id);
 
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
                     memory_id UNINDEXED,
@@ -666,6 +674,45 @@ class SQLiteMemoryStore:
                 (scope.project, scope.namespace)).fetchall()
         return {str(row[0]): str(row[1]) for row in rows}
 
+    def imported_with(self, batch_id: str) -> list[tuple[str, int | None]]:
+        """(memory_id, line_no) of every memory whose first revision an import batch saved (read only).
+
+        The batch row in control.sqlite3 is written after each chunk commits here, so a crash in between leaves
+        items that carry the batch id but that the row does not name; this finds them from the saved source.
+        """
+        with self._read_transaction():
+            rows = self._connection.execute(
+                """SELECT r.memory_id, r.source_metadata_json FROM revisions AS r
+                   JOIN memories AS m ON m.memory_id = r.memory_id
+                   WHERE r.revision_number = 1 AND r.source_metadata_json LIKE ?""",
+                (f'%"batch_id":"{batch_id}"%',)).fetchall()  # SourceProvenance.to_json: compact separators
+        found = []
+        for memory_id, metadata in rows:
+            try:
+                data = json.loads(metadata)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and data.get("batch_id") == batch_id:
+                line = data.get("line_no")
+                found.append((str(memory_id), int(line) if isinstance(line, int) else None))
+        return found
+
+    def made_by(self, scope: MemoryScope, source_ref: str) -> list[tuple[str, str]]:
+        """(memory_id, revision_id) of every revision in ``scope`` written with ``source_ref``, oldest first.
+
+        Read only. A review approval writes its revision with the review item as its source ref; after a crash
+        before the item was marked approved, this tells that the change is already there (DAY 2026-11-19).
+        """
+        _validate_scope(scope)
+        with self._read_transaction():
+            rows = self._connection.execute(
+                """SELECT r.memory_id, r.revision_id FROM revisions AS r
+                   JOIN memories AS m ON m.memory_id = r.memory_id
+                   WHERE m.project = ? AND m.namespace = ? AND r.source_ref = ?
+                   ORDER BY r.recorded_at, r.revision_number""",
+                (scope.project, scope.namespace, source_ref)).fetchall()
+        return [(str(row[0]), str(row[1])) for row in rows]
+
     def inventory(self) -> list[tuple[str, str, str]]:
         """Every memory's (memory_id, project, namespace), for restore bookkeeping."""
         with self._read_transaction():
@@ -728,6 +775,33 @@ class SQLiteMemoryStore:
             )
         return hits
 
+    def search_many(
+        self,
+        scope: MemoryScope,
+        queries: Sequence[str],
+        *,
+        limit: int = 10,
+        valid_at: str | datetime | None = None,
+    ) -> list[tuple[SearchHit, ...]]:
+        """``search`` for each query, in one read transaction at one time; the same hits, in the same order.
+
+        For many queries at once (the import preview, DAY 2026-11-19 item C): each search word is looked up once
+        for all of them instead of once per query.
+        """
+        _validate_scope(scope)
+        queries = list(queries)
+        if any(not isinstance(query, str) or len(query) > 8192 for query in queries):
+            raise ValidationError("query must be text of at most 8192 characters")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValidationError("limit must be an integer from 1 to 50")
+        timestamp = normalize_timestamp(valid_at, "valid_at") or utc_now()
+        with self._read_transaction():
+            results = FTS5Retriever(self._connection).search_many(scope, queries, limit=limit, valid_at=timestamp)
+        active = tuple(dict.fromkeys((hit.memory_id, hit.revision_id) for hits in results for hit in hits))
+        if active:
+            self._verify_active_snapshot(scope, active)
+        return results
+
     def close(self) -> None:
         with self._lock:
             if not self._closed:
@@ -742,11 +816,28 @@ class SQLiteMemoryStore:
         self.close()
 
     @contextmanager
+    def together(self) -> Iterator[None]:
+        """Several changes as one transaction: all of them are committed, or none (DAY 2026-11-19 item B).
+
+        Writes and reads inside the block join it. An exception rolls back every change made inside it; so does
+        a crash before the block ends, since nothing is committed until then.
+        """
+        with self._write_transaction():
+            self._together = getattr(self, "_together", 0) + 1
+            try:
+                yield
+            finally:
+                self._together -= 1
+
+    @contextmanager
     def _write_transaction(self) -> Iterator[None]:
         with self._lock:
             self._ensure_open()
             if self.read_only:
                 raise PermissionError("memory store was opened read-only")
+            if getattr(self, "_together", 0):
+                yield  # part of an outer together(): it commits or rolls back
+                return
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -760,6 +851,9 @@ class SQLiteMemoryStore:
     def _read_transaction(self) -> Iterator[None]:
         with self._lock:
             self._ensure_open()
+            if getattr(self, "_together", 0):
+                yield  # reads inside together() see its own uncommitted changes
+                return
             self._connection.execute("BEGIN")
             try:
                 yield

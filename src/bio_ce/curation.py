@@ -292,10 +292,46 @@ class CurationService:
         """Suggestions whose items or target changed or disappeared can't be approved any more."""
         count = 0
         for suggestion in self.suggestions():
-            if not self._current(suggestion):
+            if self._current(suggestion):
+                continue
+            if self._applied(suggestion):
+                # Approved in memories.sqlite3, then stopped before the status was written (a crash): finish it,
+                # so the user can still undo it. DAY 2026-11-19 item B.
+                self.control.set_curation_proposal_status(suggestion.proposal_id, "approved")
+            else:
                 self.control.set_curation_proposal_status(suggestion.proposal_id, "stale")
                 count += 1
+        for row in self.control.curation_proposals(status="stale"):
+            suggestion = _suggestion(row)
+            if self._applied(suggestion):  # marked stale by an earlier start before this check existed
+                self.control.set_curation_proposal_status(suggestion.proposal_id, "approved")
         return count
+
+    def _applied(self, suggestion: Suggestion) -> bool:
+        """Whether approve() finished its memories transaction for this suggestion: the result carries the
+        suggestion's mark and every item it used is in the kept area."""
+        space = self.spaces.get(suggestion.space_id)
+        if space is None or not suggestion.items:
+            return False
+        aside = kept_scope(space.inbox)
+        in_aside = set()
+        for memory_id, _revision in suggestion.items:  # cheap reads first: _result() may scan a whole space
+            try:
+                self.store.read(aside, memory_id)
+                in_aside.add(memory_id)
+            except MemoryNotFoundError:
+                continue
+        if len(in_aside) != len(suggestion.items) - (1 if suggestion.action == MERGE else 0):
+            return False
+        try:
+            result, _earlier, _scope = self._result(suggestion, space)
+        except MemoryNotFoundError:
+            return False
+        if result is None or result.source.metadata.get("suggestion") != suggestion.proposal_id:
+            return False
+        used = {memory_id for memory_id, _revision in suggestion.items
+                if memory_id != result.memory_id or suggestion.action != MERGE}
+        return used == in_aside
 
     def _current(self, suggestion: Suggestion) -> bool:
         space = self.spaces.get(suggestion.space_id)
@@ -338,18 +374,23 @@ class CurationService:
             and suggestion.target is not None else None)
         earlier_kept = list(before.source.metadata.get("kept") or ()) if before is not None else []
         mark = {"suggestion": int(proposal_id), "kept": sorted(set(earlier_kept) | set(used))}
+        # The result and the move of the items it used are one memories transaction (DAY 2026-11-19 item B): a
+        # crash leaves either both or neither. The suggestion's status is in the other file; a crash between the
+        # two is finished by mark_stale(), which marks a suggestion whose result is in place approved.
         if suggestion.action == MERGE:
             source = SourceProvenance(newest.source.source_type, newest.source.source_ref,
                                       {**newest.source.metadata, "merged_from": ids[1:], "stage": "inbox", **mark})
-            revision = self.store.revise(space.inbox, newest.memory_id, expected_revision_id=newest.revision_id,
-                                         title=title, content=content, source=source)
-            self.store.move(space.inbox, kept_scope(space.inbox), ids[1:])
+            with self.store.together():
+                revision = self.store.revise(space.inbox, newest.memory_id, expected_revision_id=newest.revision_id,
+                                             title=title, content=content, source=source)
+                self.store.move(space.inbox, kept_scope(space.inbox), ids[1:])
         elif suggestion.action == UPDATE_EXISTING:
             memory_id, revision_id = suggestion.target  # type: ignore[misc]
             source = SourceProvenance("user-entered", "bio-ce-curation", {**carried, "from_inbox": ids, **mark})
-            revision = self.store.revise(space.curated, memory_id, expected_revision_id=revision_id, title=title,
-                                         content=content, source=source)
-            self.store.move(space.inbox, kept_scope(space.inbox), ids)
+            with self.store.together():
+                revision = self.store.revise(space.curated, memory_id, expected_revision_id=revision_id,
+                                             title=title, content=content, source=source)
+                self.store.move(space.inbox, kept_scope(space.inbox), ids)
         else:
             for hit in self.store.search(space.curated, _keywords(f"{title}\n{content}"), limit=5):
                 existing = self.store.read(space.curated, hit.memory_id)
@@ -359,8 +400,9 @@ class CurationService:
                     raise CurationError(f"Your memories already have this (“{existing.title}”). Discard the inbox "
                                         "item instead.")
             source = SourceProvenance("user-entered", "bio-ce-curation", {**carried, "from_inbox": ids, **mark})
-            revision = self.store.add(space.curated, title=title, content=content, source=source)
-            self.store.move(space.inbox, kept_scope(space.inbox), ids)
+            with self.store.together():
+                revision = self.store.add(space.curated, title=title, content=content, source=source)
+                self.store.move(space.inbox, kept_scope(space.inbox), ids)
         self.control.set_curation_proposal_status(proposal_id, "approved")
         self.control.record(host=DESKTOP_HOST, connection_id=None, action=f"suggestion-{suggestion.action}",
                             outcome="approved", memory_id=revision.memory_id, revision_id=revision.revision_id,
@@ -413,19 +455,22 @@ class CurationService:
                                     "earlier version, which deleted them). Nothing was changed.") from None
         undo_source = SourceProvenance("user-entered", "bio-ce-curation-undo",
                                        {"undid_suggestion": suggestion.proposal_id})
-        if earlier is None:  # Keep as a memory: the new memory is retracted, never deleted
-            revision = self.store.retract(scope, result.memory_id, expected_revision_id=result.revision_id,
-                                          source=undo_source)
-        else:
-            # "kept" is set to what it was before (possibly nothing): the items given back are no longer kept for it.
-            kept_before = list(earlier.source.metadata.get("kept") or ())
-            source = SourceProvenance(earlier.source.source_type, earlier.source.source_ref,
-                                      {**earlier.source.metadata, "kept": kept_before} if suggestion.action == MERGE
-                                      else {**earlier.source.metadata, "undid_suggestion": suggestion.proposal_id,
-                                            "kept": kept_before})
-            revision = self.store.revise(scope, result.memory_id, expected_revision_id=result.revision_id,
-                                         title=earlier.title, content=earlier.content or "", source=source)
-        self.store.move(aside, space.inbox, back)
+        with self.store.together():  # the result's earlier text and the items' return: both or neither
+            if earlier is None:  # Keep as a memory: the new memory is retracted, never deleted
+                revision = self.store.retract(scope, result.memory_id, expected_revision_id=result.revision_id,
+                                              source=undo_source)
+            else:
+                # "kept" is set to what it was before (possibly nothing): the items given back are no longer kept
+                # for it.
+                kept_before = list(earlier.source.metadata.get("kept") or ())
+                source = SourceProvenance(earlier.source.source_type, earlier.source.source_ref,
+                                          {**earlier.source.metadata, "kept": kept_before}
+                                          if suggestion.action == MERGE
+                                          else {**earlier.source.metadata, "undid_suggestion": suggestion.proposal_id,
+                                                "kept": kept_before})
+                revision = self.store.revise(scope, result.memory_id, expected_revision_id=result.revision_id,
+                                             title=earlier.title, content=earlier.content or "", source=source)
+            self.store.move(aside, space.inbox, back)
         self.control.set_curation_proposal_status(suggestion.proposal_id, "rejected")  # never suggested again
         self.control.record(host=DESKTOP_HOST, connection_id=None, action=f"suggestion-{suggestion.action}",
                             outcome="undone", memory_id=revision.memory_id, revision_id=revision.revision_id,

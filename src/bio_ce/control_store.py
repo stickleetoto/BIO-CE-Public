@@ -315,6 +315,7 @@ class ControlStore:
         self.path = Path(path).expanduser().resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._held = 0
         self._connection = sqlite3.connect(
             str(self.path), timeout=5.0, isolation_level=None, check_same_thread=False
         )
@@ -399,8 +400,27 @@ class ControlStore:
         self.close()
 
     @contextmanager
+    def held_write(self) -> Iterator[None]:
+        """One control-file write transaction around a change to the memories file and its audit entry.
+
+        The control write lock is taken first, so when control.sqlite3 stays locked past busy_timeout the caller
+        fails before the memories file is touched ("nothing was changed" stays true). Writes inside the block join
+        this transaction; an exception rolls all of them back. The memories write itself commits on its own file, so
+        only a failure of this final commit (disk error) can still leave a stored memory without its audit entry.
+        """
+        with self._write():
+            self._held += 1
+            try:
+                yield
+            finally:
+                self._held -= 1
+
+    @contextmanager
     def _write(self) -> Iterator[None]:
         with self._lock:
+            if getattr(self, "_held", 0):
+                yield  # part of an outer held_write(): it commits or rolls back
+                return
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield

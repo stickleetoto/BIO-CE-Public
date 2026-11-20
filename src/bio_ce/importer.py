@@ -53,6 +53,7 @@ SOURCES = ("chatgpt", "claude", "other")
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ITEMS = 5000
 CHUNK_SIZE = 100
+PREVIEW_BATCH = 200  # entries whose FTS candidates are looked up together (DAY 2026-11-19 item C)
 CONFLICT_LOW = 0.45  # V8: same topic, different text -> review (never an overwrite)
 SAME_DATE_COUNT = 20  # 12.1: one date this often ...
 SAME_DATE_SHARE = 0.5  # ... or on half the dated entries is probably the export date, not when it was said
@@ -100,6 +101,7 @@ _DATED = re.compile(r"^\s*" + _MARKER + r"?\[(?P<date>[^\]\n]{0,40})\]\s*(?:[-â€
 _PLAIN = re.compile(r"^\s*" + _MARKER + r"(?P<content>.*\S)\s*$")
 _TAIL = re.compile(r"\s*\((?P<kind>claimed|imported)\s+(?P<date>\d{4}-\d{2}(?:-\d{2})?)\)\s*$", re.IGNORECASE)
 _WORD = re.compile(r"\w{2,}")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # what SQLiteMemoryStore refuses (tab, CR, LF pass)
 
 # 12.3: sensitive labels (local patterns only). A label never blocks anything; it only sets the default check.
 SENSITIVE_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
@@ -153,6 +155,7 @@ class ParsedEntry:
     claimed_date: str | None  # YYYY-MM-DD, or YYYY-MM for a month
     claimed_precision: str | None  # "day" or "month"
     section: str | None
+    replaced: int = 0  # control characters made spaces (owner 2026-11-19: line breaks and tabs stay)
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,13 +316,18 @@ def _entry(raw: dict[str, Any], *, section_at: str | None) -> ParsedEntry:
     content = (dated["content"] if dated else _PLAIN.match(line)["content"]) or ""
     if raw["more"]:
         content = " ".join([content, *raw["more"]]).strip()
+    # DAY 2026-11-19 item E: control characters the store refuses (all below U+0020 but tab; a line has no CR or
+    # LF) become spaces here, so the preview shows the text that will be saved. Before, such an entry looked New
+    # and then failed its whole chunk of 100 at saving, stopping the rest of the import. Owner 2026-11-19: line
+    # breaks and tabs stay, only the other C0 controls change, and the preview says how many did.
+    content, replaced = _CONTROL.subn(" ", content)
     claimed, precision = parse_date(date_text)
     tail = _TAIL.search(content)
     if tail:
         content = content[: tail.start()].rstrip()
         if tail["kind"].casefold() == "claimed":
             claimed, precision = parse_date(tail["date"])
-    return ParsedEntry(raw["line_no"], content.strip(), date_text, claimed, precision, section_at)
+    return ParsedEntry(raw["line_no"], content.strip(), date_text, claimed, precision, section_at, replaced)
 
 
 # Preview ------------------------------------------------------------------------------------------------------
@@ -347,6 +355,7 @@ class PreviewItem:
     match_title: str | None = None
     project_hint: str | None = None
     secret_kinds: tuple[str, ...] = ()
+    replaced: int = 0  # control characters made spaces when it was read (ParsedEntry.replaced)
 
     @property
     def title(self) -> str:
@@ -410,6 +419,7 @@ class ImportPreview:
             "blocked": sum(counts[state] for state in BLOCKED) + counts[BATCH_DUPLICATE],
             "path_review": counts[PATH_REVIEW], "source_notes": len(self.source_notes),
             "unreadable": len(self.unreadable),
+            "replaced": sum(item.replaced for item in self.items),
         }
 
     def selected(self) -> list[PreviewItem]:
@@ -486,7 +496,8 @@ class ImportPlanner:
             raise ValueError("unknown destination space")
         started = time.perf_counter()
         items = [PreviewItem(entry.line_no, entry.content, entry.content, entry.date_text, entry.claimed_date,
-                             entry.claimed_precision, entry.section, destination) for entry in parsed.entries]
+                             entry.claimed_precision, entry.section, destination, replaced=entry.replaced)
+                 for entry in parsed.entries]
         result = ImportPreview(source, items, parsed.source_notes, parsed.unreadable, parsed.encoding)
         self.recompute(result, progress=progress)
         result.same_date_warning = same_date_warning(items)
@@ -556,12 +567,25 @@ class ImportPlanner:
     def recompute(self, preview: ImportPreview, keys: set[int] | None = None,
                   progress: Callable[[int, int], bool] | None = None) -> None:
         self._has_rows: dict[MemoryScope, bool] = {}
+        self._found: dict[tuple[MemoryScope, str], tuple] = {}
+        try:
+            self._recompute(preview, keys, progress)
+        finally:
+            self._found = {}  # looked up for this pass only: a later edit searches the store as it is then
+
+    def _recompute(self, preview: ImportPreview, keys: set[int] | None,
+                   progress: Callable[[int, int], bool] | None) -> None:
         seen: dict[tuple[str | None, str], int] = {}
         total = len(preview.items)
+        wanted = [item for item in preview.items if keys is None or item.key in keys]
+        position = {id(item): index for index, item in enumerate(wanted)}
         for done, item in enumerate(preview.items):
             if progress is not None and done % 25 == 0 and progress(done, total) is False:
                 raise ImportCancelled("The preview was cancelled.")
             if keys is None or item.key in keys:
+                index = position[id(item)]
+                if index % PREVIEW_BATCH == 0 and len(wanted) > 1:
+                    self._look_up(wanted[index:index + PREVIEW_BATCH])
                 self._classify(item)
             if item.state in BLOCKED:
                 continue
@@ -641,10 +665,14 @@ class ImportPlanner:
         if not query:
             return best, best_score
         mine = _word_set(text)
+        found = getattr(self, "_found", {})
         for scope in (space.curated, space.inbox):
             if not self._rows(scope):
                 continue
-            for hit in self.store.search(scope, query, limit=5):
+            hits = found.get((scope, query))
+            if hits is None:
+                hits = self.store.search(scope, query, limit=5)
+            for hit in hits:
                 try:
                     revision = self.store.read(scope, hit.memory_id)
                 except Exception:  # noqa: BLE001 - a vanished candidate is no match
@@ -658,6 +686,31 @@ class ImportPlanner:
                 if score > best_score:
                     best, best_score = revision, score
         return best, best_score
+
+    def _look_up(self, items: list[PreviewItem]) -> None:
+        """The FTS candidates ``_closest`` will ask for, for many entries at once (DAY 2026-11-19 item C).
+
+        Same query text as ``_closest`` builds; ``store.search_many`` gives each the hits ``store.search`` would.
+        An entry whose classification stops earlier (a secret, an instruction, too long) just doesn't use its hits.
+        """
+        by_scope: dict[MemoryScope, dict[str, None]] = {}
+        for item in items:
+            content = item.content.strip()
+            if not content or item.destination is None or item.destination not in self.spaces:
+                continue
+            title = make_title(content)
+            prepared = prepare_text(title, content, profile=self.profile)
+            query = _keywords(f"{title}\n{prepared.content}")
+            if not query:
+                continue
+            space = self.spaces[item.destination]
+            for scope in (space.curated, space.inbox):
+                if self._rows(scope) and (scope, query) not in self._found:
+                    by_scope.setdefault(scope, {})[query] = None
+        for scope, queries in by_scope.items():
+            wanted = list(queries)
+            for query, hits in zip(wanted, self.store.search_many(scope, wanted, limit=5)):
+                self._found[(scope, query)] = hits
 
     def _rows(self, scope: MemoryScope) -> bool:
         cache = getattr(self, "_has_rows", None)
@@ -770,7 +823,7 @@ class ImportService:
             self.control.create_import_batch(batch_id, source=preview.source,
                                              default_space_id=chosen[0].destination or "",
                                              created_at=imported_at)
-        batch = self.control.import_batch(batch_id)
+        batch = self._reconciled(batch_id)
         imported_at = batch["created_at"]
         saved: dict[int, str] = {int(k): v for k, v in batch["memory_ids"]}
         reviewed: dict[int, int] = {int(k): int(v) for k, v in batch["review_ids"]}
@@ -829,6 +882,7 @@ class ImportService:
         batch = self.control.import_batch(batch_id)
         if batch["status"] == "undone":
             raise ImportRejected("This import was already undone.")
+        batch = self._reconciled(batch_id)
         ids = [memory_id for _key, memory_id in batch["memory_ids"]]
         # Also its items a suggestion or a move kept aside: undoing the import deletes what it brought in.
         where = {memory_id: MemoryScope(project, namespace)
@@ -855,6 +909,25 @@ class ImportService:
                             detail={"batch_id": batch_id, "removed": removed, "kept": kept,
                                     "reviews_closed": closed})
         return {"removed": removed, "kept": kept, "reviews_closed": closed}
+
+    def _reconciled(self, batch_id: str) -> dict[str, Any]:
+        """The batch row, with any saved items it does not name added to it (DAY 2026-11-19 item B).
+
+        Each chunk commits in memories.sqlite3 before its ids reach the batch row in control.sqlite3. A crash in
+        between leaves items that carry this batch id in their source but that the row does not name: without
+        this, a retry saved them again (duplicates) and an undo left them behind. Running it twice changes nothing.
+        """
+        batch = self.control.import_batch(batch_id)
+        named = {int(k): v for k, v in batch["memory_ids"]}
+        known = set(named.values())
+        missing = [(line, memory_id) for memory_id, line in self.store.imported_with(batch_id)
+                   if memory_id not in known and line is not None and line not in named]
+        if not missing:
+            return batch
+        for line, memory_id in missing:
+            named[line] = memory_id
+        self.control.update_import_batch(batch_id, memory_ids=sorted(named.items()))
+        return self.control.import_batch(batch_id)
 
 
 __all__ = [
