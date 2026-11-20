@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import time
 
 from bio_ce.capture.extract import extract_person, extract_reply
@@ -210,7 +210,8 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
                         result.repeats += 1
                     else:
                         result.candidates += 1
-            control.save_capture_file({**_state_row(passed.state), "last_growth_at": written})
+            control.save_capture_file({**_state_row(passed.state), "last_growth_at": written,
+                                       "updated_at": _stamp(moment)})
         upkeep(service, moment)
         _measure(control, result, moment)
     return result
@@ -235,8 +236,10 @@ def _measure(control, result: Collected, moment: datetime) -> None:
     control.set_metric("pending.oldest_days", (moment - oldest).days if oldest else 0)
 
 
-def run_pass(database: Path, roots: dict[str, Path], hosts: list[str], *, profile: str | None = None) -> int:
-    """A pass for ``hosts`` with connections of its own (the app runs it on a worker thread); new candidates."""
+def run_pass(database: Path, roots: dict[str, Path], hosts: list[str], *, profile: str | None = None,
+             counts: dict | None = None) -> int:
+    """A pass for ``hosts`` with connections of its own (the app runs it on a worker thread); new candidates.
+    ``counts`` (when given) gets how many expired and came up, so the app can refresh for those too."""
     from bio_ce.control_store import ControlStore, control_database_for
     from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -249,7 +252,9 @@ def run_pass(database: Path, roots: dict[str, Path], hosts: list[str], *, profil
             result = collect_once(service, host=host, root=roots[host], data_folder=database.parent, profile=profile)
             record_run(control, host, result)
             found += result.candidates
-        upkeep(service)  # also when every host was off or skipped: the 14 days still run
+        expired, came_up = upkeep(service)  # also when every host was off or skipped: the 14 days still run
+        if counts is not None:
+            counts.update(expired=expired, came_up=came_up)
         return found
     finally:
         store.close()
@@ -301,11 +306,22 @@ def excluded_folders(control) -> list[tuple[str, str]]:
 def exclude_folder(control, folder: str | Path) -> str:
     """Never use conversations whose working folder is ``folder`` or under it; returns its key."""
     key = folder_key(folder)
-    label = (Path(normalize_folder(folder)).name or str(folder))[:120]
+    label = _folder_label(folder)
     kept = [(k, name) for k, name in excluded_folders(control) if k != key] + [(key, label)]
     control.set_capture_setting(EXCLUDED_KEY, json.dumps([{"key": k, "label": name} for k, name in kept],
                                                          ensure_ascii=False))
     return key
+
+
+def _folder_label(folder: str | Path) -> str:
+    """The folder's last name as written ("MyProject"); for a drive or share root its drive ("D:") or share name
+    ("TeamShare"), never the server or the rest of the path (review 2026-11-21)."""
+    text = str(os.fspath(folder)).strip().replace("/", "\\").rstrip("\\")
+    pure = PureWindowsPath(text or "\\")
+    if pure.name:
+        return pure.name[:120]
+    drive = pure.drive.rstrip("\\")
+    return drive.split("\\")[-1][:120] if drive else ""
 
 
 def include_folder(control, key: str) -> None:

@@ -36,6 +36,9 @@
   connection pauses it, and disconnecting turns it off.
 - **Candidates wait for the conversation to stop.** One found in a conversation still going shows 15 minutes after
   the tool last wrote that conversation, so up to about 25 minutes later with the 10-minute pass.
+- **Excluding a folder applies from then on.** Candidates already found in its conversations stay until you decide
+  them or they expire (candidates do not record the folder). The folder is matched by its path as the AI tool
+  reports it: a short (8.3) name, a junction, or a mapped drive that points to the same folder is not recognized.
 - **The 14 days are checked, not timed exactly.** While capture is on, every pass (10 minutes); while it is off,
   once a day and whenever the app opens. A candidate can therefore wait up to a day past its 14 days while capture
   is off and the app stays open.

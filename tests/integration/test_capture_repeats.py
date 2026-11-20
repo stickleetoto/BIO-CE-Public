@@ -70,6 +70,17 @@ class CaptureRepeatTests(unittest.TestCase):
                          ("R8", "recurring_fact", CONTEXT))
         self.assertNotIn("long", other.found.flags)
 
+    def test_a_copy_with_the_same_time_is_not_typed_again(self):
+        """Review 2026-11-21: a resumed or forked conversation can copy earlier messages into a new file with their
+        original time. Typed again means at another time."""
+        at = self.now - timedelta(hours=1)
+        long = " ".join([CONTEXT] * 4)
+        self.say(long, session="s1", at=at)
+        copy = self.say(long, session="s2", at=at)
+        self.assertIsNone(copy.found)
+        self.assertFalse(self.say(long, host=CODEX, session="x1", at=at).handed_off)
+        self.assertIsNotNone(self.say(long, session="s3", at=self.now).found, "typed again later: a repeat")
+
     def test_short_old_or_long_messages(self):
         self.say("배포는 금요일에만 하자", session="s1", at=self.now)
         self.assertEqual(self.rows(), [], "under 40 characters: nothing remembered")
@@ -77,7 +88,7 @@ class CaptureRepeatTests(unittest.TestCase):
         self.assertIsNone(self.say(CONTEXT, session="s2", at=self.now).found, "more than 14 days apart")
         long = " ".join([CONTEXT] * 20)
         self.say(long, session="s3", at=self.now)
-        self.assertIn("long", self.say(long, session="s4", at=self.now).found.flags)
+        self.assertIn("long", self.say(long, session="s4", at=self.now + timedelta(minutes=1)).found.flags)
 
     def test_only_a_signature_where_when_and_length_are_kept_for_14_days(self):
         self.say(CONTEXT, session="s1", at=self.now - timedelta(days=15))
@@ -105,8 +116,10 @@ class CaptureRepeatTests(unittest.TestCase):
         self.control.set_capture_setting(f"capture.consent.{CLAUDE}", json.dumps(
             {"version": 1, "at": (self.now - timedelta(days=1)).isoformat(), "backfill_days": 0}))
         folder = self.fixture.claude_dir / "projects" / "C--work-garden-planner"
-        for session in ("aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"):
-            _write(folder / f"{session}.jsonl", [_claude_user(CONTEXT, at=self.now.isoformat(), sessionId=session)])
+        for minute, session in enumerate(("aaaaaaaa-0000-4000-8000-000000000001",
+                                          "aaaaaaaa-0000-4000-8000-000000000002")):  # typed at two times
+            _write(folder / f"{session}.jsonl", [_claude_user(
+                CONTEXT, at=(self.now + timedelta(minutes=minute)).isoformat(), sessionId=session)])
         collect_once(self.service, host=CLAUDE, root=self.fixture.claude_dir, data_folder=self.data,
                      now=self.now + timedelta(minutes=20))
         found = [c for status in ("held", "pending") for c in self.control.capture_candidates(status=status)

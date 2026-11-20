@@ -10,7 +10,9 @@ messages, not single sentences (§5.3 caps a sentence at 300).
 - **R8:** a message of 40 characters or more typed again in another session within 14 days is a candidate
   (``recurring_fact``; ``long`` over 1,200 characters). Its first appearance is only remembered.
 - **Moved by hand:** one of 200 characters or more typed again in the *other* tool (Codex ↔ Claude Code) within
-  7 days counts ``handoff.detected`` once for that session.
+  7 days counts ``handoff.detected`` once for that message in that session.
+- **A copy is not typed again:** an occurrence at the same time (within a second) as another one is a resumed or
+  forked conversation's copy of it.
 
 ``capture_repeats`` keeps a message's signature (the candidates' HMAC), where (tool, session), when and its length,
 never its text, for 14 days. "Again" is the same text once normalized: R2 asks for similarity 0.9, which a signature
@@ -31,6 +33,7 @@ LONG = 1_200  # R8: marked "long" beyond this
 HANDOFF_SHORTEST = 200  # §10.4: characters
 WINDOW = timedelta(days=14)  # R8, and how long a signature is kept
 HANDOFF_WINDOW = timedelta(days=7)  # §10.4
+COPY_SAME_TIME = timedelta(seconds=1)  # within this of another occurrence: a copy, not typed again
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,11 @@ def note(service, *, host: str, session_id: str, said_at: datetime, sentences: I
         return Repeat()
     signature = service.signature("", text)
     new, seen = service.control.note_capture_repeat(signature, host, session_id, _stamp(said_at), len(text))
-    times = [(other_host, other_session, _when(at)) for other_host, other_session, at in seen]
+    # A resumed or forked conversation can copy earlier messages into a new file with their original time: typed
+    # again means at another time (review 2026-11-21).
+    times = [(other_host, other_session, when) for other_host, other_session, at in seen
+             if (when := _when(at)) is not None and (
+                 (other_host, other_session) == (host, session_id) or abs(when - said_at) > COPY_SAME_TIME)]
     recent = {(other_host, other_session) for other_host, other_session, when in times
               if when is not None and abs(when - said_at) <= WINDOW}
     found = None

@@ -80,6 +80,14 @@ class CaptureExcludedFolderTests(unittest.TestCase):
         include_folder(self.control, key)
         self.assertEqual(excluded_folders(self.control), [])
 
+    def test_the_label_is_the_last_name_as_written_never_a_path(self):
+        """Review 2026-11-21: the label kept its letters' case only lower-cased, and a share root kept its path."""
+        for folder, label in ((r"C:\Work\MyProject", "MyProject"), (r"\\fileserver\TeamShare", "TeamShare"),
+                              (r"\\fileserver\TeamShare\Plans" + "\\", "Plans"), ("D:\\", "D:")):
+            key = exclude_folder(self.control, folder)
+            self.assertEqual(dict(excluded_folders(self.control))[key], label, folder)
+        self.assertNotIn("fileserver", self.control.capture_setting("capture.excluded_folders"))
+
 
 if __name__ == "__main__":
     unittest.main()

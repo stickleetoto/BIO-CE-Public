@@ -851,12 +851,14 @@ class BIOCEDesktop:
         roots = self.pages["connections"].capture_roots()
         profile = os.environ.get("USERPROFILE")
 
+        counts: dict = {}
+
         def work() -> int:
-            return run_pass(database, roots, hosts, profile=profile)
+            return run_pass(database, roots, hosts, profile=profile, counts=counts)
 
         def done(found: int) -> None:
             self._capture_busy = False
-            if found:
+            if found or counts.get("came_up") or counts.get("expired"):  # held ones came up: refresh the lists
                 self.data_changed()
             if not quiet:
                 self.notify("success" if found else "info",

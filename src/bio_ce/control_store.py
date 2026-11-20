@@ -1043,16 +1043,17 @@ class ControlStore:
 
     def promote_capture_candidates(self, room: int, now: str, *, quiet_before: str, r9_room: int) -> int:
         """Bring up to ``room`` held candidates up (R2 §7.1-§7.2), at most ``r9_room`` of them R9 ones, skipping
-        those whose session's file grew after ``quiet_before`` (the session is still going)."""
+        those whose session's file grew after ``quiet_before`` (the session is still going) or was not looked at
+        since then (after the app was closed the remembered times are old: the conversation may have gone on)."""
         if room <= 0:
             return 0
         with self._write():
             rows = self._connection.execute(
                 "SELECT candidate_id, rule_id FROM capture_candidates AS c WHERE status = 'held' AND NOT EXISTS "
                 "(SELECT 1 FROM capture_files AS f WHERE c.session_id != '' AND f.host = c.host "
-                "AND f.session_id = c.session_id AND f.last_growth_at > ?) "
+                "AND f.session_id = c.session_id AND (f.last_growth_at > ? OR f.updated_at < ?)) "
                 f"ORDER BY seen_count DESC, {_CAPTURE_RANK}, created_at DESC, candidate_id DESC",
-                (quiet_before,)).fetchall()
+                (quiet_before, quiet_before)).fetchall()
             chosen, r9 = [], 0
             for candidate_id, rule_id in rows:
                 if len(chosen) >= room:
@@ -1078,15 +1079,18 @@ class ControlStore:
         return dict(row) if row is not None else None
 
     def save_capture_file(self, row: Mapping[str, Any]) -> None:
+        """Keep a file's position. ``updated_at`` is when a pass last looked at the file (the row's own value when
+        given, else now): a session counts as quiet only while that is recent (``promote_capture_candidates``)."""
         columns = ("file_key", "host", "session_id", "rel_path", "state", "skip_reason", "read_offset",
                    "last_assistant_offset", "head_sha256", "size_seen", "last_growth_at")
         values = [row.get(column) for column in columns]
+        checked = str(row.get("updated_at") or _now())
         with self._write():
             self._connection.execute(
                 f"INSERT INTO capture_files ({', '.join(columns)}, updated_at) VALUES "
                 f"({', '.join('?' for _ in columns)}, ?) ON CONFLICT(file_key) DO UPDATE SET "
                 + ", ".join(f"{column} = excluded.{column}" for column in columns[1:]) + ", updated_at = excluded.updated_at",
-                (*values, _now()))
+                (*values, checked))
 
     # Measurements (design R2 §10): numbers only, by day ------------------------------------------------------
 

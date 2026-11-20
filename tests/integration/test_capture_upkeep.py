@@ -21,7 +21,7 @@ import tempfile
 import unittest
 
 from bio_ce.capture.collector import collect_once, run_pass, upkeep
-from bio_ce.capture.service import CaptureService
+from bio_ce.capture.service import CaptureService, _stamp
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from tests.capture_fixtures import _claude_user, _write, make
@@ -128,6 +128,37 @@ class CaptureUpkeepTests(unittest.TestCase):
             self.assertEqual(self.control.capture_candidate(kept.candidate_id).status, "held", kept.content)
         values = {key: value for _day, key, value in self.control.metrics("2000-01-01")}
         self.assertEqual(values.get("restated"), 1)
+
+    def test_a_session_is_quiet_only_once_its_file_was_looked_at_again(self):
+        """Review 2026-11-21: after the app was closed for a while, the remembered file times are old; nothing of
+        that session comes up until a pass has checked its file again (the conversation may have gone on)."""
+        now = datetime.now(timezone.utc)
+        held = self.held("탭은 안 씀", session="s1", now=now - timedelta(hours=2))
+        row = {"file_key": "k1", "host": CLAUDE, "session_id": "s1", "rel_path": "s1.jsonl", "state": "active",
+               "skip_reason": "", "read_offset": 10, "last_assistant_offset": None, "head_sha256": "",
+               "size_seen": 10, "last_growth_at": _stamp(now - timedelta(hours=2))}
+        self.control.save_capture_file({**row, "updated_at": _stamp(now - timedelta(hours=2))})
+        self.assertEqual(upkeep(self.service, now), (0, 0), "not looked at since the app was closed")
+        self.assertEqual(self.control.capture_candidate(held.candidate_id).status, "held")
+        self.control.save_capture_file({**row, "updated_at": _stamp(now)})  # a pass looked at it: no growth
+        self.assertEqual(upkeep(self.service, now), (0, 1))
+
+    def test_a_pass_says_how_many_came_up(self):
+        """Review 2026-11-21: the app refreshes when held ones come up, not only when new ones are found."""
+        self.held("탭은 안 씀", session="", now=datetime.now(timezone.utc))
+        counts: dict = {}
+        self.assertEqual(run_pass(self.database, {}, [], counts=counts), 0)
+        self.assertEqual(counts, {"expired": 0, "came_up": 1})
+
+    def test_a_sentence_of_the_same_message_does_not_replace_its_r8_candidate(self):
+        """Review 2026-11-21: R8 keeps the whole message; a sentence found in that same message is not a
+        correction of it."""
+        now = datetime.now(timezone.utc)
+        whole = self.service.submit(self.general, title="", content="배포는 금요일에만 하자 그리고 릴리스 노트는 영어로 쓰자",
+                                    rule_id="R8", host=CLAUDE, now=now, session_id="s1", record_ref="m1", hold=True)
+        self.service.submit(self.general, title="", content="배포는 금요일에만 하자", rule_id="R4", host=CLAUDE,
+                            now=now, session_id="s1", record_ref="m1", hold=True)
+        self.assertEqual(self.control.capture_candidate(whole.candidate_id).status, "held")
 
     def test_one_already_shown_is_not_replaced(self):
         now = datetime.now(timezone.utc)

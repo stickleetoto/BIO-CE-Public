@@ -104,7 +104,8 @@ class CaptureService:
         status = "pending" if asked or (room and not hold) else "held"
         extra = list(view.quick.flags()) if view.quick is not None else []  # the quick check saw an update
         if hold and session_id:
-            self._replace_restated(host, session_id, space.space_id, f"{title}\n{content}", moment)
+            self._replace_restated(host, session_id, space.space_id, f"{title}\n{content}", moment,
+                                   record_ref=record_ref)
         return self.control.add_capture_candidate(counted=not asked,
             created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref, said_at=said_at,
             space_id=space.space_id, rule_id=rule_id, category=category, evidence=evidence, title=title,
@@ -113,12 +114,16 @@ class CaptureService:
             related_revision_id=related.revision_id if related else None, signature=signature, status=status,
             expires_at=_stamp(moment + timedelta(days=EXPIRE_DAYS)), decided_at=None)
 
-    def _replace_restated(self, host: str, session_id: str, space_id: str, text: str, moment: datetime) -> None:
+    def _replace_restated(self, host: str, session_id: str, space_id: str, text: str, moment: datetime, *,
+                          record_ref: str = "") -> None:
         """R2 §7.1: said again in the same session on the same topic (overlap 0.6 or more) — a correction — so the
         earlier one, still held (no card shown yet), closes as ``duplicate`` (flag ``restated``) with its text
-        emptied. One already shown stays: its card may be on screen."""
+        emptied. One already shown stays: its card may be on screen. One found in the same message (an R8 whole
+        message and a sentence of it) is not a correction of it."""
         closed = 0
         for earlier in self.control.capture_candidates(status="held", session=(host, session_id), limit=500):
+            if record_ref and earlier.record_ref == record_ref:
+                continue
             if earlier.space_id == space_id and topic_overlap(
                     text, f"{earlier.title}\n{earlier.content}") >= RESTATED_OVERLAP:
                 if self.control.decide_capture_candidate(earlier.candidate_id, status="duplicate",
