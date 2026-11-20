@@ -56,7 +56,8 @@ class CaptureCard(Card):
         head = tk.Frame(self.body, background=c.surface)
         head.pack(fill="x")
         Pill(head, theme, t("capture.card.found"), "info").pack(side="left")
-        where = [_host(candidate.host), format_timestamp(candidate.said_at, empty=""), space_name, candidate.rule_id]
+        # The rule that found it (R1 … R9) is an internal value: not shown (leak scan 2026-11-21).
+        where = [_host(candidate.host), format_timestamp(candidate.said_at, empty=""), space_name]
         self.head_line = tk.Label(head, text=" · ".join(part for part in where if part), font=theme.font("caption"),
                                   background=c.surface, foreground=c.text_muted)
         self.head_line.pack(side="left", padx=(theme.px(SPACE_S), 0))

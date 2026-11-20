@@ -69,7 +69,7 @@ class CaptureService:
 
     # Submit ----------------------------------------------------------------------------------------------------
 
-    def submit(self, space: Space, *, title: str, content: str, rule_id: str, host: str, category: str = "fact",
+    def submit(self, space: Space, *, title: str, content: str, rule_id: str, host: str, category: str = "recurring_fact",
                evidence: str = "user_stated", quote: str = "", session_id: str = "", record_ref: str = "",
                said_at: str | None = None, flags: tuple[str, ...] = (), now: datetime | None = None
                ) -> CaptureCandidate | None:
