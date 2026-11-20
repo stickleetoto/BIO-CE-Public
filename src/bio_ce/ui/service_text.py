@@ -181,6 +181,8 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("budget must be a positive number of characters, or None for everything", "svc.copy.budget"),
     # capture/service.py (v0.4.5 candidates found in conversations)
     ("This candidate is gone.", "svc.capture.gone"),
+    ("backfill_days must be 0 or 30", "svc.capture.backfill"),
+    ("not a capture setting", "svc.capture.setting"),
     ("This candidate's space is gone.", "svc.capture.space_gone"),
     ("This candidate was already decided. Nothing was changed.", "svc.capture.decided"),
     ("BIO CE won't store this text: it has a password, token, or key, or an instruction for an AI. Edit it and "

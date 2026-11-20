@@ -642,6 +642,41 @@ class ContextCopyDialog(Dialog):
         return self.result
 
 
+class CaptureConsentDialog(Dialog):
+    """Consent to finding memory candidates in one AI tool's conversations (design R2 §9.2). The result is the
+    backfill choice in days (0 "only from now on", the default, or 30), or None. Enter never agrees: only a click on
+    "Agree and turn on" does."""
+
+    def __init__(self, parent: tk.Misc, theme: Theme, *, name: str, folder: str) -> None:
+        super().__init__(parent, theme, t("capture.consent.title", name=name), resizable=True)
+        c = theme.colors
+        tk.Label(self.content, text=t("capture.consent.title", name=name), font=theme.font("title"),
+                 background=c.surface, foreground=c.text, anchor="w", justify="left").pack(fill="x")
+        WrapLabel(self.content, t("capture.consent.message"), font=theme.font("body"),
+                  foreground=c.text_secondary).pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        for key in ("reads", "ai", "keeps", "never", "secrets", "off"):
+            text = t(f"capture.consent.point_{key}", name=name, folder=folder)
+            WrapLabel(self.content, "• " + text, font=theme.font("body"), foreground=c.text).pack(
+                fill="x", pady=(theme.px(SPACE_XS), 0))
+        tk.Label(self.content, text=t("capture.consent.start"), font=theme.font("body_strong"), background=c.surface,
+                 foreground=c.text, anchor="w").pack(fill="x", pady=(theme.px(SPACE_M), 0))
+        self.start = tk.IntVar(master=self, value=0)
+        for days, key in ((0, "from_now"), (30, "last_30")):
+            tk.Radiobutton(self.content, text=t(f"capture.consent.{key}"), value=days, variable=self.start,
+                           font=theme.font("body"), background=c.surface, foreground=c.text,
+                           activebackground=c.surface, activeforeground=c.text, selectcolor=c.surface_alt,
+                           anchor="w", justify="left", highlightthickness=0, borderwidth=0,
+                           wraplength=theme.px(520)).pack(fill="x")
+        self.agree_button = self.add_button(t("capture.consent.agree"), lambda: self.finish(int(self.start.get())),
+                                            variant="primary")
+        self.cancel_button = self.add_button(t("common.cancel"), self.cancel)
+        self.result = None
+
+    def ask(self) -> int | None:
+        self.present(focus=self.cancel_button, size=(self.theme.px(620), self.theme.px(620)))
+        return self.result  # type: ignore[return-value]
+
+
 class ChoiceDialog(Dialog):
     """Pick one of a few options (for example the space to move memories to). Returns its key or None."""
 

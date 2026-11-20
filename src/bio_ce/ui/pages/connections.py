@@ -30,7 +30,7 @@ from bio_ce.control_store import (
 )
 from bio_ce.server_registry import ServerRecord, end_idle, running
 from bio_ce.ui.dialogs import TextViewerDialog
-from bio_ce.ui.format import HOST_COMMANDS, HOSTS, host_name, preview, relative_time
+from bio_ce.ui.format import HOST_COMMANDS, HOSTS, format_timestamp, host_name, preview, relative_time
 from bio_ce.ui.hub.common import when
 from bio_ce.ui.hub.data import REVIEWS
 from bio_ce.ui.i18n import t
@@ -49,6 +49,10 @@ from bio_ce.ui.widgets import (
     caption_label,
     section_label,
 )
+
+
+# The cards that can find memory candidates in conversations, and the host name capture stores (R2 §11.1).
+CAPTURE_HOSTS = {"claude": "claude-code", "codex": "codex"}
 
 
 class _Texts(Mapping):
@@ -320,6 +324,22 @@ class HostCard(Card):
         self.hooks_button = Button(hooks, theme, t("connections.action.install"), variant="link",
                                    command=lambda: page.toggle_hooks(host))
         self.hooks_button.pack(side="left", padx=(theme.px(SPACE_S), 0))
+        # v0.4.5 design R2 §9.2: finding memory candidates in this tool's conversations (off by default).
+        self.capture_label: tk.Label | None = None
+        self.capture_buttons: dict[str, Button] = {}
+        if host in CAPTURE_HOSTS:
+            capture = tk.Frame(self.rows, background=c.surface)
+            capture.pack(fill="x", pady=(theme.px(SPACE_S), 0))
+            tk.Label(capture, text=t("capture.row"), font=theme.font("body_strong"), background=c.surface,
+                     foreground=c.text, width=12, anchor="w").pack(side="left")
+            self.capture_label = tk.Label(capture, text="", font=theme.font("body"), background=c.surface,
+                                          foreground=c.text_secondary, anchor="w")
+            self.capture_label.pack(side="left")
+            for key, command in (("on", lambda: page.toggle_capture(host)), ("now", lambda: page.capture_now(host)),
+                                 ("pause", page.pause_capture), ("clear", lambda: page.clear_capture(host))):
+                button = Button(capture, theme, t(f"capture.action.{key}"), variant="link", command=command)
+                button.pack(side="left", padx=(theme.px(SPACE_S), 0))
+                self.capture_buttons[key] = button
         self.code_mode_label: tk.Label | None = None
         self.code_mode_button: Button | None = None
         if host == "codex":
@@ -366,6 +386,25 @@ class HostCard(Card):
                                       tooltip=t("connections.action.diagnose_tip"))
         self.diagnose_button.pack(side="left")
         self.results = tk.Frame(details, background=c.surface)
+
+    def show_capture(self, state: dict) -> None:
+        """The capture row: off, paused, or on with when it last read and how many candidates wait."""
+        if self.capture_label is None:
+            return
+        on, paused = state.get("on"), state.get("paused")
+        if not on:
+            text = t("capture.state.off")
+        elif paused:
+            text = t("capture.state.paused_forever") if paused == "forever" else t("capture.state.paused", until=paused)
+        elif state.get("read"):
+            text = t("capture.state.on_read", when=state["read"], count=state.get("waiting", 0))
+        else:
+            text = t("capture.state.on", count=state.get("waiting", 0))
+        self.capture_label.configure(text=text)
+        self.capture_buttons["on"].set_text(t("capture.action.off") if on else t("capture.action.on"))
+        self.capture_buttons["pause"].set_text(t("capture.action.resume") if paused else t("capture.action.pause"))
+        for key in ("now", "pause", "clear"):
+            self.capture_buttons[key].set_enabled(bool(on))
 
     @property
     def primary(self) -> Button:
@@ -687,6 +726,119 @@ class ConnectionsPage(Page):
                 self.callout_more.set_open(True)
         self.refresh_activity()
         self.refresh_servers()
+        self.refresh_capture()
+
+    # Capture: finding memory candidates in conversations (design R2 §9.2-§9.3) ---------------------------------
+
+    def capture_roots(self) -> dict[str, Path]:
+        """Each capture host's conversation folder (CLAUDE_CONFIG_DIR or ~/.claude; CODEX_HOME or ~/.codex)."""
+        env = getattr(self.app.connection_manager, "env", None) or os.environ
+        home = Path(env.get("USERPROFILE") or Path.home())
+        return {"claude-code": Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude"),
+                "codex": Path(env.get("CODEX_HOME") or home / ".codex")}
+
+    def capture_state(self, host: str) -> dict:
+        control = self.control
+        if control is None:
+            return {}
+        name = CAPTURE_HOSTS[host]
+        try:
+            on = control.capture_setting(f"capture.enabled.{name}") == "1"
+            until = control.capture_setting("capture.paused_until")
+            waiting = len([c for c in control.capture_candidates(status="pending", limit=500) if c.host == name])
+            rows = control.capture_files_of(name)
+        except Exception:  # noqa: BLE001 - an older control file: shown as off
+            return {}
+        paused = None
+        if until:
+            from datetime import datetime, timezone
+            moment = datetime.fromisoformat(until)
+            if moment > datetime.now(timezone.utc):
+                paused = "forever" if moment.year >= 9000 else format_timestamp(until)
+        read = max((row.get("updated_at") or "" for row in rows), default="")
+        return {"on": on, "paused": paused, "waiting": waiting, "read": relative_time(read) if read else ""}
+
+    def refresh_capture(self) -> None:
+        for host in CAPTURE_HOSTS:
+            card = self.cards.get(host)
+            if card is not None:
+                card.show_capture(self.capture_state(host))
+
+    def toggle_capture(self, host: str) -> bool:
+        """Turn on (after the consent dialog) or off. Turning on is the user's own choice each time (R2 §9.2)."""
+        from bio_ce.capture import collector
+
+        control = self.control
+        if control is None or not self.app.require_action("review"):
+            return False
+        name = CAPTURE_HOSTS[host]
+        root = self.capture_roots()[name]
+        if self.capture_state(host).get("on"):
+            collector.turn_off(control, name)
+        else:
+            days = self.ask_capture_consent(host, root)
+            if days is None:
+                return False
+            collector.turn_on(control, name, root, backfill_days=days)
+            self.capture_now(host)
+        self.refresh_capture()
+        return True
+
+    def ask_capture_consent(self, host: str, root: Path) -> int | None:
+        from bio_ce.ui.dialogs import CaptureConsentDialog
+
+        return CaptureConsentDialog(self.app.root, self.app.theme, name=host_name(host),
+                                    folder=str(root / ("projects" if host == "claude" else "sessions"))).ask()
+
+    def capture_now(self, host: str | None = None) -> None:
+        """Read now (the host card's button; the app also runs this 5 seconds after start and every 10 minutes)."""
+        self.app.run_capture(only=CAPTURE_HOSTS.get(host) if host else None, quiet=host is None)
+
+    def pause_capture(self) -> bool:
+        from datetime import datetime, timedelta, timezone
+
+        from bio_ce.capture import collector
+        from bio_ce.ui.dialogs import ChoiceDialog
+
+        control = self.control
+        if control is None:
+            return False
+        if any(self.capture_state(host).get("paused") for host in CAPTURE_HOSTS):
+            collector.resume(control, self.capture_roots())
+            self.refresh_capture()
+            return True
+        choice = ChoiceDialog(self.app.root, self.app.theme, title=t("capture.pause.title"),
+                              message=t("capture.pause.message"), confirm_text=t("capture.pause.confirm"),
+                              choices=[(key, t(f"capture.pause.{key}"), "") for key in ("hour", "today", "forever")]).ask()
+        if choice is None:
+            return False
+        now = datetime.now(timezone.utc)
+        if choice == "hour":
+            until = now + timedelta(hours=1)
+        elif choice == "today":
+            local = datetime.now().astimezone()
+            until = local.replace(hour=23, minute=59, second=59, microsecond=0)
+        else:
+            until = datetime(9999, 12, 31, tzinfo=timezone.utc)
+        collector.pause(control, until)
+        self.refresh_capture()
+        return True
+
+    def clear_capture(self, host: str) -> bool:
+        from bio_ce.capture import collector
+
+        control = self.control
+        if control is None or not self.app.require_action("review"):
+            return False
+        name = host_name(host)
+        if not self.app.confirm(title=t("capture.clear.title", name=name), message=t("capture.clear.message"),
+                                confirm_text=t("capture.clear.confirm"), danger=True):
+            return False
+        removed, _files = collector.turn_off_and_clear(control, CAPTURE_HOSTS[host])
+        self.app.notify("info", t("capture.cleared", count=removed), title=t("capture.row"))
+        self.app.data_changed()
+        self.refresh_capture()
+        return True
 
     def on_show(self) -> None:
         was_stale = self.stale

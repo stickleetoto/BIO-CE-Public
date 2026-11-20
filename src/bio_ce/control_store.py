@@ -233,6 +233,20 @@ CREATE TABLE IF NOT EXISTS capture_candidates (
 CREATE INDEX IF NOT EXISTS capture_candidates_status ON capture_candidates (status, created_at);
 CREATE INDEX IF NOT EXISTS capture_candidates_signature ON capture_candidates (signature);
 CREATE UNIQUE INDEX IF NOT EXISTS capture_candidates_once ON capture_candidates (signature);
+CREATE TABLE IF NOT EXISTS capture_files (
+    file_key TEXT PRIMARY KEY,
+    host TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'skipped', 'unknown_format')),
+    skip_reason TEXT NOT NULL DEFAULT '',
+    read_offset INTEGER NOT NULL DEFAULT 0,
+    last_assistant_offset INTEGER,
+    head_sha256 TEXT NOT NULL DEFAULT '',
+    size_seen INTEGER NOT NULL DEFAULT 0,
+    last_growth_at TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
@@ -1018,6 +1032,58 @@ class ControlStore:
             self._count_shown(now[:10], cursor.rowcount)
         return cursor.rowcount
 
+    # Capture: files read and settings (design R2 §3.3, §11.1) ------------------------------------------------
+
+    def capture_file(self, file_key: str) -> dict | None:
+        """The remembered position of one conversation file (positions and a hash, never text)."""
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM capture_files WHERE file_key = ?", (file_key,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_capture_file(self, row: Mapping[str, Any]) -> None:
+        columns = ("file_key", "host", "session_id", "rel_path", "state", "skip_reason", "read_offset",
+                   "last_assistant_offset", "head_sha256", "size_seen", "last_growth_at")
+        values = [row.get(column) for column in columns]
+        with self._write():
+            self._connection.execute(
+                f"INSERT INTO capture_files ({', '.join(columns)}, updated_at) VALUES "
+                f"({', '.join('?' for _ in columns)}, ?) ON CONFLICT(file_key) DO UPDATE SET "
+                + ", ".join(f"{column} = excluded.{column}" for column in columns[1:]) + ", updated_at = excluded.updated_at",
+                (*values, _now()))
+
+    def capture_files_of(self, host: str) -> list[dict]:
+        with self._lock:
+            rows = self._connection.execute("SELECT * FROM capture_files WHERE host = ?", (host,)).fetchall()
+        return [dict(row) for row in rows]
+
+    def clear_capture(self, host: str) -> tuple[int, int]:
+        """"Turn off and clear" (R2 §9.3): the host's waiting candidates and its file positions go; approved,
+        rejected and expired ones (no text left) stay. Returns (candidates, files)."""
+        with self._write():
+            candidates = self._connection.execute(
+                "DELETE FROM capture_candidates WHERE host = ? AND status IN ('held', 'pending')", (host,)).rowcount
+            files = self._connection.execute("DELETE FROM capture_files WHERE host = ?", (host,)).rowcount
+        self.checkpoint()
+        return candidates, files
+    def capture_setting(self, key: str) -> str | None:
+        """An app_settings row of the capture settings (``capture.enabled.<host>``, ``capture.consent.<host>``,
+        ``capture.paused_until``, ``capture.r9b`` …, R2 §11.1)."""
+        if not key.startswith("capture."):
+            raise ValueError("not a capture setting")
+        with self._lock:
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row is not None else None
+
+    def set_capture_setting(self, key: str, value: str | None) -> None:
+        if not key.startswith("capture."):
+            raise ValueError("not a capture setting")
+        with self._write():
+            if value is None:
+                self._connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+            else:
+                self._connection.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE "
+                    "SET value = excluded.value, updated_at = excluded.updated_at", (key, value, _now()))
     def personal_enabled(self) -> bool:
         with self._lock:
             row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",

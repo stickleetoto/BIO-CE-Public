@@ -1,0 +1,281 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""One collection pass over an AI tool's conversation files (design R2 §3.1-§3.3): read → clean → rules → keep.
+
+Runs only for a host whose collection the user turned on and agreed to (``capture.enabled.<host>`` = "1" and a
+``capture.consent.<host>`` record; R2 §9.2), and not while collection is paused (``capture.paused_until``). One
+collector at a time: ``runtime/capture.lock`` holds the PID of the one running; a lock whose process is gone is taken
+over (R2 §3.2).
+
+For each file (``sources.find``): its remembered position (``capture_files``), or for a file seen for the first
+time: from its start when it was made after collection was turned on; for an older one from its end ("only from
+now on", the default) or, with "include the last 30 days", from its start with what was said before that cut off
+(R2 §3.3, D5). Then for every text a person typed: ``sanitize.clean_person`` → ``extract.extract_person`` (R7 only
+with a related memory, topic overlap 0.45 or more), and for a short reply with the AI's text just before it
+``extract.extract_reply`` (R9a; R9b only with ``capture.r9b`` = "1") → ``CaptureService.submit`` into the space of
+the conversation's folder (``spaces.resolve_folder``; never Personal). The new position is kept after the file's
+candidates are kept, so a pass cut short reads the rest next time (and a repeat is only counted, by its signature).
+
+Limits a pass (R2 §3.2): 64 MB of new bytes and 2 seconds. Nothing is read before consent, and the memories file is
+never written here (only an approval writes a memory).
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import time
+
+from bio_ce.capture.extract import extract_person, extract_reply
+from bio_ce.capture.judge import RELATED, similar_memories
+from bio_ce.capture.sanitize import clean_person
+from bio_ce.capture.service import CaptureService
+from bio_ce.capture.sources import BUDGET, FileState, _line_end_before, file_key, find, new_state, read_new
+from bio_ce.server_lifetime import process_alive
+from bio_ce.spaces import resolve_folder
+
+SECONDS = 2.0  # §3.2: time a pass
+BACKFILL_DAYS = 30
+
+
+@dataclass
+class Collected:
+    files: int = 0
+    said: int = 0
+    candidates: int = 0
+    repeats: int = 0
+    skipped: str = ""  # why nothing ran: "off", "no consent", "paused", "busy"
+    dropped: Counter = field(default_factory=Counter)  # kinds of sentences cleaned away, counts only
+    near_miss: Counter = field(default_factory=Counter)
+
+
+def _time(value) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+class _Lock:
+    """``runtime/capture.lock``: the PID of the collector that runs (R2 §3.2)."""
+
+    def __init__(self, folder: Path) -> None:
+        self.path = folder / "runtime" / "capture.lock"
+        self.held = False
+
+    def __enter__(self) -> "_Lock":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            other = int(self.path.read_text(encoding="ascii").strip() or "0")
+        except (OSError, ValueError):
+            other = 0
+        if other and other != os.getpid() and process_alive(other):
+            return self
+        try:
+            self.path.write_text(str(os.getpid()), encoding="ascii")
+            self.held = True
+        except OSError:
+            pass
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        if self.held:
+            try:
+                if self.path.read_text(encoding="ascii").strip() == str(os.getpid()):
+                    self.path.unlink()
+            except (OSError, ValueError):
+                pass
+
+
+def _state_row(state: FileState) -> dict:
+    return asdict(state)
+
+
+def _state(row: dict) -> FileState:
+    fields = {name: row[name] for name in FileState.__dataclass_fields__ if name in row}
+    return FileState(**fields)
+
+
+def collect_once(service: CaptureService, *, host: str, root: Path, data_folder: Path, now: datetime | None = None,
+                 profile: str | None = None, budget: int = BUDGET, seconds: float = SECONDS) -> Collected:
+    """One pass for one host (``"claude-code"`` or ``"codex"``); returns counts only."""
+    control = service.control
+    result = Collected()
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if control.capture_setting(f"capture.enabled.{host}") != "1":
+        result.skipped = "off"
+        return result
+    try:
+        consent = json.loads(control.capture_setting(f"capture.consent.{host}") or "")
+        agreed = _time(consent["at"])
+        backfill = int(consent.get("backfill_days") or 0)
+    except (ValueError, KeyError, TypeError):
+        agreed = None
+    if agreed is None:
+        result.skipped = "no consent"
+        return result
+    paused = _time(control.capture_setting("capture.paused_until"))
+    if paused is not None and paused > moment:
+        result.skipped = "paused"
+        return result
+    with _Lock(data_folder) as lock:
+        if not lock.held:
+            result.skipped = "busy"
+            return result
+        key = control.capture_key()
+        spaces = [space for space in control.spaces() if not space.is_personal]
+        links = [(space_id, folder) for space_id, folder, _label in control.folder_links()]
+        r9b = control.capture_setting("capture.r9b") == "1"
+        cutoff = agreed - timedelta(days=BACKFILL_DAYS) if backfill else None
+        started, used = time.monotonic(), 0
+        for path in find(host, root):
+            if used >= budget or time.monotonic() - started >= seconds:
+                break  # the rest next pass
+            rel = path.relative_to(root).as_posix()
+            row = control.capture_file(file_key(key, host, rel))
+            if row is not None:
+                state, since = _state(row), cutoff
+            else:
+                made = datetime.fromtimestamp(path.stat().st_ctime, timezone.utc)
+                changed = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                if made >= agreed:
+                    state, since = new_state(key, host, root, path, from_now=False), None
+                elif cutoff is not None and changed >= cutoff:
+                    state, since = new_state(key, host, root, path, from_now=False), cutoff
+                else:
+                    state, since = new_state(key, host, root, path, from_now=True), None
+            if state.state != "active":
+                continue
+            before = state.read_offset
+            passed = read_new(state, root, with_ai=True, since=since, budget=budget - used)
+            used += max(0, passed.state.read_offset - before)
+            result.files += 1
+            for said in passed.said:
+                result.said += 1
+                space = resolve_folder(spaces, links, said.cwd or None).space
+                kept = []
+                cleaned = clean_person(said.text, profile=profile)
+                result.dropped.update(cleaned.dropped)
+                found = extract_person(cleaned.sentences, related=lambda text, s=space: _related(service, s, text))
+                kept += found.found
+                result.near_miss.update(found.near_miss)
+                if said.ai_before:
+                    reply = extract_reply(said.text, said.ai_before, profile=profile, r9b=r9b)
+                    kept += reply.found
+                    result.near_miss.update(reply.near_miss)
+                for candidate in kept:
+                    saved = service.submit(space, title=candidate.title, content=candidate.content,
+                                          rule_id=candidate.rule_id, host=host, category=candidate.category,
+                                          evidence=candidate.evidence, quote=candidate.quote,
+                                          session_id=said.session_id, record_ref=said.record_ref,
+                                          said_at=said.said_at, flags=tuple(candidate.flags), now=moment)
+                    if saved is None:
+                        result.repeats += 1
+                    else:
+                        result.candidates += 1
+            control.save_capture_file({**_state_row(passed.state), "last_growth_at":
+                                       moment.isoformat() if passed.state.read_offset > before else
+                                       (row or {}).get("last_growth_at")})
+    return result
+
+
+def run_pass(database: Path, roots: dict[str, Path], hosts: list[str], *, profile: str | None = None) -> int:
+    """A pass for ``hosts`` with connections of its own (the app runs it on a worker thread); new candidates."""
+    from bio_ce.control_store import ControlStore, control_database_for
+    from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+    store = SQLiteMemoryStore(database)
+    control = ControlStore(control_database_for(database))
+    try:
+        service = CaptureService(store, control, control.spaces(), profile=profile)
+        found = 0
+        for host in hosts:
+            result = collect_once(service, host=host, root=roots[host], data_folder=database.parent, profile=profile)
+            record_run(control, host, result)
+            found += result.candidates
+        return found
+    finally:
+        store.close()
+        control.close()
+
+
+CONSENT_VERSION = 1  # raised when what is read grows; the user is asked again (R2 §9.2)
+
+
+def turn_on(control, host: str, root: Path, *, backfill_days: int, now: datetime | None = None) -> None:
+    """After the consent dialog (R2 §9.2): record the consent and turn the host's collection on. Files read before
+    (collection was on, then off) continue from their current end: what was said while it was off is skipped."""
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if backfill_days not in (0, BACKFILL_DAYS):
+        raise ValueError("backfill_days must be 0 or 30")
+    _skip_to_end(control, host, root)
+    control.set_capture_setting(f"capture.consent.{host}", json.dumps(
+        {"version": CONSENT_VERSION, "at": moment.isoformat(), "backfill_days": backfill_days}))
+    control.set_capture_setting(f"capture.enabled.{host}", "1")
+
+
+def turn_off(control, host: str) -> None:
+    """Stop reading; candidates and positions stay (R2 §9.3)."""
+    control.set_capture_setting(f"capture.enabled.{host}", "0")
+
+
+def turn_off_and_clear(control, host: str) -> tuple[int, int]:
+    """Stop reading and remove the host's waiting candidates and file positions (R2 §9.3). The consent goes too,
+    so turning on again asks again. Returns (candidates, files) removed."""
+    turn_off(control, host)
+    control.set_capture_setting(f"capture.consent.{host}", None)
+    return control.clear_capture(host)
+
+
+def pause(control, until: datetime) -> None:
+    """Pause every host until ``until`` (1 hour, today, or far away for "until I turn it on", R2 §9.3)."""
+    control.set_capture_setting("capture.paused_until", until.astimezone(timezone.utc).isoformat())
+
+
+def resume(control, roots: dict[str, Path]) -> None:
+    """End a pause: what was said during it is never read (D13), so every known file continues from its end."""
+    for host, root in roots.items():
+        _skip_to_end(control, host, root)
+    control.set_capture_setting("capture.paused_until", None)
+
+
+def _skip_to_end(control, host: str, root: Path) -> None:
+    for row in control.capture_files_of(host):
+        if row.get("state") != "active":
+            continue
+        path = root / row["rel_path"]
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        control.save_capture_file({**row, "read_offset": _line_end_before(path, size), "last_assistant_offset": None,
+                                   "size_seen": size})
+
+
+def record_run(control, host: str, result: Collected) -> None:
+    """The activity log gets counts only, no title (R2 §9.3)."""
+    if result.skipped:
+        return
+    control.record(host="bio-ce-capture", connection_id=None, action="capture-run", outcome="ok",
+                   detail={"host": host, "files": result.files, "said": result.said,
+                           "candidates": result.candidates, "repeats": result.repeats,
+                           "dropped": sum(result.dropped.values())})
+
+
+def _related(service: CaptureService, space, text: str) -> bool:
+    """R7 needs a memory the correction is about: topic overlap 0.45 or more (R2 §5.4)."""
+    try:
+        similar = similar_memories(service.store, space, "", text, limit=1)
+    except Exception:  # noqa: BLE001 - no related memory then
+        return False
+    return bool(similar) and similar[0].overlap >= RELATED
+
+
+__all__ = ["BACKFILL_DAYS", "CONSENT_VERSION", "Collected", "SECONDS", "collect_once", "pause", "record_run", "run_pass",
+           "resume", "turn_off", "turn_off_and_clear", "turn_on"]

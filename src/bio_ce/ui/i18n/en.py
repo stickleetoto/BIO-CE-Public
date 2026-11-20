@@ -1082,6 +1082,58 @@ STRINGS: dict[str, object] = {
     "capture.card.update": "Update this memory",
     "capture.card.new": "Save as new",
     "capture.card.web_paste": "Pasted conversation",
+    "capture.row": "Capture",
+    "capture.state.off": "Off",
+    "capture.state.on": {"one": "On · {count} candidate waiting", "other": "On · {count} candidates waiting"},
+    "capture.state.on_read": {"one": "On · read {when} · {count} candidate waiting",
+                              "other": "On · read {when} · {count} candidates waiting"},
+    "capture.state.paused": "Paused (until {until})",
+    "capture.state.paused_forever": "Paused (until you resume)",
+    "capture.action.on": "Turn on…",
+    "capture.action.off": "Turn off",
+    "capture.action.now": "Read now",
+    "capture.action.clear": "Turn off and clear…",
+    "capture.action.pause": "Pause…",
+    "capture.action.resume": "Resume",
+    "capture.consent.title": "Find memory candidates in {name} conversations",
+    "capture.consent.message": "When it is on, the BIO CE app reads this tool's conversation files every 10 minutes "
+                               "while it is open.",
+    "capture.consent.point_reads": "What it reads: the conversation files {name} keeps on this PC ({folder}). It uses "
+                                   "what you typed, not tool output or pasted blocks.",
+    "capture.consent.point_ai": "The AI's answers: not used, except that when you pick or agree briefly (\"1\", "
+                                "\"ok\"), the matching proposal from the AI's answer just before (at most 300 "
+                                "characters) is taken.",
+    "capture.consent.point_keeps": "What it keeps: sentences that may be worth remembering and where they were, in "
+                                   "control.sqlite3 (BIO CE's data folder). Conversations are not copied.",
+    "capture.consent.point_never": "What it never does: send anything over the internet or call an AI model. "
+                                   "Candidates are visible to no AI until you approve them.",
+    "capture.consent.point_secrets": "Secrets: sentences that look like passwords, keys, or tokens are dropped. "
+                                     "Forms the patterns don't know can be missed, so look once more when you "
+                                     "approve.",
+    "capture.consent.point_off": "Turning it off: any time. \"Turn off and clear\" removes candidates you haven't "
+                                 "approved and where it read up to. BIO CE can't delete the tool's own "
+                                 "conversation files.",
+    "capture.consent.start": "Where should it start?",
+    "capture.consent.from_now": "Only from now on",
+    "capture.consent.last_30": "Include the last 30 days (older candidates also come up 10 a day and go after 14 "
+                               "days)",
+    "capture.consent.agree": "Agree and turn on",
+    "capture.clear.title": "Turn off {name} capture and clear it?",
+    "capture.clear.message": "Candidates you haven't approved and where it read up to are removed. Memories you "
+                             "approved stay.",
+    "capture.clear.confirm": "Turn off and clear",
+    "capture.cleared": {"one": "Capture is off; {count} candidate removed.",
+                        "other": "Capture is off; {count} candidates removed."},
+    "capture.pause.title": "Pause capture",
+    "capture.pause.message": "For every tool. What is said during the pause is not read, also after you resume.",
+    "capture.pause.hour": "1 hour",
+    "capture.pause.today": "Today",
+    "capture.pause.forever": "Until I resume",
+    "capture.pause.confirm": "Pause",
+    "capture.ran": {"one": "Found {count} new candidate in conversations.",
+                    "other": "Found {count} new candidates in conversations."},
+    "capture.ran_none": "No new candidates.",
+    "capture.run_failed": "BIO CE couldn't read the conversations. Try again in a moment.",
     "capture.preview.title": "Capture comparison (evaluation)",
     "capture.preview.list_a": "A rules",
     "capture.preview.list_a9": "A9 short replies",
@@ -1588,6 +1640,8 @@ STRINGS: dict[str, object] = {
     "svc.store.readonly": "memory store was opened read-only",
     "svc.copy.budget": "budget must be a positive number of characters, or None for everything",
     "svc.capture.gone": "This candidate is gone.",
+    "svc.capture.backfill": "backfill_days must be 0 or 30",
+    "svc.capture.setting": "not a capture setting",
     "svc.capture.space_gone": "This candidate's space is gone.",
     "svc.capture.decided": "This candidate was already decided. Nothing was changed.",
     "svc.capture.refused": "BIO CE won't store this text: it has a password, token, or key, or an instruction for an "

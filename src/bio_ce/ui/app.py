@@ -75,6 +75,8 @@ NAVIGATION = (  # (page, text key, icon, shortcut)
     ("connections", "nav.connections", "connections", "Ctrl+3"),
     ("settings", "nav.settings", "settings", "Ctrl+4"),
 )
+CAPTURE_FIRST_MS = 5_000  # R2 §3.2: the first collection pass 5 seconds after the app opens ...
+CAPTURE_EVERY_MS = 10 * 60 * 1000  # ... then every 10 minutes while it is open
 DEFAULT_SIZE = (1200, 780)
 MINIMUM_SIZE = (860, 560)
 
@@ -179,6 +181,8 @@ class BIOCEDesktop:
         self.dashboard = DashboardPage(self, self.page_host)
         self._space_id = "general"
         self._maintenance_after: str | None = None
+        self._capture_after: str | None = None  # v0.4.5 R2 §3.2: reading conversations while the app is open
+        self._capture_busy = False
         # v0.4.4: one memory screen for memories, the inbox, suggestions, and reviews (design §2.2). The add / edit
         # form lives in its drawer; Import is still a page of its own, opened from there and from the dashboard.
         self.memories = HubPage(self, self.page_host)
@@ -202,6 +206,7 @@ class BIOCEDesktop:
         self._apply_compact(root.winfo_width() < self.theme.px(SIDEBAR_COMPACT_BELOW))
         apply_window_chrome(root, c)
         self._maintenance_after = root.after(5000, self.inbox_maintenance)
+        self._capture_after = root.after(CAPTURE_FIRST_MS, self._capture_tick)
 
     # Layout ---------------------------------------------------------------
 
@@ -799,6 +804,62 @@ class BIOCEDesktop:
     def edit_before_saving(self, *, title: str, content: str, reason: str) -> tuple[str, str] | None:
         return ReviewEditDialog(self.root, self.theme, title=title, content=content, reason=reason).ask()
 
+    # Finding memory candidates in conversations (design R2 §3.2) -------------------------------------------
+
+    def _capture_tick(self) -> None:
+        self._capture_after = None
+        try:
+            self.run_capture(quiet=True)
+        finally:
+            try:
+                self._capture_after = self.root.after(CAPTURE_EVERY_MS, self._capture_tick)
+            except tk.TclError:
+                pass
+
+    def capture_hosts_on(self) -> list[str]:
+        control = getattr(self.connection_manager, "control", None)
+        if control is None:
+            return []
+        try:
+            return [host for host in ("claude-code", "codex")
+                    if control.capture_setting(f"capture.enabled.{host}") == "1"]
+        except Exception:  # noqa: BLE001 - an older control file: nothing is on
+            return []
+
+    def run_capture(self, *, only: str | None = None, quiet: bool = True) -> bool:
+        """One collection pass on a worker thread, with connections of its own; nothing runs (no thread, no file
+        opened) while no host is turned on. Read now (``quiet=False``) says what it found."""
+        hosts = [host for host in self.capture_hosts_on() if only is None or host == only]
+        if not hosts or self._capture_busy:
+            return False
+        from bio_ce.capture.collector import run_pass
+
+        database = Path(self.paths.user_database)
+        roots = self.pages["connections"].capture_roots()
+        profile = os.environ.get("USERPROFILE")
+
+        def work() -> int:
+            return run_pass(database, roots, hosts, profile=profile)
+
+        def done(found: int) -> None:
+            self._capture_busy = False
+            if found:
+                self.data_changed()
+            if not quiet:
+                self.notify("success" if found else "info",
+                            t("capture.ran", count=found) if found else t("capture.ran_none"), title=t("capture.row"))
+            page = self.pages.get("connections")
+            if page is not None:
+                page.refresh_capture()
+
+        def failed(_error: BaseException) -> None:
+            self._capture_busy = False
+            if not quiet:
+                self.notify("error", t("capture.run_failed"), title=t("capture.row"))
+
+        self._capture_busy = True
+        self.run_task(work, done, failed)
+        return True
     def inbox_maintenance(self) -> None:
         """Daily inbox pass (expiry proposals, due discards); every two minutes while a clean-up waits."""
         self._maintenance_after = None
@@ -1058,11 +1119,12 @@ class BIOCEDesktop:
                 backend.close()  # the Community adapter leaves the service to the line below
             except Exception:
                 pass
-        if self._maintenance_after is not None:
-            try:
-                self.root.after_cancel(self._maintenance_after)
-            except tk.TclError:
-                pass
+        for timer in (self._maintenance_after, self._capture_after):
+            if timer is not None:
+                try:
+                    self.root.after_cancel(timer)
+                except tk.TclError:
+                    pass
         self.service.close()
         closer = getattr(self.connection_manager, "close", None)
         if callable(closer):
