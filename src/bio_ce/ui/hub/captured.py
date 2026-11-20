@@ -61,6 +61,11 @@ class CaptureCard(Card):
         self.head_line = tk.Label(head, text=" · ".join(part for part in where if part), font=theme.font("caption"),
                                   background=c.surface, foreground=c.text_muted)
         self.head_line.pack(side="left", padx=(theme.px(SPACE_S), 0))
+        # A sentence found in a conversation has no title: say what happens to an empty one (self check 2026-11-21).
+        self.title_hint = tk.Label(self.body, text=t("capture.card.title_hint"), font=theme.font("caption"),
+                                   background=c.surface, foreground=c.text_muted, anchor="w")
+        if not candidate.title:
+            self.title_hint.pack(fill="x", pady=(theme.px(SPACE_S), 0))
         self.title_var = tk.StringVar(master=self, value=candidate.title)
         tk.Entry(self.body, textvariable=self.title_var, font=theme.font("body_strong"), background=c.surface_alt,
                  foreground=c.text, insertbackground=c.text, relief="flat").pack(fill="x", pady=(theme.px(SPACE_S), 0))

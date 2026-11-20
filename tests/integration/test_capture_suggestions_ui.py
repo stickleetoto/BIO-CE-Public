@@ -67,6 +67,17 @@ class CaptureSuggestionsUiTests(unittest.TestCase):
         card = view.capture_cards[candidate.candidate_id]
         self.assertEqual(card.target.get(), self.tea.memory_id)
 
+    def test_an_empty_title_says_it_is_made_from_the_text(self):
+        """Self screen check 2026-11-21: a candidate found in a conversation has no title, and its field was an
+        empty bar with no word on it."""
+        untitled = self.capture.submit(self.general, title="", content="The user deploys only on Fridays.",
+                                       rule_id="R4", host="claude-code", now=datetime.now(timezone.utc))
+        titled = self.submit("Every morning the user has a cup of barley tea before work.")
+        view = self.open_tab()
+        self.assertTrue(view.capture_cards[untitled.candidate_id].title_hint.winfo_manager())
+        self.assertIn("text", view.capture_cards[untitled.candidate_id].title_hint.cget("text"))
+        self.assertFalse(view.capture_cards[titled.candidate_id].title_hint.winfo_manager())
+
     def test_save_as_new_waits_then_writes_one_memory_judged_by_the_user(self):
         candidate = self.submit("The user deploys only on Fridays.")
         view = self.open_tab()

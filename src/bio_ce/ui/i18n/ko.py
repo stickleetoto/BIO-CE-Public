@@ -1014,6 +1014,7 @@ STRINGS: dict[str, object] = {
     "dialog.export.bad_date": "날짜는 2025-01-01처럼 쓰거나 비워 두세요.",
     "capture.card.found": "대화에서 찾음",
     "capture.card.quote": "근거: «{quote}»",
+    "capture.card.title_hint": "제목 — 비워 두면 저장할 때 본문 앞부분으로 만듭니다",
     "capture.card.grouped": {"one": "같은 내용으로 찾은 후보 {count}개도 이 카드로 함께 정합니다:",
                              "other": "같은 내용으로 찾은 후보 {count}개도 이 카드로 함께 정합니다:"},
     "capture.card.similar_exists": "비슷한 기억 있음",

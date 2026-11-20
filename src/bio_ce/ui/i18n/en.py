@@ -1069,6 +1069,7 @@ STRINGS: dict[str, object] = {
     "dialog.export.bad_date": "Use dates such as 2025-01-01, or leave them empty.",
     "capture.card.found": "Found in a conversation",
     "capture.card.quote": "Said: “{quote}”",
+    "capture.card.title_hint": "Title — left empty, it is made from the start of the text when saved",
     "capture.card.grouped": {"one": "{count} more candidate on the same topic is decided with this card:",
                              "other": "{count} more candidates on the same topic are decided with this card:"},
     "capture.card.similar_exists": "A similar memory exists",
