@@ -108,6 +108,36 @@ class CaptureUpkeepTests(unittest.TestCase):
         self.assertEqual(upkeep(self.service, now + timedelta(minutes=2)), (0, 0), "R9 is full today")
         self.assertEqual(upkeep(self.service, now + timedelta(days=1)), (0, 2), "the next day")
 
+    def held(self, content: str, *, session: str, now: datetime):
+        return self.service.submit(self.general, title="", content=content, rule_id="R4", host=CLAUDE, now=now,
+                                   session_id=session, hold=True)
+
+    def test_said_again_in_the_same_session_only_the_later_one_waits(self):
+        """R2 §7.1: a later sentence on the same topic (overlap 0.6 or more) in the same session replaces the
+        earlier one; it was said again, corrected."""
+        now = datetime.now(timezone.utc)
+        first = self.held("배포는 금요일에 하자", session="s1", now=now)
+        other = self.held("다크 모드는 별로야", session="s1", now=now)
+        elsewhere = self.held("배포는 금요일에 하자 정말로", session="s2", now=now)
+        later = self.held("아니다, 배포는 목요일에 하자", session="s1", now=now + timedelta(minutes=2))
+        self.assertIsNotNone(later)
+        gone = self.control.capture_candidate(first.candidate_id)
+        self.assertEqual((gone.status, gone.title, gone.content, gone.quote), ("duplicate", "", "", ""))
+        self.assertIn("restated", gone.flags)
+        for kept in (other, elsewhere, later):
+            self.assertEqual(self.control.capture_candidate(kept.candidate_id).status, "held", kept.content)
+        values = {key: value for _day, key, value in self.control.metrics("2000-01-01")}
+        self.assertEqual(values.get("restated"), 1)
+
+    def test_one_already_shown_is_not_replaced(self):
+        now = datetime.now(timezone.utc)
+        shown = self.service.submit(self.general, title="", content="배포는 금요일에 하자", rule_id="R4", host=CLAUDE,
+                                    now=now, session_id="s1")
+        self.assertEqual(shown.status, "pending")
+        self.held("아니다, 배포는 목요일에 하자", session="s1", now=now + timedelta(minutes=2))
+        self.assertEqual(self.control.capture_candidate(shown.candidate_id).status, "pending",
+                         "the user may be looking at its card")
+
 
 if __name__ == "__main__":
     unittest.main()

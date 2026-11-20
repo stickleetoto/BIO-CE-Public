@@ -969,12 +969,16 @@ class ControlStore:
         return self._capture_row(row) if row is not None else None
 
     def capture_candidates(self, *, status: str = "pending", space_id: str | None = None,
-                           limit: int = 200) -> list[CaptureCandidate]:
+                           limit: int = 200, session: tuple[str, str] | None = None) -> list[CaptureCandidate]:
+        """Candidates in ``status``, newest first; ``session`` = (host, session_id) for one conversation's."""
         query = "SELECT * FROM capture_candidates WHERE status = ?"
         values: list[Any] = [status]
         if space_id is not None:
             query += " AND space_id = ?"
             values.append(space_id)
+        if session is not None:
+            query += " AND host = ? AND session_id = ?"
+            values.extend(session)
         query += " ORDER BY created_at DESC, candidate_id DESC LIMIT ?"
         values.append(int(limit))
         with self._lock:

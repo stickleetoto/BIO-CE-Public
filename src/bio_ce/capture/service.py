@@ -35,6 +35,7 @@ from bio_ce.capture.judge import NEW, USER, Judgement, card_view
 from bio_ce.capture.match import EXISTS, UPDATE
 from bio_ce.control_store import CAPTURE_SHOWN_R9_KEY, CaptureCandidate, ControlStore
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
+from bio_ce.curation import topic_overlap
 from bio_ce.importer import make_title
 from bio_ce.inbox import inbox_scope
 from bio_ce.memory_policy import normalize, prepare_text
@@ -45,6 +46,7 @@ DAILY_LIMIT = 10  # D6: candidates shown a day; the rest wait (held)
 R9_DAILY_LIMIT = 3  # R2 §7.2: of those, R9 ones (the short replies) at most 3
 EXPIRE_DAYS = 14  # D6: from the day a candidate was made
 QUIET = timedelta(minutes=15)  # R2 §7.1: a session's candidates wait until its file has not grown this long
+RESTATED_OVERLAP = 0.6  # R2 §7.1: a later one on the same topic in the same session replaces a held one
 CAPTURE_HOST = "bio-ce-capture"
 
 
@@ -101,6 +103,8 @@ class CaptureService:
         # A pasted conversation (R2 §8.2) is the user's own request: its candidates come up at once, outside the limit.
         status = "pending" if asked or (room and not hold) else "held"
         extra = list(view.quick.flags()) if view.quick is not None else []  # the quick check saw an update
+        if hold and session_id:
+            self._replace_restated(host, session_id, space.space_id, f"{title}\n{content}", moment)
         return self.control.add_capture_candidate(counted=not asked,
             created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref, said_at=said_at,
             space_id=space.space_id, rule_id=rule_id, category=category, evidence=evidence, title=title,
@@ -108,6 +112,21 @@ class CaptureService:
             related_memory_id=related.memory_id if related else None,
             related_revision_id=related.revision_id if related else None, signature=signature, status=status,
             expires_at=_stamp(moment + timedelta(days=EXPIRE_DAYS)), decided_at=None)
+
+    def _replace_restated(self, host: str, session_id: str, space_id: str, text: str, moment: datetime) -> None:
+        """R2 §7.1: said again in the same session on the same topic (overlap 0.6 or more) — a correction — so the
+        earlier one, still held (no card shown yet), closes as ``duplicate`` (flag ``restated``) with its text
+        emptied. One already shown stays: its card may be on screen."""
+        closed = 0
+        for earlier in self.control.capture_candidates(status="held", session=(host, session_id), limit=500):
+            if earlier.space_id == space_id and topic_overlap(
+                    text, f"{earlier.title}\n{earlier.content}") >= RESTATED_OVERLAP:
+                if self.control.decide_capture_candidate(earlier.candidate_id, status="duplicate",
+                                                         flags=("restated",), decided_at=_stamp(moment)):
+                    closed += 1
+        if closed:
+            self.control.bump_metric("restated", closed)
+            self.control.checkpoint()  # §11.3: the emptied text leaves the write-ahead log too
 
     def expire(self, now: datetime | None = None) -> int:
         """Candidates past their 14 days are emptied and expired (§7.2); returns how many."""

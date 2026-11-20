@@ -24,7 +24,8 @@ conversations** until you choose **Already there**, **Update this memory**, or *
   pause is never read.
 - **Candidates wait for the conversation to stop.** One found in a conversation still going shows in Suggestions
   once the tool has not written that conversation for 15 minutes, up to 10 a day (at most 3 of them from short
-  replies). The 14 days also run while capture is off: the app checks once a day and whenever it opens.
+  replies). If you say something again on the same topic before then (a correction), only the later one waits.
+  The 14 days also run while capture is off: the app checks once a day and whenever it opens.
 
 ## What it keeps
 
