@@ -663,6 +663,9 @@ STRINGS: dict[str, object] = {
                                       "Your message is not stored or logged.",
     "connections.hooks.point_silent": "The hooks never save anything themselves and stay silent while access is "
                                       "paused.",
+    "connections.hooks.point_stop_spike": "Experiment (BIO_CE_STOP_EXTRACT is on): a third hook is added. Now and "
+                                          "then, when Claude finishes a reply, it asks Claude to save what you stated "
+                                          "or confirmed; that goes to the inbox for you to review.",
     "connections.hooks.point_backup": "Your current settings file is backed up first.",
     "connections.hooks.point_backup_codex": "Your current settings file is backed up first. Codex runs new hooks only "
                                             "after you trust them: open Codex and use /hooks to review and approve the "

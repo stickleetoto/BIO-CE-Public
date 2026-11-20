@@ -619,6 +619,9 @@ STRINGS: dict[str, object] = {
                                       "저장하지도, 로그에 남기지도 않습니다.",
     "connections.hooks.point_silent": "훅은 스스로 아무것도 저장하지 않으며, 접근이 일시 중지된 동안에는 아무것도 하지 "
                                       "않습니다.",
+    "connections.hooks.point_stop_spike": "실험(BIO_CE_STOP_EXTRACT 켜짐): 훅을 하나 더 추가합니다. Claude가 답을 마칠 때 "
+                                          "가끔, 사용자가 말하거나 확인한 것을 저장하라고 Claude에게 요청합니다. 저장된 것은 "
+                                          "수집함에 들어가 직접 검토합니다.",
     "connections.hooks.point_backup": "지금의 설정 파일을 먼저 백업합니다.",
     "connections.hooks.point_backup_codex": "지금의 설정 파일을 먼저 백업합니다. Codex는 신뢰한다고 표시한 새 훅만 "
                                             "실행합니다. Codex를 열고 /hooks에서 BIO CE 항목 두 개를 검토하고 "

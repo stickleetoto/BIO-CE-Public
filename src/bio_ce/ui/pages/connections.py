@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import tkinter as tk
 
-from bio_ce import codex_options, memory_skill
+from bio_ce import codex_options, host_hooks, memory_skill
 from bio_ce.connections import (
     CodeModeResult,
     ConnectionResult,
@@ -1115,6 +1115,10 @@ class ConnectionsPage(Page):
         if installing:
             backup = t("connections.hooks.point_backup_codex") if host == "codex" \
                 else t("connections.hooks.point_backup")
+            # The R2 §5.6 spike adds a third hook that asks the AI to save: the consent must say so.
+            env = getattr(self.app.connection_manager, "env", None) or {}
+            spike = (t("connections.hooks.point_stop_spike"),) \
+                if host == "claude" and env.get(host_hooks.STOP_EXTRACT_ENV) == "1" else ()
             if not self.app.confirm(
                 title=t("connections.hooks.add_title", name=name),
                 message=t("connections.hooks.add_message", name=name),
@@ -1122,6 +1126,7 @@ class ConnectionsPage(Page):
                     t("connections.hooks.point_start"),
                     t("connections.hooks.point_prompt"),
                     t("connections.hooks.point_silent"),
+                    *spike,
                     backup,
                 ),
                 confirm_text=t("connections.hooks.add_confirm"),
