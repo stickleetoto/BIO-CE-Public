@@ -14,6 +14,8 @@ conversations** until you choose **Already there**, **Update this memory**, or *
   `<CLAUDE_CONFIG_DIR or %USERPROFILE%\.claude>\projects`; Codex: `<CODEX_HOME or %USERPROFILE%\.codex>\sessions`).
   Tool output, pasted blocks, reminders, the tools' own notices, sub-agents, and Codex threads that are not yours
   are not used.
+- **Excluded folders** (Settings → Capture): a conversation held in a folder you excluded, or below it, is not
+  used. Only the folder's name and a hash of its path are kept, not the path.
 - **The AI's answers are not used**, with one exception: when you pick or agree briefly ("2", "1번", "ok"), the
   matching proposal from the AI's answer just before (at most 300 characters) is taken, cleaned strictly. Taking a
   plain "ok" as agreement to a proposal (R9b) is off unless turned on separately.

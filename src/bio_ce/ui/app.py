@@ -824,6 +824,11 @@ class BIOCEDesktop:
             except tk.TclError:
                 pass
 
+    def open_capture_settings(self) -> None:
+        """The dashboard's "expired this week" line (R2 §7.2): Settings → Capture, saying the text was erased."""
+        self.show_page("settings")
+        self.pages["settings"].show_capture(expired=True)
+
     def capture_hosts_on(self) -> list[str]:
         control = getattr(self.connection_manager, "control", None)
         if control is None:

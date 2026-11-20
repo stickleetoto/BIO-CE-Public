@@ -32,6 +32,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ from bio_ce.capture.service import CaptureService, _stamp
 from bio_ce.control_store import MODE_PAUSED
 from bio_ce.capture.sources import BUDGET, FileState, _line_end_before, file_key, find, new_state, read_new
 from bio_ce.server_lifetime import process_alive
-from bio_ce.spaces import resolve_folder
+from bio_ce.spaces import folder_chain, folder_key, normalize_folder, resolve_folder
 
 SECONDS = 2.0  # §3.2: time a pass
 GRANT_HOSTS = {"claude-code": "claude", "codex": "codex"}  # capture's host name -> its connection's
@@ -58,6 +59,7 @@ class Collected:
     said: int = 0
     candidates: int = 0
     repeats: int = 0
+    excluded: int = 0  # texts from a conversation under an excluded folder (R2 §3.3), not used
     skipped: str = ""  # why nothing ran: "off", "no consent", "paused", "busy"
     dropped: Counter = field(default_factory=Counter)  # kinds of sentences cleaned away, counts only
     near_miss: Counter = field(default_factory=Counter)
@@ -150,6 +152,7 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
         spaces = [space for space in control.spaces() if not space.is_personal]
         links = [(space_id, folder) for space_id, folder, _label in control.folder_links()]
         r9b = control.capture_setting("capture.r9b") == "1"
+        excluded = {key for key, _label in excluded_folders(control)}
         cutoff = agreed - timedelta(days=BACKFILL_DAYS) if backfill else None
         started, used = time.monotonic(), 0
         for path in find(host, root):
@@ -177,6 +180,9 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
             result.files += 1
             for said in passed.said:
                 result.said += 1
+                if _is_excluded(excluded, said.cwd):
+                    result.excluded += 1
+                    continue
                 space = resolve_folder(spaces, links, said.cwd or None).space
                 kept = []
                 cleaned = clean_person(said.text, profile=profile)
@@ -278,6 +284,46 @@ def turn_off_and_clear(control, host: str) -> tuple[int, int]:
     return control.clear_capture(host)
 
 
+EXCLUDED_KEY = "capture.excluded_folders"  # app_settings (R2 §11.1): [{"key": folder_key, "label": last name}]
+
+
+def excluded_folders(control) -> list[tuple[str, str]]:
+    """(folder_key, label) of every folder the user excluded (R2 §3.3); only a hash and the folder's last name are
+    kept, like a space's linked folders."""
+    try:
+        rows = json.loads(control.capture_setting(EXCLUDED_KEY) or "[]")
+    except ValueError:
+        return []
+    return [(str(row["key"]), str(row.get("label") or "")) for row in rows
+            if isinstance(row, dict) and isinstance(row.get("key"), str)]
+
+
+def exclude_folder(control, folder: str | Path) -> str:
+    """Never use conversations whose working folder is ``folder`` or under it; returns its key."""
+    key = folder_key(folder)
+    label = (Path(normalize_folder(folder)).name or str(folder))[:120]
+    kept = [(k, name) for k, name in excluded_folders(control) if k != key] + [(key, label)]
+    control.set_capture_setting(EXCLUDED_KEY, json.dumps([{"key": k, "label": name} for k, name in kept],
+                                                         ensure_ascii=False))
+    return key
+
+
+def include_folder(control, key: str) -> None:
+    kept = [(k, name) for k, name in excluded_folders(control) if k != key]
+    control.set_capture_setting(EXCLUDED_KEY, json.dumps([{"key": k, "label": name} for k, name in kept],
+                                                         ensure_ascii=False) if kept else None)
+
+
+def _is_excluded(keys: set[str], cwd: str) -> bool:
+    if not keys or not cwd:
+        return False
+    try:
+        chain = folder_chain(cwd)
+    except (TypeError, ValueError):
+        return False
+    return any(hashlib.sha256(folder.encode("utf-8")).hexdigest() in keys for folder in chain)
+
+
 def pause(control, until: datetime) -> None:
     """Pause every host until ``until`` (1 hour, today, or far away for "until I turn it on", R2 §9.3)."""
     control.set_capture_setting("capture.paused_until", until.astimezone(timezone.utc).isoformat())
@@ -309,7 +355,7 @@ def record_run(control, host: str, result: Collected) -> None:
         return
     control.record(host="bio-ce-capture", connection_id=None, action="capture-run", outcome="ok",
                    detail={"host": host, "files": result.files, "said": result.said,
-                           "candidates": result.candidates, "repeats": result.repeats,
+                           "candidates": result.candidates, "repeats": result.repeats, "excluded": result.excluded,
                            "dropped": sum(result.dropped.values())})
 
 
@@ -322,5 +368,6 @@ def _related(service: CaptureService, space, text: str) -> bool:
     return bool(similar) and similar[0].overlap >= RELATED
 
 
-__all__ = ["BACKFILL_DAYS", "CONSENT_VERSION", "Collected", "SECONDS", "collect_once", "pause", "record_run", "run_pass",
-           "resume", "turn_off", "turn_off_and_clear", "turn_on", "upkeep"]
+__all__ = ["BACKFILL_DAYS", "CONSENT_VERSION", "Collected", "EXCLUDED_KEY", "SECONDS", "collect_once", "exclude_folder",
+           "excluded_folders", "include_folder", "pause", "record_run", "run_pass", "resume", "turn_off",
+           "turn_off_and_clear", "turn_on", "upkeep"]

@@ -1090,6 +1090,18 @@ STRINGS: dict[str, object] = {
     "import.paste.none": "No memory candidates found.",
     "dashboard.capture_waiting": {"one": "{count} candidate found in conversations", "other": "{count} candidates found in conversations"},
     "dashboard.capture_expired": {"one": "{count} candidate expired this week", "other": "{count} candidates expired this week"},
+    "settings.capture.title": "Capture",
+    "settings.capture.description": "Turn it on or off for each tool in Connections. Up to {limit} candidates a day "
+                                    "show in Suggestions; one not decided in {days} days has its text erased.",
+    "settings.capture.expired_note": "Expired candidates' text was erased.",
+    "settings.capture.excluded_title": "Excluded folders",
+    "settings.capture.excluded_note": "Conversations held in these folders are not used for candidates. Only the "
+                                      "folder's name is kept, not its path.",
+    "settings.capture.no_excluded": "No folder is excluded.",
+    "settings.capture.exclude": "Exclude a folder…",
+    "settings.capture.include": "Include again",
+    "settings.capture.choose_folder": "Folder to leave out of Capture",
+    "settings.capture.not_saved": "The excluded folders were not changed",
     "settings.measure.title": "Measurements",
     "settings.measure.description": "Weekly counts of what happened to candidates found in conversations. Only numbers are kept, on this PC.",
     "settings.measure.copy": "Copy measurements",

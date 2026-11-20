@@ -1035,6 +1035,18 @@ STRINGS: dict[str, object] = {
     "import.paste.none": "기억 후보를 찾지 못했습니다.",
     "dashboard.capture_waiting": {"one": "대화에서 찾은 후보 {count}개", "other": "대화에서 찾은 후보 {count}개"},
     "dashboard.capture_expired": {"one": "이번 주 만료된 후보 {count}개", "other": "이번 주 만료된 후보 {count}개"},
+    "settings.capture.title": "대화 수집",
+    "settings.capture.description": "켜기·끄기는 연결 화면의 도구마다 있습니다. 후보는 하루 최대 {limit}개까지 제안 탭에 "
+                                    "보이고, {days}일 안에 정하지 않으면 내용을 지웁니다.",
+    "settings.capture.expired_note": "만료된 후보는 내용이 지워졌습니다.",
+    "settings.capture.excluded_title": "제외한 폴더",
+    "settings.capture.excluded_note": "이 폴더 안에서 한 대화는 후보로 쓰지 않습니다. 폴더 이름만 보관하고 경로는 "
+                                      "저장하지 않습니다.",
+    "settings.capture.no_excluded": "제외한 폴더가 없습니다.",
+    "settings.capture.exclude": "폴더 제외…",
+    "settings.capture.include": "제외 풀기",
+    "settings.capture.choose_folder": "대화 수집에서 제외할 폴더",
+    "settings.capture.not_saved": "제외한 폴더를 바꾸지 못했습니다",
     "settings.measure.title": "측정",
     "settings.measure.description": "대화에서 찾은 후보를 어떻게 처리했는지 주마다 셉니다. 숫자만 이 PC에 남습니다.",
     "settings.measure.copy": "측정값 복사",

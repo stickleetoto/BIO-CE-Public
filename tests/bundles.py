@@ -44,6 +44,7 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_capture_paste.py": ("kept_nowhere",),  # a pasted conversation leaves no text behind
     "tests/integration/test_capture_upkeep.py": ("expires",),  # a candidate's text goes after 14 days, capture off too
     "tests/integration/test_capture_repeats.py": ("backup", "only_a_signature"),  # no text kept; backups hold none
+    "tests/integration/test_capture_excluded.py": None,  # an excluded folder's conversations are never used
     "tests/integration/test_import.py": ("never_stored",),
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,

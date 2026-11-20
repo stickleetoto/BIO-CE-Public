@@ -124,7 +124,7 @@ class DashboardPage(Page):
         self.capture_line = Button(self.review_card.body, theme, "", variant="link",
                                    command=lambda: app.open_state(SUGGESTIONS))
         self.expired_line = Button(self.review_card.body, theme, "", variant="link",
-                                   command=lambda: app.show_page("connections"))
+                                   command=lambda: app.open_capture_settings())
 
         lower = tk.Frame(body, background=c.bg)
         lower.pack(fill="both", expand=True, pady=(theme.px(SPACE_L), 0))
@@ -350,6 +350,10 @@ class DashboardPage(Page):
                 line.pack(anchor="w")
             else:
                 line.pack_forget()
+        # The number of cards in a row follows their widest line (_card_need), and that is only measured on a resize:
+        # a line that appears or grows after the page was drawn would be cut off (self check, 2026-11-21).
+        self.update_idletasks()
+        self._relayout()
         return waiting, expired
 
     def show_review_count(self, reviews: int | None, _unused: int | None = None) -> None:
