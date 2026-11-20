@@ -20,6 +20,7 @@ revoked, prints nothing, and errors never block the user's prompt.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -29,7 +30,7 @@ from pathlib import Path
 import re
 import sys
 import time
-from typing import Any, Mapping, TextIO
+from typing import Any, Iterator, Mapping, TextIO
 
 from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
@@ -144,24 +145,77 @@ def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapp
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     folder = request.database.parent / "runtime" / "extract"
     state = folder / f"{hashlib.sha256(session.encode('utf-8')).hexdigest()[:32]}.json"
-    asked: list[str] = []
-    try:
-        saved = json.loads(state.read_text(encoding="utf-8"))
-        stops, since = int(saved["stops"]), datetime.fromisoformat(str(saved["since"]))
-        asked = [str(datetime.fromisoformat(str(when)).isoformat()) for when in saved.get("asked", [])]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        stops, since = 0, moment  # first stop of this session (or an unreadable count: start again)
-    stops += 1
-    ask = stops >= STOP_EVERY or (stops >= STOP_SOONER and (moment - since).total_seconds() >= STOP_WAIT_SECONDS)
-    if ask:
-        stops, since = 0, moment
-        # When it asked, for the comparison tool (design R2 §5.7) to find the AI turn that followed. Times only.
-        asked = (asked + [moment.isoformat()])[-STOP_ASKED_KEPT:]
-    folder.mkdir(parents=True, exist_ok=True)
-    temporary = state.with_name(f"{state.name}.tmp")
-    temporary.write_text(json.dumps({"stops": stops, "since": since.isoformat(), "asked": asked}), encoding="utf-8")
-    os.replace(temporary, state)
+    with _extract_lock(folder):  # one hook process at a time reads and writes the count (spare work 2026-11-20)
+        asked: list[str] = []
+        try:
+            saved = json.loads(state.read_text(encoding="utf-8"))
+            stops, since = int(saved["stops"]), datetime.fromisoformat(str(saved["since"]))
+            asked = [str(datetime.fromisoformat(str(when)).isoformat()) for when in saved.get("asked", [])]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            stops, since = 0, moment  # first stop of this session (or an unreadable count: start again)
+        stops += 1
+        ask = stops >= STOP_EVERY or (stops >= STOP_SOONER and (moment - since).total_seconds() >= STOP_WAIT_SECONDS)
+        if ask:
+            stops, since = 0, moment
+            # When it asked, for the comparison tool (design R2 §5.7) to find the AI turn that followed. Times only.
+            asked = (asked + [moment.isoformat()])[-STOP_ASKED_KEPT:]
+        _write_json(state, {"stops": stops, "since": since.isoformat(), "asked": asked})
     return ask
+
+
+STOP_LOCK_WAIT = 2.0  # seconds a hook waits for another hook's count write before giving up (it then passes)
+
+
+@contextmanager
+def _extract_lock(folder: Path, wait: float = STOP_LOCK_WAIT) -> Iterator[None]:
+    """Claude Code starts one hook process per Stop, so two can run at once; their read-and-write of a count must
+    not interleave (a write was lost, and a rename failed while another process had the file open). A one-byte lock
+    on ``runtime/extract/lock``; the system lets go of it when a process is killed."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / "lock", "a+b") as handle:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                handle.seek(0)
+                _lock_byte(handle.fileno(), True)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("another hook is writing the count") from None
+                time.sleep(0.005)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            _lock_byte(handle.fileno(), False)
+
+
+if os.name == "nt":
+    import msvcrt
+
+    def _lock_byte(fileno: int, lock: bool) -> None:
+        msvcrt.locking(fileno, msvcrt.LK_NBLCK if lock else msvcrt.LK_UNLCK, 1)
+else:  # pragma: no cover - CE runs on Windows; this keeps the module importable elsewhere
+    import fcntl
+
+    def _lock_byte(fileno: int, lock: bool) -> None:
+        fcntl.flock(fileno, (fcntl.LOCK_EX | fcntl.LOCK_NB) if lock else fcntl.LOCK_UN)
+
+
+def _write_json(path: Path, data: Mapping[str, Any]) -> None:
+    """Whole or not at all: a temporary file of this process's own, then a rename. A reader that has the file open
+    (the comparison tool) can make the rename fail for a moment on Windows, so it tries again briefly."""
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    for attempt in range(40):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == 39:
+                temporary.unlink(missing_ok=True)
+                raise
+            time.sleep(0.005)
 
 
 def record_stop_timing(database: Path, asked: bool, milliseconds: float) -> None:
@@ -170,20 +224,21 @@ def record_stop_timing(database: Path, asked: bool, milliseconds: float) -> None
     the process start is not included (the comparison tool adds it). Never conversation text."""
     path = database.parent / "runtime" / "extract" / "timing.json"
     key = "asked" if asked else "passed"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
+    with _extract_lock(path.parent):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                data = {}
+        except (OSError, ValueError):
             data = {}
-    except (OSError, ValueError):
-        data = {}
-    row = data.get(key) if isinstance(data.get(key), dict) else {}
-    count, total, most = int(row.get("count", 0)), float(row.get("ms_total", 0.0)), float(row.get("ms_max", 0.0))
-    data[key] = {"count": count + 1, "ms_total": round(total + milliseconds, 3),
-                 "ms_max": round(max(most, milliseconds), 3)}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, path)
+        row = data.get(key) if isinstance(data.get(key), dict) else {}
+        try:
+            count, total, most = int(row.get("count", 0)), float(row.get("ms_total", 0.0)), float(row.get("ms_max", 0.0))
+        except (TypeError, ValueError):
+            count, total, most = 0, 0.0, 0.0
+        data[key] = {"count": count + 1, "ms_total": round(total + milliseconds, 3),
+                     "ms_max": round(max(most, milliseconds), 3)}
+        _write_json(path, data)
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
