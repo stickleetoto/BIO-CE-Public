@@ -81,6 +81,31 @@ class CaptureRepeatTests(unittest.TestCase):
         self.assertFalse(self.say(long, host=CODEX, session="x1", at=at).handed_off)
         self.assertIsNotNone(self.say(long, session="s3", at=self.now).found, "typed again later: a repeat")
 
+    def test_the_limits_are_where_r2_puts_them(self):
+        """Mutation run 2026-11-21: 40 and 200 characters, 7 and 14 days, 1,200 characters were not pinned, and a
+        message too short to remember must never count as moved by hand."""
+        short = self.say("x" * 39, session="s0", at=self.now)
+        self.assertEqual((short.found, short.handed_off), (None, False))
+        self.assertEqual(self.rows(), [], "39 characters: not remembered")
+        exactly = "가" * 40
+        self.say(exactly, session="s1", at=self.now - timedelta(days=1))
+        self.assertIsNotNone(self.say(exactly, session="s2", at=self.now).found, "40 characters is enough")
+        edge = "나" * 199
+        self.say(edge, host=CLAUDE, session="c1", at=self.now - timedelta(days=1))
+        self.assertFalse(self.say(edge, host=CODEX, session="x1", at=self.now).handed_off, "199: not a hand-off")
+        handoff = "다" * 200
+        self.say(handoff, host=CLAUDE, session="c2", at=self.now - timedelta(days=6, hours=23))
+        self.assertTrue(self.say(handoff, host=CODEX, session="x2", at=self.now).handed_off, "200, within 7 days")
+        late = "라" * 200
+        self.say(late, host=CLAUDE, session="c3", at=self.now - timedelta(days=7, hours=1))
+        self.assertFalse(self.say(late, host=CODEX, session="x3", at=self.now).handed_off, "more than 7 days")
+        window = "마" * 40
+        self.say(window, session="w1", at=self.now - timedelta(days=13, hours=23))
+        self.assertIsNotNone(self.say(window, session="w2", at=self.now).found, "within 14 days")
+        long = "바" * 1_200
+        self.say(long, session="l1", at=self.now - timedelta(hours=1))
+        self.assertNotIn("long", self.say(long, session="l2", at=self.now).found.flags, "1,200 is not over 1,200")
+
     def test_short_old_or_long_messages(self):
         self.say("배포는 금요일에만 하자", session="s1", at=self.now)
         self.assertEqual(self.rows(), [], "under 40 characters: nothing remembered")
