@@ -99,8 +99,42 @@ class StopDecisionTests(unittest.TestCase):
         (state,) = self.state_files()
         self.assertNotIn(session, state.name)
         data = json.loads(state.read_text(encoding="utf-8"))
-        self.assertEqual(set(data), {"stops", "since"})
+        self.assertEqual(set(data), {"stops", "since", "asked"})
         self.assertEqual(data["stops"], 5)
+        self.assertEqual(data["asked"], [])
+        raw = state.read_bytes()
+        for leaked in (session, "transcript", "synthetic"):
+            self.assertNotIn(leaked.encode(), raw)
+
+    def test_the_count_file_keeps_when_it_asked_for_the_comparison_tool(self):
+        """R2 §5.7: the C3 tool finds the AI turn after each request by these times. Times only, the newest 200."""
+        session = "sess-asked"
+        self.stops(16, payload={"session_id": session, "stop_hook_active": False})
+        (state,) = self.state_files()
+        data = json.loads(state.read_text(encoding="utf-8"))
+        self.assertEqual(data["asked"], [(T0 + timedelta(minutes=7)).isoformat(),
+                                         (T0 + timedelta(minutes=15)).isoformat()])
+        data["asked"] = [(T0 - timedelta(minutes=index)).isoformat() for index in range(250, 0, -1)]
+        state.write_text(json.dumps(data), encoding="utf-8")
+        self.stops(8, start=T0 + timedelta(hours=2), payload={"session_id": session, "stop_hook_active": False})
+        kept = json.loads(state.read_text(encoding="utf-8"))["asked"]
+        self.assertEqual(len(kept), host_hooks.STOP_ASKED_KEPT)
+        # The third stop asks: more than 20 minutes since the last time (T0 + 15 min).
+        self.assertEqual(kept[-1], (T0 + timedelta(hours=2, minutes=2)).isoformat())
+
+    def test_an_old_count_file_without_ask_times_still_counts(self):
+        """A count file from the first spike build (``ac68f7b``) has no ``asked``: the count goes on."""
+        session = "sess-old-file"
+        self.stops(3, payload={"session_id": session, "stop_hook_active": False})
+        (state,) = self.state_files()
+        state.write_text(json.dumps({"stops": 7, "since": T0.isoformat()}), encoding="utf-8")
+        self.assertEqual(self.stops(1, start=T0 + timedelta(minutes=5),
+                                    payload={"session_id": session, "stop_hook_active": False}), [True])
+
+    def test_the_count_file_holds_only_numbers_and_times_after_asking(self):
+        session = "sess-name-that-must-not-appear"
+        self.stops(8, payload={"session_id": session, "stop_hook_active": False, "cwd": "C:/synthetic"})
+        (state,) = self.state_files()
         raw = state.read_bytes()
         for leaked in (session, "transcript", "synthetic"):
             self.assertNotIn(leaked.encode(), raw)

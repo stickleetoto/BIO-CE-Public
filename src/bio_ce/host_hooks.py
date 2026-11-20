@@ -59,6 +59,7 @@ STOP_EXTRACT_ENV = "BIO_CE_STOP_EXTRACT"
 STOP_EVERY = 8  # ask after this many stops since the last time ...
 STOP_SOONER = 3  # ... or after this many and STOP_WAIT since the last time
 STOP_WAIT_SECONDS = 20 * 60
+STOP_ASKED_KEPT = 200  # the times it asked, kept per session for the comparison tool (the newest)
 STOP_INSTRUCTION = (
     "Before you stop: review this conversation since your last memory save. For each lasting fact, preference, or "
     "decision that the user stated or confirmed — including a decision the user confirmed with a short reply to "
@@ -143,18 +144,22 @@ def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapp
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     folder = request.database.parent / "runtime" / "extract"
     state = folder / f"{hashlib.sha256(session.encode('utf-8')).hexdigest()[:32]}.json"
+    asked: list[str] = []
     try:
         saved = json.loads(state.read_text(encoding="utf-8"))
         stops, since = int(saved["stops"]), datetime.fromisoformat(str(saved["since"]))
-    except (OSError, ValueError, KeyError, TypeError):
+        asked = [str(datetime.fromisoformat(str(when)).isoformat()) for when in saved.get("asked", [])]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         stops, since = 0, moment  # first stop of this session (or an unreadable count: start again)
     stops += 1
     ask = stops >= STOP_EVERY or (stops >= STOP_SOONER and (moment - since).total_seconds() >= STOP_WAIT_SECONDS)
     if ask:
         stops, since = 0, moment
+        # When it asked, for the comparison tool (design R2 §5.7) to find the AI turn that followed. Times only.
+        asked = (asked + [moment.isoformat()])[-STOP_ASKED_KEPT:]
     folder.mkdir(parents=True, exist_ok=True)
     temporary = state.with_name(f"{state.name}.tmp")
-    temporary.write_text(json.dumps({"stops": stops, "since": since.isoformat()}), encoding="utf-8")
+    temporary.write_text(json.dumps({"stops": stops, "since": since.isoformat(), "asked": asked}), encoding="utf-8")
     os.replace(temporary, state)
     return ask
 
