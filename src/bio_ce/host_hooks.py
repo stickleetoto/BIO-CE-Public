@@ -21,6 +21,8 @@ revoked, prints nothing, and errors never block the user's prompt.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +34,7 @@ from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
     DEFAULT_PROJECT,
     MODE_AUTO_MEMORY,
+    SAVE_COLLECT,
     AccessDenied,
     ControlStore,
     control_database_for,
@@ -45,6 +48,22 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 SESSION_START = "session-start"
 USER_PROMPT = "user-prompt"
 HOOK_EVENTS = {SESSION_START: "SessionStart", USER_PROMPT: "UserPromptSubmit"}
+
+# Stage CS of design R2 (§5.6): the (c) spike. Claude Code's Stop hook may ask the host AI to save what the user
+# stated or confirmed, through the existing Collect path (the inbox). A spike for the owner's 12/5-6 comparison,
+# not a feature: without BIO_CE_STOP_EXTRACT=1 nothing is registered and the hook prints nothing.
+STOP = "stop"
+STOP_EVENT_NAME = "Stop"
+STOP_EXTRACT_ENV = "BIO_CE_STOP_EXTRACT"
+STOP_EVERY = 8  # ask after this many stops since the last time ...
+STOP_SOONER = 3  # ... or after this many and STOP_WAIT since the last time
+STOP_WAIT_SECONDS = 20 * 60
+STOP_INSTRUCTION = (
+    "Before you stop: review this conversation since your last memory save. For each lasting fact, preference, or "
+    "decision that the user stated or confirmed — including a decision the user confirmed with a short reply to "
+    "your proposal — call `bio_memory_create` once (`evidence`: `user_stated` or `user_confirmed`). Do not save "
+    "one-off tasks, tool output, or file contents. If there is nothing to save, stop without mentioning memory."
+)
 SESSION_CONTEXT_LIMIT = 3500
 PROMPT_CONTEXT_LIMIT = 1500
 _WORD = re.compile(r"[0-9A-Za-z_]{3,}|[가-힣]{2,}|[一-龥ぁ-んァ-ン]{2,}")
@@ -69,6 +88,15 @@ class HookRequest:
 
 def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
     """Entry point for ``BIO-CE-MCP.exe hook ...``. Always exits 0."""
+    if request.event == STOP:
+        try:
+            ask = stop_decision(request, _read_payload(stdin), env=os.environ)
+        except Exception:  # never break the host session because of BIO CE
+            return 0
+        if ask:
+            stdout.write(json.dumps({"decision": "block", "reason": STOP_INSTRUCTION}, ensure_ascii=False))
+            stdout.flush()
+        return 0
     try:
         payload = _read_payload(stdin)
         context = build_context(request, payload)
@@ -80,6 +108,49 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
         }, ensure_ascii=False))
         stdout.flush()
     return 0
+
+
+def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapping[str, str],
+                  now: datetime | None = None) -> bool:
+    """Whether this Stop asks the host AI to save memories first (design R2 §5.6). Only for Claude Code with the
+    spike turned on (``BIO_CE_STOP_EXTRACT=1``), a connection in Auto memory + Collect, not while the host is
+    already continuing because of a Stop hook (``stop_hook_active``), and at most once per ``STOP_EVERY`` stops of a
+    session, or ``STOP_SOONER`` stops and ``STOP_WAIT_SECONDS`` since the last time. The count is kept per session
+    in ``runtime/extract/<hash>.json`` beside the database: a number and a time, never conversation text."""
+    if env.get(STOP_EXTRACT_ENV) != "1" or request.host != "claude" or payload.get("stop_hook_active") is True:
+        return False
+    session = str(payload.get("session_id") or "")
+    control_path = control_database_for(request.database)
+    if not session or not control_path.is_file():
+        return False
+    control = ControlStore(control_path)
+    try:
+        try:
+            grant = control.authenticate(request.connection_id, request.token)
+        except AccessDenied:
+            return False
+        if grant.mode != MODE_AUTO_MEMORY or \
+                control.connection_settings(grant.connection_id)["save_mode"] != SAVE_COLLECT:
+            return False
+    finally:
+        control.close()
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    folder = request.database.parent / "runtime" / "extract"
+    state = folder / f"{hashlib.sha256(session.encode('utf-8')).hexdigest()[:32]}.json"
+    try:
+        saved = json.loads(state.read_text(encoding="utf-8"))
+        stops, since = int(saved["stops"]), datetime.fromisoformat(str(saved["since"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        stops, since = 0, moment  # first stop of this session (or an unreadable count: start again)
+    stops += 1
+    ask = stops >= STOP_EVERY or (stops >= STOP_SOONER and (moment - since).total_seconds() >= STOP_WAIT_SECONDS)
+    if ask:
+        stops, since = 0, moment
+    folder.mkdir(parents=True, exist_ok=True)
+    temporary = state.with_name(f"{state.name}.tmp")
+    temporary.write_text(json.dumps({"stops": stops, "since": since.isoformat()}), encoding="utf-8")
+    os.replace(temporary, state)
+    return ask
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
@@ -299,8 +370,10 @@ def hooks_path(host: str, env: Mapping[str, str]) -> Path:
     return claude_settings_path(env) if host == "claude" else codex_hooks_path(env)
 
 
-def install_hooks(host: str, path: Path, command: HookCommand) -> None:
-    """Add (or replace) BIO CE's two hook handlers, keeping every other setting."""
+def install_hooks(host: str, path: Path, command: HookCommand, *, stop_extract: bool = False) -> None:
+    """Add (or replace) BIO CE's two hook handlers, keeping every other setting. ``stop_extract`` (the R2 §5.6
+    spike, Claude Code only) also adds the Stop handler; without it the file is what v0.4.4 wrote, and installing
+    again without it takes an earlier Stop handler away."""
     data = _load_json(path)
     remove_from(data, command.executable)
     hooks = data.setdefault("hooks", {})
@@ -311,6 +384,8 @@ def install_hooks(host: str, path: Path, command: HookCommand) -> None:
         if event == SESSION_START:
             group = {"matcher": "startup|resume|clear|compact", **group}
         hooks.setdefault(HOOK_EVENTS[event], []).append(group)
+    if stop_extract and host == "claude":
+        hooks.setdefault(STOP_EVENT_NAME, []).append({"hooks": [_handler(host, STOP, command)]})
     _write_json(path, data)
 
 
@@ -526,7 +601,11 @@ __all__ = [
     "HookCommand",
     "HookRequest",
     "SESSION_START",
+    "STOP",
+    "STOP_EXTRACT_ENV",
+    "STOP_INSTRUCTION",
     "USER_PROMPT",
+    "stop_decision",
     "build_context",
     "claude_settings_path",
     "codex_hooks_path",

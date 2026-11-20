@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
              "Without it the server is read-only.",
     )
     hook = commands.add_parser("hook", help="host session hook: print BIO CE context for Codex or Claude Code")
-    hook.add_argument("event", choices=("session-start", "user-prompt"))
+    hook.add_argument("event", choices=("session-start", "user-prompt", "stop"))  # stop: the R2 §5.6 spike
     hook.add_argument("--host", required=True, choices=("codex", "claude"))
     hook.add_argument("--db", required=True)
     hook.add_argument("--connection", required=True)

@@ -374,7 +374,9 @@ class MCPConnectionManager:
             () if getattr(sys, "frozen", False) else ("-m", "bio_ce"),
         )
         try:
-            host_hooks.install_hooks(host, path, command)
+            # The R2 §5.6 spike (Stop hook) only where the owner turned it on for this PC.
+            host_hooks.install_hooks(host, path, command,
+                                     stop_extract=self.env.get(host_hooks.STOP_EXTRACT_ENV) == "1")
         except (OSError, ValueError) as exc:
             raise MCPConnectionError(f"BIO CE could not update {path.name}; it was left unchanged.") from exc
         return backup

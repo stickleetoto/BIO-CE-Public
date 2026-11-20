@@ -1,0 +1,130 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""Without ``BIO_CE_STOP_EXTRACT`` the hooks are byte for byte those of v0.4.4 (design R2 §5.6, stage CS).
+
+The published v0.4.4-rc4 code itself (``git archive`` of the tag) and this version each register the hooks for
+Claude Code and Codex and run the two hook events on the same synthetic data folder; the settings files and every
+hook output must be identical. Skipped where the tag is not in the clone (a shallow CI checkout).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from bio_ce import host_hooks
+from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
+from bio_ce.core.models import MemoryScope, SourceProvenance
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+ROOT = Path(__file__).resolve().parents[2]
+TAG = "v0.4.4-rc4"
+PAYLOADS = {
+    "session-start": {"session_id": "s1", "cwd": "C:/work/garden-planner", "source": "startup"},
+    "user-prompt": {"session_id": "s1", "cwd": "C:/work/garden-planner", "prompt": "Which editor theme do I use?"},
+}
+
+# Runs in a child with the old src first on sys.path; prints what the hooks did as JSON.
+CHILD = r"""
+import io, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import bio_ce
+from bio_ce import host_hooks
+args = json.loads(sys.argv[2])
+command = host_hooks.HookCommand(Path(args["exe"]), Path(args["database"]), args["connection_id"], args["token"])
+for host, path in args["settings"].items():
+    host_hooks.install_hooks(host, Path(path), command)
+outputs = {}
+for host in ("claude", "codex"):
+    for event, payload in args["payloads"].items():
+        out = io.StringIO()
+        code = host_hooks.run_hook(host_hooks.HookRequest(event, host, Path(args["database"]), args["connection_id"],
+                                                          args["token"]), io.StringIO(json.dumps(payload)), out)
+        outputs[f"{host}:{event}"] = [code, out.getvalue()]
+json.dump({"module": bio_ce.__file__, "version": bio_ce.__version__, "outputs": outputs}, sys.stdout)
+"""
+
+
+class HookContractSnapshotTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="bio-ce-hook-snapshot-")
+        self.root = Path(self.temp.name)
+        self.database = self.root / "data" / "memories.sqlite3"
+        store = SQLiteMemoryStore(self.database)
+        source = SourceProvenance("user-entered", "test")
+        for title, content in (("Editor", "The user edits in helix with a dark theme."),
+                               ("Garden", "The garden planner project ships in March."),
+                               ("Tea", "The user drinks barley tea every morning.")):
+            store.add(MemoryScope("bio-ce-personal", "default"), title=title, content=content, source=source,
+                      recorded_at="2026-11-01T10:00:00Z")
+        store.close()
+        with ControlStore(control_database_for(self.database)) as control:
+            self.grant, self.token = control.create_grant("claude")
+            control.set_mode(self.grant.connection_id, MODE_AUTO_MEMORY)
+        self.exe = self.root / "Programs" / "BIO-CE" / "MCP" / "BIO-CE-MCP.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def export_tag_src(self) -> Path:
+        known = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{TAG}^{{commit}}"],
+                               capture_output=True, text=True, timeout=30)
+        if known.returncode:
+            self.skipTest(f"{TAG} is not in this clone")
+        archive = self.root / "old.tar"
+        subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar", "-o", str(archive), TAG, "src"],
+                       check=True, timeout=60)
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(self.root / "old", filter="data")
+        return self.root / "old" / "src"
+
+    def settings(self, which: str) -> dict[str, str]:
+        return {"claude": str(self.root / which / "claude" / "settings.json"),
+                "codex": str(self.root / which / "codex" / "hooks.json")}
+
+    def test_without_the_spike_the_hooks_are_those_of_v044(self):
+        old_src = self.export_tag_src()
+        env = {key: value for key, value in os.environ.items() if key != host_hooks.STOP_EXTRACT_ENV}
+        args = {"exe": str(self.exe), "database": str(self.database), "connection_id": self.grant.connection_id,
+                "token": self.token, "settings": self.settings("old"), "payloads": PAYLOADS}
+        done = subprocess.run([sys.executable, "-c", CHILD, str(old_src), json.dumps(args)], capture_output=True,
+                              text=True, encoding="utf-8", timeout=120, cwd=self.root, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        old = json.loads(done.stdout)
+        self.assertEqual(old["version"], "0.4.4rc4")
+        self.assertTrue(Path(old["module"]).resolve().is_relative_to(old_src.resolve()), old["module"])
+
+        command = host_hooks.HookCommand(self.exe, self.database, self.grant.connection_id, self.token)
+        with patch.dict("os.environ", {host_hooks.STOP_EXTRACT_ENV: ""}):
+            for host, path in self.settings("new").items():
+                host_hooks.install_hooks(host, Path(path), command)
+            new = {}
+            for host in ("claude", "codex"):
+                for event, payload in PAYLOADS.items():
+                    out = io.StringIO()
+                    code = host_hooks.run_hook(host_hooks.HookRequest(event, host, self.database,
+                                                                      self.grant.connection_id, self.token),
+                                               io.StringIO(json.dumps(payload)), out)
+                    new[f"{host}:{event}"] = [code, out.getvalue()]
+
+        for host in ("claude", "codex"):
+            self.assertEqual(Path(self.settings("new")[host]).read_bytes(), Path(self.settings("old")[host]).read_bytes(),
+                             f"{host} hook settings differ from v0.4.4")
+        self.assertEqual(new, old["outputs"])
+        self.assertTrue(all(text for _code, text in new.values()), "positive control: every event printed context")
+
+
+if __name__ == "__main__":
+    unittest.main()
