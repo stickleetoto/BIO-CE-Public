@@ -9,6 +9,7 @@ goes to General unless the user picks it (with one more sentence about what Gene
 
 from __future__ import annotations
 
+import os
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -65,7 +66,8 @@ def general_note() -> str:
 
 
 def source_labels() -> tuple[tuple[str, str], ...]:
-    return (("chatgpt", "ChatGPT"), ("claude", "Claude"), ("other", t("import.source.other")))
+    return (("chatgpt", "ChatGPT"), ("claude", "Claude"), ("other", t("import.source.other")),
+            ("conversation", t("import.source.conversation")))  # v0.4.5 R2 §8.2: a pasted conversation
 
 
 def filters() -> tuple[tuple[str, str], ...]:
@@ -338,7 +340,38 @@ class ImportPage(Page):
 
     # Preview --------------------------------------------------------------------------------------------
 
+    def paste_conversation(self) -> int | None:
+        """A pasted web conversation → candidates in Suggestions (design R2 §8.2). The text itself is kept nowhere;
+        without speaker lines the user is asked whether it is all theirs first."""
+        from bio_ce.capture.paste import suggest
+
+        destination, text, control = self.destination_id(), self.text.get(), self.control
+        if not destination or not text.strip() or control is None or not self.app.require_action("review"):
+            return None
+        space = next((s for s in self.app.spaces() if s.space_id == destination), None)
+        if space is None:
+            return None
+        service = self.app.service.capture(control, self.app.spaces())
+        profile = os.environ.get("USERPROFILE")
+        result = suggest(service, space, text, profile=profile)
+        if result.ask_whose:
+            if not self.app.confirm(title=t("import.paste.whose_title"), message=t("import.paste.whose_message"),
+                                    confirm_text=t("import.paste.whose_yes")):
+                self.app.notify("info", t("import.paste.only_mine"), title=t("import.paste.title"))
+                return 0
+            result = suggest(service, space, text, all_mine=True, profile=profile)
+        self.app.data_changed()
+        self.app.notify("success" if result.candidates else "info",
+                        t("import.paste.found", count=result.candidates) if result.candidates
+                        else t("import.paste.none"), title=t("import.paste.title"),
+                        action=(t("hub.open_suggestions"), lambda: self.app.open_state(SUGGESTIONS))
+                        if result.candidates else None)
+        return result.candidates
+
     def start_preview(self) -> None:
+        if self.source.get() == "conversation":
+            self.paste_conversation()
+            return
         destination = self.destination_id()
         text = self.text.get()
         control = self.control

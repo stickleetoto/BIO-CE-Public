@@ -927,7 +927,7 @@ class ControlStore:
             flags = ()
         return CaptureCandidate(flags=flags, **values)
 
-    def add_capture_candidate(self, *, flags, **values) -> CaptureCandidate | None:
+    def add_capture_candidate(self, *, flags, counted: bool = True, **values) -> CaptureCandidate | None:
         """Insert a candidate; None when its signature is already known (the existing one counts it again)."""
         values["flags_json"] = json.dumps(sorted(set(flags)))
         columns = ", ".join(values)
@@ -940,7 +940,7 @@ class ControlStore:
                     "SELECT seen_count FROM capture_candidates WHERE signature = ?",
                     (values["signature"],)).fetchone()[0] > 1:
                 return None
-            if values.get("status") == "pending":
+            if counted and values.get("status") == "pending":
                 self._count_shown(str(values["created_at"])[:10], 1)
             row = self._connection.execute("SELECT * FROM capture_candidates WHERE candidate_id = ?",
                                            (cursor.lastrowid,)).fetchone()

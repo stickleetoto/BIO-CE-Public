@@ -111,9 +111,9 @@ memories, print nothing when the connection is paused, revoked, or misconfigured
 the model at session start. Whether it searches or saves then depends entirely on the model reading the tool
 descriptions. Automatic recall at session start and per prompt is **not** available without hooks.
 
-**Not done, on purpose.** BIO CE never reads the host's transcript files (`transcript_path` is ignored), never
-stores raw conversation text, and makes no model calls. Any future feature that needs transcript access would need
-its own explicit consent and separate verification.
+**Not done by the hooks.** The hooks never read the host's transcript files (`transcript_path` is ignored), never
+store raw conversation text, and make no model calls. Reading conversation files is a separate feature, off by
+default, with its own consent per host (v0.4.5, [Conversation capture](conversation-capture.md)).
 
 ## Cost boundary
 

@@ -4,15 +4,23 @@
 **Status: draft.** v0.4.5 is in development. Development builds (0.4.5-devN) are for the owner's own tests and are
 not published. This file is filled in before a candidate is built.
 
+## A changed promise first
+
+v0.3 said BIO CE never reads your AI tools' conversations. From v0.4.5 it **can**, for Codex and Claude Code,
+**only if you turn it on** for that tool (Connections → Capture; off by default, also after an upgrade). With it off,
+nothing changes. What it reads, keeps, and never does: [Conversation capture](docs/conversation-capture.md).
+
 ## Added
 
+- **Capture** (Connections, per tool, off by default): finds sentences worth remembering in what you typed, and in
+  the AI's proposal you picked or agreed to briefly; they wait as candidates for you to decide. Pause, Read now,
+  Turn off and clear.
 - **Copy my context** (memory screen and dashboard): a short list of your approved memories to paste into a web AI
   chat. Choose spaces and a length (short, normal, everything); the preview shows exactly what is copied, and the
   dialog says how many memories were left out (length, validity, or a password, token, or key in them).
 - **Found in conversations** (Suggestions tab): a card for each sentence found in a conversation that may be worth
   keeping, with the memories most like it. Buttons: **Already there · Update this memory · Save as new**. The most
   similar memory is shown open when it is close; the others are folded. Each choice waits 8 seconds with Undo.
-  (BIO CE does not read conversation files yet; see Known limitations.)
 - A memory saved from a card records who judged it (you, or BIO CE's quick check).
 
 ## Changed

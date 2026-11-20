@@ -4,7 +4,7 @@
 ## Data handling
 
 - The first-run notice is shown before BIO CE creates the personal database.
-- A memory is persisted by an explicit desktop Save action, or (v0.3, opt-in per host) by a connected AI host in Auto memory mode under the server-side policy in [Auto Memory](auto-memory.md). BIO CE never records or ingests conversations, never reads host transcript files, and makes no model calls.
+- A memory is persisted by an explicit desktop Save action, or (v0.3, opt-in per host) by a connected AI host in Auto memory mode under the server-side policy in [Auto Memory](auto-memory.md). BIO CE does not read host conversation files unless you turn on capture for that host (off by default, v0.4.5; see [Conversation capture](conversation-capture.md)); then it reads what you typed, keeps candidates until you approve them, never copies conversations, and makes no model calls.
 - Personal memory and synthetic demo files use separate paths and separate SQLite stores.
 - SQLite memory data is local and unencrypted at rest. Backups and MCP host-config backups are plain files; protect them with the Windows account and filesystem permissions.
 - Retraction appends a tombstone and blocks application read/search. Old revision rows remain in SQLite, so retraction is not secure erase.

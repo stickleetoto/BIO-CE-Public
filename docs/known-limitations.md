@@ -27,11 +27,13 @@
 - The installer and the programs it installs are **not code-signed**.
 - **Development builds (0.4.5-devN) are not releases.** They are built for the owner's own tests and are not
   published.
-- **Finding memories in conversations is not finished.** The cards in **Suggestions → Found in conversations** and
-  the way a candidate is kept, judged and saved are in place, but BIO CE does not read conversation files yet, so no
-  candidate appears on its own. Candidates wait at most 14 days and at most 10 come up a day; the rule that waits
-  until a conversation has been quiet for 15 minutes is not in place yet.
-- **Saving from a card waits 8 seconds** with Undo, like a delete. Nothing is written while it waits; closing the app
+- **The v0.3 promise changed: BIO CE can read conversation files, but only if you turn it on.** Finding memory
+  candidates in Codex's and Claude Code's conversation files (Connections → Capture) is off by default, also after
+  an upgrade; while it is off BIO CE reads none of them, as before. See [Conversation capture](conversation-capture.md).
+- **Capture finds only plain statements.** Its rules catch what is said outright ("다크 모드는 별로야", "we decided to
+  use SQLite") and miss what is implied; the same long sentence said in two sessions (R8) is not caught yet.
+  Candidates come up at once (up to 10 a day); waiting until a conversation has been quiet for 15 minutes is not in
+  place yet. A connection that is paused does not pause capture; use Capture → Pause.- **Saving from a card waits 8 seconds** with Undo, like a delete. Nothing is written while it waits; closing the app
   saves what was waiting.
 - **Bulk approval does not include candidates.** "Approve all shown" acts on suggestions only; each candidate is
   decided on its own card.

@@ -71,7 +71,8 @@ class CaptureService:
 
     def submit(self, space: Space, *, title: str, content: str, rule_id: str, host: str, category: str = "recurring_fact",
                evidence: str = "user_stated", quote: str = "", session_id: str = "", record_ref: str = "",
-               said_at: str | None = None, flags: tuple[str, ...] = (), now: datetime | None = None
+               said_at: str | None = None, flags: tuple[str, ...] = (), now: datetime | None = None,
+               asked: bool = False
                ) -> CaptureCandidate | None:
         """Keep one candidate; None when the same sentence was a candidate before (only counted)."""
         moment = now or datetime.now(timezone.utc)
@@ -89,9 +90,10 @@ class CaptureService:
                 expires_at=None, decided_at=_stamp(moment))
         related = view.similar[0] if view.similar and view.expanded else None
         shown_today = self.control.capture_candidates_shown_on(_stamp(moment)[:10])
-        status = "pending" if shown_today < DAILY_LIMIT else "held"
+        # A pasted conversation (R2 §8.2) is the user's own request: its candidates come up at once, outside the limit.
+        status = "pending" if asked or shown_today < DAILY_LIMIT else "held"
         extra = list(view.quick.flags()) if view.quick is not None else []  # the quick check saw an update
-        return self.control.add_capture_candidate(
+        return self.control.add_capture_candidate(counted=not asked,
             created_at=_stamp(moment), host=host, session_id=session_id, record_ref=record_ref, said_at=said_at,
             space_id=space.space_id, rule_id=rule_id, category=category, evidence=evidence, title=title,
             content=content, quote=quote, flags=[*flags, *extra],

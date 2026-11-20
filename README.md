@@ -169,7 +169,7 @@ The existing 1k/10k FTS5 CPU measurements are synthetic, local, in-process measu
 
 ## Security boundaries and known limitations
 
-- Desktop writes require an explicit Save action. AI writes happen only for a host you switched to Auto memory, pass BIO CE's memory policy, and are recorded in the AI activity log; retractions always wait for you. No transcript capture, sharing, telemetry, network upload, or model API call is implemented.
+- Desktop writes require an explicit Save action. AI writes happen only for a host you switched to Auto memory, pass BIO CE's memory policy, and are recorded in the AI activity log; retractions always wait for you. Finding memory candidates in conversation files is an optional feature, off unless you turn it on for a tool (see [Conversation capture](docs/conversation-capture.md)); no sharing, telemetry, network upload, or model API call is implemented.
 - MCP is stdio-only. Each host connection has its own token and mode (Read only by default, Auto memory, Paused); the grant is re-checked on every call. Host configuration changes require a separate user confirmation.
 - Scope strings are never used as authentication; a connection is bound to one scope when it is created. Tokens sit in the host's user configuration in plain text and do not protect against other programs running as the same Windows user.
 - Reads use a final SQLite freshness check. A change committed before that check causes fail-closed behavior; a later commit is ordered after that read. Strict instantaneous revocation is not promised.

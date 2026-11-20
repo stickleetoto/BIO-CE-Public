@@ -41,6 +41,7 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_capture_candidates.py": None,
     # v0.4.5 collection pass: nothing read before consent, no stray text kept, memories never written by a pass
     "tests/integration/test_capture_collector.py": None,
+    "tests/integration/test_capture_paste.py": ("kept_nowhere",),  # a pasted conversation leaves no text behind
     "tests/integration/test_import.py": ("never_stored",),
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
