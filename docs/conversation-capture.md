@@ -33,6 +33,9 @@ conversations** until you choose **Already there**, **Update this memory**, or *
   `control.sqlite3`. **Conversations are not copied.** A decided candidate (approved, already there, discarded, or
   expired after 14 days) keeps no text; an approved one's sentence goes into the memory's source details.
 - For each conversation file: how far it was read (a byte position and a hash of its first 4 KB), never text.
+- For a message of 40 characters or more: its signature (a keyed hash), the tool, session, time and length, for 14
+  days, never its text. A message typed again in another session becomes a candidate ("you keep telling the AI
+  this"); 200 characters or more typed again in the other tool is counted as moved by hand (a number).
 - Counts of what was dropped (for example "2 sentences with a token"), never the sentences.
 - Backups made by v0.4.5 contain no candidate.
 

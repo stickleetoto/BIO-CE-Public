@@ -250,6 +250,10 @@ CREATE TABLE IF NOT EXISTS capture_files (
     last_growth_at TEXT,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS capture_repeats (
+    signature TEXT NOT NULL, host TEXT NOT NULL, session_id TEXT NOT NULL, said_at TEXT NOT NULL,
+    length INTEGER NOT NULL, PRIMARY KEY (signature, host, session_id)
+);
 """
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
@@ -1128,8 +1132,27 @@ class ControlStore:
             candidates = self._connection.execute(
                 "DELETE FROM capture_candidates WHERE host = ? AND status IN ('held', 'pending')", (host,)).rowcount
             files = self._connection.execute("DELETE FROM capture_files WHERE host = ?", (host,)).rowcount
+            self._connection.execute("DELETE FROM capture_repeats WHERE host = ?", (host,))
         self.checkpoint()
         return candidates, files
+
+    def note_capture_repeat(self, signature: str, host: str, session_id: str, said_at: str,
+                            length: int) -> tuple[bool, list[tuple[str, str, str]]]:
+        """Remember that a message with this signature was typed in this session (R2 §10.4: signature, where,
+        when, length; never text). Returns whether that was new, and every (host, session_id, said_at) it was
+        typed in."""
+        with self._write():
+            cursor = self._connection.execute(
+                "INSERT OR IGNORE INTO capture_repeats (signature, host, session_id, said_at, length) "
+                "VALUES (?, ?, ?, ?, ?)", (signature, host, session_id, said_at, int(length)))
+            rows = self._connection.execute("SELECT host, session_id, said_at FROM capture_repeats "
+                                            "WHERE signature = ?", (signature,)).fetchall()
+        return cursor.rowcount > 0, [(str(a), str(b), str(c)) for a, b, c in rows]
+
+    def prune_capture_repeats(self, before: str) -> int:
+        """Signatures are kept 14 days (R2 §10.4); returns how many went."""
+        with self._write():
+            return self._connection.execute("DELETE FROM capture_repeats WHERE said_at < ?", (before,)).rowcount
     def capture_setting(self, key: str) -> str | None:
         """An app_settings row of the capture settings (``capture.enabled.<host>``, ``capture.consent.<host>``,
         ``capture.paused_until``, ``capture.r9b`` …, R2 §11.1)."""

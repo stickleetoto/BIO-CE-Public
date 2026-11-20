@@ -13,7 +13,8 @@ time: from its start when it was made after collection was turned on; for an old
 now on", the default) or, with "include the last 30 days", from its start with what was said before that cut off
 (R2 §3.3, D5). Then for every text a person typed: ``sanitize.clean_person`` → ``extract.extract_person`` (R7 only
 with a related memory, topic overlap 0.45 or more), and for a short reply with the AI's text just before it
-``extract.extract_reply`` (R9a; R9b only with ``capture.r9b`` = "1") → ``CaptureService.submit`` into the space of
+``extract.extract_reply`` (R9a; R9b only with ``capture.r9b`` = "1"), and the whole message typed again elsewhere
+(R8, ``repeats.note``) → ``CaptureService.submit`` into the space of
 the conversation's folder (``spaces.resolve_folder``; never Personal). The new position is kept after the file's
 candidates are kept, so a pass cut short reads the rest next time (and a repeat is only counted, by its signature).
 
@@ -38,6 +39,7 @@ import time
 
 from bio_ce.capture.extract import extract_person, extract_reply
 from bio_ce.capture.judge import RELATED, similar_memories
+from bio_ce.capture.repeats import note as note_repeat, prune as prune_repeats
 from bio_ce.capture.sanitize import clean_person
 from bio_ce.capture.service import CaptureService, _stamp
 from bio_ce.control_store import MODE_PAUSED
@@ -179,6 +181,12 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
                 kept = []
                 cleaned = clean_person(said.text, profile=profile)
                 result.dropped.update(cleaned.dropped)
+                repeat = note_repeat(service, host=host, session_id=said.session_id,
+                                     said_at=_time(said.said_at) or moment, sentences=cleaned.sentences)
+                if repeat.found is not None:
+                    kept.append(repeat.found)
+                if repeat.handed_off:
+                    control.bump_metric("handoff.detected")
                 found = extract_person(cleaned.sentences, related=lambda text, s=space: _related(service, s, text))
                 kept += found.found
                 result.near_miss.update(found.near_miss)
@@ -205,6 +213,7 @@ def collect_once(service: CaptureService, *, host: str, root: Path, data_folder:
 def upkeep(service: CaptureService, now: datetime | None = None) -> tuple[int, int]:
     """Expire what is past its 14 days, then bring held ones up (§7.1-§7.2); returns (expired, came up)."""
     moment = now or datetime.now(timezone.utc)
+    prune_repeats(service.control, moment)  # R2 §10.4: signatures are kept 14 days
     return service.expire(moment), service.promote(moment)
 
 

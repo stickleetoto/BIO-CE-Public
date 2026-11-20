@@ -10,9 +10,9 @@ From ``capture_metrics`` (day, key, value):
 - **waiting**: the last daily snapshot of the week (``pending.count``) and the oldest waiting one's age in days;
 - **copy and paste** (R2 §10.4): "Copy my context" and "Pasted conversation" uses.
 
-Not measured yet (R2 §10.3, §10.4): recalls per session (the hooks would have to keep a count), conversations
-moved between tools by hand (``handoff.detected``), and the owner's own ``handoff_log`` file (its place and format
-are to be confirmed with the owner first).
+Counted but not shown yet: conversations moved between tools by hand (``handoff.detected``, ``repeats.py``).
+Not measured yet (R2 §10.3, §10.4): recalls per session (the hooks would have to keep a count) and the owner's own
+``handoff_log`` file (its place and format are to be confirmed with the owner first).
 """
 
 from __future__ import annotations
