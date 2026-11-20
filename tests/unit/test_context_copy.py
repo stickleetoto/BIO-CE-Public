@@ -57,6 +57,14 @@ class ContextCopyTests(unittest.TestCase):
         self.assertNotIn("No longer true", copy.text)
         self.assertEqual(copy.included, 2)
 
+    def test_general_and_personal_are_named_as_on_the_screen(self):
+        """Self screen check 2026-11-20: a Korean screen showed "일반" beside a copy that said "[General]"."""
+        self.add(self.general, "Tea", "The user likes barley tea.", 1)
+        korean = build_copy_text(self.store, [self.general], language="ko", now=NOW).text.splitlines()
+        self.assertEqual(korean[2], "[일반]")
+        english = build_copy_text(self.store, [self.general], language="en", now=NOW).text.splitlines()
+        self.assertEqual(english[2], "[General]")
+
     def test_the_budget_holds_and_whole_memories_only(self):
         for index in range(60):
             self.add(self.general, f"사실 {index}", f"사용자는 {index}번째 사실을 기억해 두었다. " * 3, 1 + index % 28)

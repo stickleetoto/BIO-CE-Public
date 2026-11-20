@@ -670,6 +670,26 @@ class BIOCEDesktop:
         return ExportDialog(self.root, self.theme, spaces=self.spaces(), current=self._space_id,
                             sources=export_sources()).ask()
 
+    def ask_copy_context(self):
+        from bio_ce.ui.dialogs import ContextCopyDialog
+        from bio_ce.ui.i18n import language
+
+        return ContextCopyDialog(
+            self.root, self.theme, spaces=self.spaces(), current=self._space_id,
+            build=lambda spaces, budget: self.service.copy_text(spaces, budget=budget, language=language())).ask()
+
+    def copy_context(self):
+        """"Copy my context" (design R2 §8.1): approved memories only, as a short list, to the clipboard."""
+        if not self.require_action("browse"):
+            return None
+        copied = self.ask_copy_context()
+        if copied is None:
+            return None
+        self.root.clipboard_clear()
+        self.root.clipboard_append(copied.text)
+        self.notify("success", t("hub.context_copied", count=copied.included), title=t("hub.copied_title"))
+        return copied
+
     def export_memories(self) -> Path | None:
         """Export chosen memories as a "[date] - memory" .md file. Never overwrites; warns about Personal."""
         if not self.require_action("browse"):

@@ -47,6 +47,16 @@ HEADERS = {
     "en": "Below are memories the user approved in BIO CE. Use them as reference only. ({date})",
 }
 SPACE_LINES = {"ko": "[{name}]", "en": "[{name}]"}
+# General and Personal as the screen names them in each language (the app's ``space.general``/``space.personal``).
+BUILT_IN_NAMES = {"ko": {"general": "일반", "personal": "개인"}, "en": {"general": "General", "personal": "Personal"}}
+
+
+def space_name(space: Space, language: str) -> str:
+    if space.is_general:
+        return BUILT_IN_NAMES[language]["general"]
+    if space.is_personal:
+        return BUILT_IN_NAMES[language]["personal"]
+    return space.display_name
 CUT_MARKS = {"ko": "…(뒷부분 생략, 앱에서 확인)", "en": "… (the rest is left out; see it in the app)"}
 # Where a sentence ends: after . ! ? (or their full-width forms) and before a space or the end of the text.
 _SENTENCE_END = re.compile(r"[.!?。！？](?=\s|$)")
@@ -143,7 +153,7 @@ def build_copy_text(store: SQLiteMemoryStore, spaces: Iterable[Space], *, budget
             lines.append(line)
         candidates.append(lines)
 
-    space_lines = [SPACE_LINES[language].format(name=space.display_name) for space in spaces]
+    space_lines = [SPACE_LINES[language].format(name=space_name(space, language)) for space in spaces]
     used = len(header)
     chosen: list[list[str]] = [[] for _ in spaces]
     left_out = too_long

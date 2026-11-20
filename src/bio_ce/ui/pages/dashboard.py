@@ -72,6 +72,10 @@ class DashboardPage(Page):
                                     command=lambda: app.show_page("import"), tooltip=t("hub.import_tip"))
         self.import_button.pack(side="right", padx=(0, theme.px(SPACE_S)))
         app.gate(self.import_button, "create")
+        self.copy_context_button = Button(self.actions, theme, t("hub.copy_context"), variant="subtle",
+                                          command=app.copy_context, tooltip=t("hub.copy_context_tip"))
+        self.copy_context_button.pack(side="right", padx=(0, theme.px(SPACE_S)))
+        app.gate(self.copy_context_button, "browse")
 
         self.scroll = ScrollFrame(self, theme)
         self.scroll.pack(fill="both", expand=True)

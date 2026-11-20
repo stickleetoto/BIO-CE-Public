@@ -509,6 +509,139 @@ class ExportDialog(Dialog):
         return self.result  # type: ignore[return-value]
 
 
+class ContextCopyDialog(Dialog):
+    """"Copy my context" (design R2 §8.1): spaces, a length, the text exactly as it will be copied, and what was left
+    out. ``build(spaces, budget)`` returns a ``context_copy.CopyText``; it is called again at Copy, so the secret
+    check runs once more just before the text leaves. Personal is never ticked at first and says where it goes each
+    time it is ticked. The result is the ``CopyText`` that was copied, or None."""
+
+    def __init__(self, parent: tk.Misc, theme: Theme, *, spaces: Sequence, current: str | None, build) -> None:
+        from bio_ce.context_copy import NORMAL, SHORT
+
+        super().__init__(parent, theme, t("dialog.copy.title"), resizable=True)
+        c = theme.colors
+        self.build = build
+        self.spaces = list(spaces)
+        self.budgets = {"short": SHORT, "normal": NORMAL, "all": None}
+        tk.Label(self.content, text=t("dialog.copy.title"), font=theme.font("title"), background=c.surface,
+                 foreground=c.text, anchor="w").pack(fill="x")
+        WrapLabel(self.content, t("dialog.copy.description"), font=theme.font("caption"),
+                  foreground=c.text_secondary).pack(fill="x")
+
+        def heading(master, text):
+            tk.Label(master, text=text, font=theme.font("body_strong"), background=c.surface,
+                     foreground=c.text, anchor="w").pack(fill="x", pady=(theme.px(SPACE_M), 0))
+
+        choices = tk.Frame(self.content, background=c.surface)
+        choices.pack(fill="x")
+        left = tk.Frame(choices, background=c.surface)
+        left.pack(side="left", fill="x", expand=True, anchor="n")
+        right = tk.Frame(choices, background=c.surface)
+        right.pack(side="left", fill="x", expand=True, anchor="n")
+        heading(left, t("dialog.copy.spaces"))
+        self.space_vars: dict[str, tk.BooleanVar] = {}
+        self.personal_box = None
+        first = current if any(space.space_id == current and not space.is_personal for space in self.spaces) \
+            else next((space.space_id for space in self.spaces if space.is_general), None)
+        for space in self.spaces:
+            variable = tk.BooleanVar(self, value=space.space_id == first)
+            box = tk.Checkbutton(left, text=space_label(space), variable=variable, font=theme.font("body"),
+                                 background=c.surface, foreground=c.text, activebackground=c.surface,
+                                 activeforeground=c.text, selectcolor=c.surface_alt, anchor="w",
+                                 highlightthickness=0, borderwidth=0)
+            box.pack(fill="x")
+            if space.is_personal:
+                self.personal_box = box
+            variable.trace_add("write", lambda *_: self.refresh())
+            self.space_vars[space.space_id] = variable
+        self.personal_warning = WrapLabel(left, t("dialog.copy.personal_warning"), font=theme.font("caption"),
+                                          foreground=c.warning)
+        heading(right, t("dialog.copy.amount"))
+        self.amount = tk.StringVar(master=self, value="normal")
+        for key in ("short", "normal", "all"):
+            tk.Radiobutton(right, text=t(f"dialog.copy.{key}"), value=key, variable=self.amount,
+                           command=self.refresh, font=theme.font("body"), background=c.surface, foreground=c.text,
+                           activebackground=c.surface, activeforeground=c.text, selectcolor=c.surface_alt,
+                           anchor="w", highlightthickness=0, borderwidth=0).pack(fill="x")
+        heading(self.content, t("dialog.copy.preview"))
+        self.view = TextArea(self.content, theme, readonly=True, font="body", height=10)
+        self.view.configure(highlightthickness=1, highlightbackground=c.border)
+        self.view.text.configure(padx=theme.px(SPACE_M), pady=theme.px(SPACE_S))
+        self.view.pack(fill="both", expand=True, pady=(theme.px(SPACE_XS), 0))
+        self.summary = tk.Label(self.content, text="", font=theme.font("caption_strong"), background=c.surface,
+                                foreground=c.text, anchor="w", justify="left")
+        self.summary.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+        self.left_out = WrapLabel(self.content, "", font=theme.font("caption"), foreground=c.text_secondary)
+        self.left_out.pack(fill="x")
+        WrapLabel(self.content, t("dialog.copy.clipboard_note"), font=theme.font("caption"),
+                  foreground=c.text_muted).pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+        self.copy_button = self.add_button(t("dialog.copy.button"), self._copy, variant="primary")
+        self.add_button(t("common.close"), lambda: self.finish(None))
+        self.shown = None
+        self.result = None
+        self.refresh()
+
+    def chosen(self) -> list:
+        return [space for space in self.spaces if self.space_vars[space.space_id].get()]
+
+    def budget(self) -> int | None:
+        return self.budgets[self.amount.get()]
+
+    def refresh(self) -> None:
+        if self.personal_box is not None:
+            if self.space_vars["personal"].get():
+                self.personal_warning.pack(fill="x", after=self.personal_box)
+            else:
+                self.personal_warning.pack_forget()
+        spaces = self.chosen()
+        self.shown = None
+        if not spaces:
+            self.view.set("")
+            self.summary.configure(text=t("dialog.copy.choose_first"))
+            self.left_out.configure(text="")
+            self.copy_button.set_enabled(False)
+            return
+        try:
+            self.shown = self.build(spaces, self.budget())
+        except Exception:  # noqa: BLE001 - shown in the dialog
+            self.view.set("")
+            self.summary.configure(text=t("dialog.copy.read_failed"))
+            self.left_out.configure(text="")
+            self.copy_button.set_enabled(False)
+            return
+        shown = self.shown
+        self.view.set(shown.text)
+        self.summary.configure(text=t("dialog.copy.summary", count=shown.included, chars=f"{len(shown.text):,}")
+                               if shown.included else t("dialog.copy.nothing"))
+        notes = []
+        if shown.left_out:
+            notes.append(t("dialog.copy.left_out", count=shown.left_out))
+        if shown.left_out_secret:
+            notes.append(t("dialog.copy.left_out_secret", count=shown.left_out_secret))
+        if shown.cut:
+            notes.append(t("dialog.copy.cut", count=shown.cut))
+        self.left_out.configure(text=" · ".join(notes))
+        self.copy_button.set_enabled(bool(shown.included))
+
+    def _copy(self) -> None:
+        spaces = self.chosen()
+        if not spaces:
+            return
+        try:
+            text = self.build(spaces, self.budget())  # once more: a memory changed or got a secret meanwhile
+        except Exception:  # noqa: BLE001 - shown in the dialog
+            self.summary.configure(text=t("dialog.copy.read_failed"))
+            return
+        if not text.included:
+            self.refresh()
+            return
+        self.finish(text)
+
+    def ask(self):
+        self.present(size=(self.theme.px(640), self.theme.px(680)))
+        return self.result
+
+
 class ChoiceDialog(Dialog):
     """Pick one of a few options (for example the space to move memories to). Returns its key or None."""
 

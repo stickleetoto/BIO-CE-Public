@@ -89,6 +89,10 @@ class HubPage(Page):
         self.export_button = Button(toolbar, theme, t("hub.export"), variant="secondary",
                                     command=app.export_memories, tooltip=t("hub.export_tip"))
         self.export_button.pack(side="right", padx=(theme.px(SPACE_S), 0))
+        self.copy_context_button = Button(toolbar, theme, t("hub.copy_context"), variant="secondary",
+                                          command=app.copy_context, tooltip=t("hub.copy_context_tip"))
+        self.copy_context_button.pack(side="right", padx=(theme.px(SPACE_S), 0))
+        app.gate(self.copy_context_button, "browse")
         self.import_button = Button(toolbar, theme, t("hub.import"), variant="secondary",
                                     command=lambda: app.show_page("import"), tooltip=t("hub.import_tip"))
         self.import_button.pack(side="right", padx=(theme.px(SPACE_S), 0))

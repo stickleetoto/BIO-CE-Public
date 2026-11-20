@@ -390,6 +390,11 @@ class DesktopMemoryService:
         from bio_ce.exporter import build_export
         return build_export(self._store, spaces, options, personal_allowed=personal_allowed)
 
+    def copy_text(self, spaces, *, budget: int | None, language: str):
+        """The text of "Copy my context" (design R2 §8.1); reading only."""
+        from bio_ce.context_copy import build_copy_text
+        return build_copy_text(self._store, spaces, budget=budget, language=language)
+
     def curation(self, control: ControlStore, spaces) -> "CurationService":
         """Sorting suggestions for the inbox (v0.4.3 C) over this app's writable connection."""
         from bio_ce.curation import CurationService
