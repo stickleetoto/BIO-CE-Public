@@ -600,7 +600,7 @@ class SettingsPage(Page):
         for column, key in enumerate(columns):
             tk.Label(self.measure_table, text=t(f"settings.measure.{key}"), font=theme.font("caption_strong"),
                      background=c.surface, foreground=c.text_secondary, anchor="w").grid(
-                row=0, column=column, sticky="w", padx=(0, theme.px(SPACE_M)))
+                row=0, column=column, sticky="w", padx=(0, theme.px(SPACE_S)))
         for row, week in enumerate(self.measure_rows, start=1):
             rate = "—" if week.approval_rate is None else f"{week.approval_rate:.0%}"
             values = (week.start[5:], week.approved, week.rejected, week.expired, rate, week.waiting,
@@ -608,7 +608,7 @@ class SettingsPage(Page):
             for column, value in enumerate(values):
                 tk.Label(self.measure_table, text=str(value), font=theme.font("caption"), background=c.surface,
                          foreground=c.text, anchor="w").grid(row=row, column=column, sticky="w",
-                                                             padx=(0, theme.px(SPACE_M)))
+                                                             padx=(0, theme.px(SPACE_S)))
         return self.measure_rows
 
     def copy_measurements(self) -> str:

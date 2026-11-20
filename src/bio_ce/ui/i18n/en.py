@@ -894,9 +894,10 @@ STRINGS: dict[str, object] = {
     "settings.privacy.local_text": "Memories live in a SQLite file in your Windows user profile. BIO CE does not "
                                    "upload or sync them.",
     "settings.privacy.no_recording": "Nothing is recorded behind your back",
-    "settings.privacy.no_recording_text": "BIO CE never records conversations. AI hosts can save memories only after "
-                                          "you turn on Auto memory, and BIO CE refuses secrets and content taken from "
-                                          "documents.",
+    "settings.privacy.no_recording_text": "BIO CE never copies your conversations. It reads an AI host's "
+                                          "conversation files only if you turn on Capture for it, and what it finds "
+                                          "waits for your approval. AI hosts can save memories only after you turn on "
+                                          "Auto memory, and BIO CE refuses secrets and content taken from documents.",
     "settings.privacy.control": "You control AI access",
     "settings.privacy.control_text": "Hosts are read only unless you turn on Auto memory. Pause or disconnect any host "
                                      "on the Connections page; uncertain changes and every retraction wait for your "
@@ -1020,9 +1021,10 @@ STRINGS: dict[str, object] = {
     "dialog.welcome.local_text": "Memories you save are stored in a local SQLite file in your Windows user profile. "
                                  "Nothing is uploaded.",
     "dialog.welcome.allow": "Only what you allow",
-    "dialog.welcome.allow_text": "BIO CE never records conversations. A memory is stored when you select Save, or "
+    "dialog.welcome.allow_text": "BIO CE never copies your conversations. A memory is stored when you select Save, "
                                  "when you turn on Auto memory for an AI host and it saves a lasting fact under BIO "
-                                 "CE's rules.",
+                                 "CE's rules, or when you approve a candidate that Capture (off until you turn it on) "
+                                 "found in what you typed.",
     "dialog.welcome.read_only": "AI access is read only by default",
     "dialog.welcome.read_only_text": "A connected AI host can search and read your memories. It can save or update "
                                      "them only after you turn on Auto memory for it, and it can never retract one "
@@ -1096,13 +1098,13 @@ STRINGS: dict[str, object] = {
     "settings.measure.description": "Weekly counts of what happened to candidates found in conversations. Only numbers are kept, on this PC.",
     "settings.measure.copy": "Copy measurements",
     "settings.measure.copied": "Copied the measurements to the clipboard.",
-    "settings.measure.week": "Week (Monday)",
+    "settings.measure.week": "Week of",
     "settings.measure.approved": "Approved",
     "settings.measure.rejected": "Rejected",
     "settings.measure.expired": "Expired",
-    "settings.measure.rate": "Approval rate",
+    "settings.measure.rate": "Rate",
     "settings.measure.waiting": "Waiting",
-    "settings.measure.copies": "Copies · pastes",
+    "settings.measure.copies": "Copy · paste",
     "capture.row": "Capture",
     "capture.state.off": "Off",
     "capture.state.on": {"one": "On · {count} candidate waiting", "other": "On · {count} candidates waiting"},
@@ -1360,8 +1362,9 @@ STRINGS: dict[str, object] = {
     "dashboard.empty_add": "Add your first memory",
     "dashboard.hosts": "AI hosts",
     "dashboard.manage": "Manage",
-    "dashboard.privacy": "BIO CE never records conversations. Memories are saved when you select Save or when a host "
-                         "you gave Auto memory saves a lasting fact, and they stay on this PC.",
+    "dashboard.privacy": "BIO CE never copies your conversations. Memories are saved when you select Save, when a host "
+                         "you gave Auto memory saves a lasting fact, or when you approve what Capture found, and they "
+                         "stay on this PC.",
     "dashboard.host.unavailable": "Unavailable",
     "dashboard.host.not_installed": "Not installed",
     "dashboard.host.legacy": "Connected (v0.2)",

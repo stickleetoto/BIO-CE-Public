@@ -843,8 +843,10 @@ STRINGS: dict[str, object] = {
     "settings.privacy.local_text": "기억은 Windows 사용자 프로필 안의 SQLite 파일에 있습니다. BIO CE는 기억을 "
                                    "업로드하거나 동기화하지 않습니다.",
     "settings.privacy.no_recording": "몰래 기록하는 것 없음",
-    "settings.privacy.no_recording_text": "BIO CE는 대화를 기록하지 않습니다. AI 도구는 자동 기억을 켠 뒤에만 기억을 "
-                                          "저장할 수 있으며, BIO CE는 비밀 정보와 문서에서 가져온 내용을 거부합니다.",
+    "settings.privacy.no_recording_text": "BIO CE는 대화를 기록하지 않습니다. 대화 수집을 켠 AI 도구의 대화 파일만 "
+                                          "읽고, 찾은 후보는 내가 승인할 때까지 기다립니다. AI 도구는 자동 기억을 켠 "
+                                          "뒤에만 기억을 저장할 수 있으며, BIO CE는 비밀 정보와 문서에서 가져온 내용을 "
+                                          "거부합니다.",
     "settings.privacy.control": "AI 접근은 사용자가 정함",
     "settings.privacy.control_text": "자동 기억을 켜지 않으면 AI 도구는 읽기 전용입니다. 연결 화면에서 어느 AI 도구든 "
                                      "일시 중지하거나 연결을 끊을 수 있습니다. 확실하지 않은 변경과 모든 철회 요청은 "
@@ -967,8 +969,9 @@ STRINGS: dict[str, object] = {
     "dialog.welcome.local_text": "저장한 기억은 Windows 사용자 프로필 안의 로컬 SQLite 파일에 저장됩니다. 아무것도 "
                                  "업로드되지 않습니다.",
     "dialog.welcome.allow": "허용한 것만",
-    "dialog.welcome.allow_text": "BIO CE는 대화를 기록하지 않습니다. 기억은 ‘저장’을 누를 때, 또는 AI 도구에 자동 "
-                                 "기억을 켜서 그 AI 도구가 BIO CE의 규칙에 따라 오래 갈 사실을 저장할 때 저장됩니다.",
+    "dialog.welcome.allow_text": "BIO CE는 대화를 기록하지 않습니다. 기억은 ‘저장’을 누를 때, AI 도구에 자동 "
+                                 "기억을 켜서 그 AI 도구가 BIO CE의 규칙에 따라 오래 갈 사실을 저장할 때, 또는 대화 "
+                                 "수집(켜기 전에는 꺼짐)이 내가 친 글에서 찾은 후보를 내가 승인할 때 저장됩니다.",
     "dialog.welcome.read_only": "AI 접근은 기본이 읽기 전용",
     "dialog.welcome.read_only_text": "연결된 AI 도구는 기억을 검색하고 읽을 수 있습니다. 기억을 저장하거나 고치는 것은 "
                                      "그 AI 도구에 자동 기억을 켠 뒤에만 할 수 있고, 사용자 없이 기억을 철회할 수는 "
@@ -1046,7 +1049,7 @@ STRINGS: dict[str, object] = {
     "settings.measure.expired": "만료",
     "settings.measure.rate": "승인율",
     "settings.measure.waiting": "대기",
-    "settings.measure.copies": "맥락 복사 · 붙여넣기",
+    "settings.measure.copies": "복사 · 붙여넣기",
     "capture.row": "대화 수집",
     "capture.state.off": "꺼짐",
     "capture.state.on": {"one": "켜짐 · 대기 후보 {count}개", "other": "켜짐 · 대기 후보 {count}개"},
@@ -1285,8 +1288,8 @@ STRINGS: dict[str, object] = {
     "dashboard.empty_add": "첫 기억 추가",
     "dashboard.hosts": "AI 도구",
     "dashboard.manage": "관리",
-    "dashboard.privacy": "BIO CE는 대화를 기록하지 않습니다. 기억은 저장을 누르거나, 자동 기억을 허락한 AI 도구가 오래 "
-                         "둘 사실을 저장할 때만 저장되며, 이 PC에만 남습니다.",
+    "dashboard.privacy": "BIO CE는 대화를 기록하지 않습니다. 기억은 저장을 누르거나, 자동 기억을 허락한 AI 도구가 "
+                         "오래 둘 사실을 저장하거나, 대화 수집이 찾은 후보를 승인할 때만 저장되며, 이 PC에만 남습니다.",
     "dashboard.host.unavailable": "확인할 수 없음",
     "dashboard.host.not_installed": "설치 안 됨",
     "dashboard.host.legacy": "연결됨(v0.2)",
