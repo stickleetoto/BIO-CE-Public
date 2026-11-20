@@ -126,6 +126,34 @@ class StopHookOutputTests(StopDecisionTests):
         self.assertIn("Do not save one-off tasks, tool output, or file contents", STOP_INSTRUCTION)
         self.assertIn("stop without mentioning memory", STOP_INSTRUCTION)
 
+    def test_while_the_host_is_already_continuing_the_hook_passes_at_once(self):
+        """Owner 2026-11-20: stop_hook_active passes straight through (no loop): the control file is not even
+        opened, nothing is counted or timed, and nothing is printed."""
+        payload = {"session_id": "sess-active", "stop_hook_active": True}
+        with patch("bio_ce.host_hooks.ControlStore", side_effect=AssertionError("opened the control file")), \
+                patch.dict("os.environ", ON):
+            for _ in range(20):
+                out = io.StringIO()
+                self.assertEqual(run_hook(self.request(), io.StringIO(json.dumps(payload)), out), 0)
+                self.assertEqual(out.getvalue(), "")
+                self.assertFalse(stop_decision(self.request(), payload, env=ON, now=T0))
+        self.assertFalse((self.database.parent / "runtime" / "extract").exists(), "nothing counted or timed")
+
+    def test_the_spike_times_itself_apart_for_asked_and_passed_stops(self):
+        payload = {"session_id": "sess-timing", "stop_hook_active": False}
+        for _ in range(8):
+            self.run_stop(payload)
+        timing = json.loads((self.database.parent / "runtime" / "extract" / "timing.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(timing), {"asked", "passed"})
+        self.assertEqual((timing["asked"]["count"], timing["passed"]["count"]), (1, 7))
+        for row in timing.values():
+            self.assertEqual(set(row), {"count", "ms_total", "ms_max"})
+            self.assertGreaterEqual(row["ms_total"], row["ms_max"])
+        with patch.dict("os.environ", {STOP_EXTRACT_ENV: ""}):  # the spike off: nothing is timed
+            run_hook(self.request(), io.StringIO(json.dumps(payload)), io.StringIO())
+        again = json.loads((self.database.parent / "runtime" / "extract" / "timing.json").read_text(encoding="utf-8"))
+        self.assertEqual(again, timing)
+
     def test_bad_input_never_fails_the_hook(self):
         out = io.StringIO()
         self.assertEqual(run_hook(self.request(), io.StringIO("{not json"), out), 0)

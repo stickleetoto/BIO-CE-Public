@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 from typing import Any, Mapping, TextIO
 
 from bio_ce.control_store import (
@@ -89,8 +90,13 @@ class HookRequest:
 def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
     """Entry point for ``BIO-CE-MCP.exe hook ...``. Always exits 0."""
     if request.event == STOP:
+        started = time.perf_counter()
         try:
-            ask = stop_decision(request, _read_payload(stdin), env=os.environ)
+            payload = _read_payload(stdin)
+            ask = stop_decision(request, payload, env=os.environ)
+            if os.environ.get(STOP_EXTRACT_ENV) == "1" and request.host == "claude" \
+                    and payload.get("stop_hook_active") is not True:
+                record_stop_timing(request.database, ask, (time.perf_counter() - started) * 1000)
         except Exception:  # never break the host session because of BIO CE
             return 0
         if ask:
@@ -151,6 +157,28 @@ def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapp
     temporary.write_text(json.dumps({"stops": stops, "since": since.isoformat()}), encoding="utf-8")
     os.replace(temporary, state)
     return ask
+
+
+def record_stop_timing(database: Path, asked: bool, milliseconds: float) -> None:
+    """The spike's cost in time (design R2 §5.6/§5.7): how long the Stop hook took inside BIO CE, apart for the
+    stops that asked and those that passed. Counts, totals, and maxima only, in ``runtime/extract/timing.json``;
+    the process start is not included (the comparison tool adds it). Never conversation text."""
+    path = database.parent / "runtime" / "extract" / "timing.json"
+    key = "asked" if asked else "passed"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    row = data.get(key) if isinstance(data.get(key), dict) else {}
+    count, total, most = int(row.get("count", 0)), float(row.get("ms_total", 0.0)), float(row.get("ms_max", 0.0))
+    data[key] = {"count": count + 1, "ms_total": round(total + milliseconds, 3),
+                 "ms_max": round(max(most, milliseconds), 3)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.tmp")
+    temporary.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
