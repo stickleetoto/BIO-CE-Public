@@ -85,28 +85,24 @@ def kept_originals(store: SQLiteMemoryStore, scope: MemoryScope, memory_ids: lis
 
 def _kept_chain(store: SQLiteMemoryStore, scope: MemoryScope, queue: list[tuple[MemoryScope, str]], *,
                 found: list[str] | None = None) -> list[str]:
-    aside = kept_scope(scope)
+    # Kept items are found by id in whichever space's kept area holds them (v0.4.5 V4): when a memory moves to
+    # another space, what was kept for it stays in the kept area of the space it was made in.
     found = [] if found is None else found
-    for kept_id in found:
-        queue.append((aside, kept_id))
+    places = store.kept_locations(found)
+    queue.extend((places[kept_id], kept_id) for kept_id in found if kept_id in places)
     while queue:
         where, memory_id = queue.pop()
         try:
             current = store.read(where, memory_id)
         except MemoryNotFoundError:
             continue
-        for kept_id in _kept_in(dict(current.source.metadata)):
-            if kept_id not in found:
-                found.append(kept_id)
-                queue.append((aside, kept_id))
-    present = []
-    for memory_id in found:
-        try:
-            store.read(aside, memory_id)
-            present.append(memory_id)
-        except MemoryNotFoundError:
-            continue  # already gone (an undone import, or an earlier delete)
-    return sorted(present)
+        new = [kept_id for kept_id in _kept_in(dict(current.source.metadata)) if kept_id not in found]
+        if new:
+            found.extend(new)
+            located = store.kept_locations(new)
+            places.update(located)
+            queue.extend((located[kept_id], kept_id) for kept_id in new if kept_id in located)
+    return sorted(memory_id for memory_id in found if memory_id in places)  # the others are gone already
 
 
 def still_kept_for_others(store: SQLiteMemoryStore, candidates: list[str] | tuple[str, ...], *,
@@ -144,11 +140,17 @@ def erase_kept_for(store: SQLiteMemoryStore, control: ControlStore, scope: Memor
                    host: str = DESKTOP_HOST, connection_id: str | None = None,
                    leaving: list[str] | tuple[str, ...] = ()) -> int:
     """Discard ``kept`` (from :func:`kept_originals`) after their result (``leaving``) was deleted; returns how many.
-    An item another memory still keeps stays (:func:`still_kept_for_others`)."""
+    An item another memory still keeps stays (:func:`still_kept_for_others`). Each is discarded in the kept area
+    that holds it, which is another space's when the memory was moved (v0.4.5 V4)."""
     if not kept:
         return 0
-    return discard_inbox_items(store, control, kept_scope(scope), kept, host=host,
-                               connection_id=connection_id, leaving=leaving).deleted
+    places = store.kept_locations(kept)
+    by_place: dict[MemoryScope, list[str]] = {}
+    for memory_id in kept:
+        by_place.setdefault(places.get(memory_id, kept_scope(scope)), []).append(memory_id)
+    return sum(discard_inbox_items(store, control, where, ids, host=host, connection_id=connection_id,
+                                   leaving=leaving).deleted
+               for where, ids in sorted(by_place.items(), key=lambda item: (item[0].project, item[0].namespace)))
 
 
 def discard_inbox_items(store: SQLiteMemoryStore, control: ControlStore, scope: MemoryScope,

@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import uuid
-from typing import Iterator, Sequence
+from typing import Iterable, Iterator, Sequence
 from urllib.parse import quote
 
 from bio_ce.core.models import (
@@ -642,6 +642,21 @@ class SQLiteMemoryStore:
                     found.add(str(memory_id))
             except (ValueError, AttributeError):
                 continue
+        return found
+
+    def kept_locations(self, memory_ids: Iterable[str]) -> dict[str, MemoryScope]:
+        """Where each of ``memory_ids`` is kept, for those in some space's kept area ("<space>.inbox.kept"); the
+        others are left out. Kept items stay in the space they were kept in when their memory moves (v0.4.5 V4)."""
+        ids = sorted({str(memory_id) for memory_id in memory_ids})
+        found: dict[str, MemoryScope] = {}
+        with self._read_transaction():
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                rows = self._connection.execute(
+                    f"SELECT memory_id, project, namespace FROM memories WHERE memory_id IN "
+                    f"({', '.join('?' for _ in chunk)}) AND namespace LIKE ? AND current_revision_id IS NOT NULL",
+                    (*chunk, "%" + INBOX_SUFFIX + KEPT_SUFFIX)).fetchall()
+                found.update({str(row[0]): MemoryScope(str(row[1]), str(row[2])) for row in rows})
         return found
 
     def kept_claims(self) -> dict[str, dict]:

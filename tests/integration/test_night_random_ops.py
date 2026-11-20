@@ -79,14 +79,14 @@ class Model:
 
     def chain(self, memory_id: str, space: str) -> set[str]:
         """What a delete of ``memory_id`` in ``space`` takes with it: the kept items it was made from, transitively,
-        as far as they are in that space's kept area. The app looks only there (``inbox.kept_originals``), so the
-        kept items of a memory moved to another space since stay behind: see ``orphans``."""
+        in whichever space's kept area they are. Since v0.4.5 (V4) the app finds them by id there too, so the kept
+        items of a memory moved to another space go with it (before, they stayed behind: see ``orphans``)."""
         found: set[str] = set()
         queue = [memory_id]
         while queue:
             for kept in self.kept_by.get(queue.pop(), set()):
                 entry = self.entries.get(kept)
-                if kept not in found and entry is not None and entry.stage == KEPT and entry.space == space:
+                if kept not in found and entry is not None and entry.stage == KEPT:
                     found.add(kept)
                     queue.append(kept)
         return found
@@ -572,11 +572,10 @@ class RandomOps:
             self.notes.append(text)
 
     def left_behind(self, mid: str, space: str, what: str) -> None:
-        """Known gap (found by this test, 2026-11-19; see test_kept_items_of_a_moved_memory_go_with_its_delete):
-        the kept items of a memory moved to another space since stay in their old kept area when it is deleted."""
-        orphans = self.model.orphans(mid, space)
-        if orphans:
-            self.orphaned[what] = self.orphaned.get(what, 0) + len(orphans)
+        """Was a known gap (found by this test, 2026-11-19): the kept items of a memory moved to another space
+        stayed in their old kept area when it was deleted. Fixed in v0.4.5 (V4): ``chain`` now takes them too, and
+        the run's comparison fails if one is left, so there is nothing to count here any more."""
+        return None
 
     def retire(self, mid: str, *, retracted: bool = False) -> None:
         entry = self.model.entries.pop(mid)
@@ -770,7 +769,7 @@ class NightFoundReproTests(unittest.TestCase):
     # inbox item and then moved to another space keeps its original in the old space's kept area. Deleting or
     # forgetting it in the new space looks only in the new space's kept area (inbox.kept_originals), so the kept
     # original, with the same text, stays in the file for good (no list shows it, no expiry removes it).
-    @unittest.expectedFailure
+    # Fixed in v0.4.5 (V4, inbox._kept_chain finds kept items by id in any space's kept area): a passing test now.
     def test_kept_items_of_a_moved_memory_go_with_its_delete(self):
         alpha = self.control.create_space("Alpha")
         self.service.use_space(self.general.curated)
