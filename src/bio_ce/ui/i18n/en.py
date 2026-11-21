@@ -1208,6 +1208,8 @@ STRINGS: dict[str, object] = {
     "capture.preview.noise": "Noise",
     "capture.preview.marked": "Marked {marked} of {total}",
     "capture.section": {"one": "Found in conversations · {count}", "other": "Found in conversations · {count}"},
+    "capture.preparing": "Preparing the candidate cards…",
+    "capture.prepare_failed": "The candidate cards couldn't be prepared. Open this tab again to try again.",
     "capture.title": "Found in a conversation",
     "capture.waiting.exists": "Marking it as already there.",
     "capture.waiting.update": "Updating the memory.",

@@ -56,6 +56,8 @@ class CaptureTextLeakTests(unittest.TestCase):
         self.app.open_check("capture")  # D-110: a chip of "To check" (was the Suggestions tab)
         for _ in range(5):
             self.root.update()
+        self.app.tasks.wait(10)  # dev7: the cards are prepared off the Tk thread
+        self.root.update()
         view = self.app.memories.suggestions
         self.assertEqual(len(view.capture_cards), 3, "positive control: all three cards are drawn")
         for card in view.capture_cards.values():

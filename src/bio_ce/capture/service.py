@@ -184,6 +184,27 @@ class CaptureService:
             raise CaptureError("This candidate's space is gone.")
         return card_view(self.store, space, candidate.title, candidate.content)
 
+    def views_apart(self, groups) -> list[tuple[CaptureCandidate, list[CaptureCandidate], object]]:
+        """``view`` for each group's lead (``group``), for a worker thread (dev7, owner 2026-11-21): over a
+        read-only store of its own on the same file, so this service's connection (the UI's) is never used from
+        another thread. A lead whose space is gone or whose view fails is left out. Returns (lead, others, view)."""
+        from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+        store = SQLiteMemoryStore(self.store.path, read_only=True)
+        try:
+            views = []
+            for lead, others in groups:
+                space = self.spaces.get(lead.space_id)
+                if space is None:
+                    continue  # as ``view`` refuses it
+                try:
+                    views.append((lead, others, card_view(store, space, lead.title, lead.content)))
+                except Exception:  # noqa: BLE001 - a card that can't be drawn is left out; the rest still show
+                    continue
+            return views
+        finally:
+            store.close()
+
     # Decide ----------------------------------------------------------------------------------------------------
 
     def _pending(self, candidate_id: int) -> CaptureCandidate:

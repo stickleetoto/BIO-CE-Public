@@ -64,6 +64,8 @@ class CaptureGroupedTests(unittest.TestCase):
     def open_tab(self):
         self.app.open_check("capture")  # D-110: a chip of "To check" (was the Suggestions tab)
         self.root.update()
+        self.app.tasks.wait(10)  # dev7: the cards are prepared off the Tk thread
+        self.root.update()
         return self.app.memories.suggestions
 
     def test_the_same_topic_is_one_card_led_by_the_most_detailed(self):

@@ -1147,6 +1147,8 @@ STRINGS: dict[str, object] = {
     "capture.preview.noise": "소음",
     "capture.preview.marked": "표시 {marked} / 전체 {total}",
     "capture.section": {"one": "대화에서 찾음 · {count}개", "other": "대화에서 찾음 · {count}개"},
+    "capture.preparing": "후보 카드를 준비하는 중…",
+    "capture.prepare_failed": "후보 카드를 준비하지 못했습니다. 이 탭을 다시 열어 다시 해 보세요.",
     "capture.title": "대화에서 찾은 후보",
     "capture.waiting.exists": "이미 있는 기억으로 표시합니다.",
     "capture.waiting.update": "기억을 고칩니다.",
