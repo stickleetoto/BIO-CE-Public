@@ -20,6 +20,39 @@ connected before keeps its settings until **Switch to automatic**. It can be tur
 | `bio_memory_update` description | Change types | Also when to call it, Curated behavior, deleting never automatic |
 | Memory skill | v3 | v4: the Curated text adds when to save and what happens |
 | Still asked every time | Retractions, conversation-capture candidates, guesses | Unchanged; Personal only when the user asks; Stop-hook saving request stays an experiment, off |
+| `bio_memory_create` / `bio_memory_update` input | As above | New optional `model` (up to 128 characters): the model's own name, kept as a note. Calls without it work as before |
+| `bio_memory_read` output | The revision's fields | Added: `author` (this revision) and `created_by` (the first revision). Every earlier field stays |
+| `bio_memory_history` output | Each revision's fields | Added: `author` on each revision |
+| `bio_memory_search` output | Unchanged | Unchanged fields; the author is inside each result's `source.metadata.author` (measured: 190 bytes more per result an AI connection wrote, with clientInfo and `model`; no top-level field, so it isn't sent twice) |
+
+### Revision authors (v0.4.5)
+
+Every revision written by this version records who wrote its text, in its source metadata under `author`, next to
+the source fields earlier versions wrote (nothing in the schema changes; v0.4.4 reads the files as before):
+
+| `kind` | When |
+|---|---|
+| `ai` | An AI connection wrote it through MCP. `host` is the tool BIO CE made the connection for (`claude` = Claude Code, `codex`, `claude_desktop`, `chatgpt`). Also kept as notes: `client` (the MCP client's clientInfo name and version, as sent), `client_matches`, and `model_reported` (the `model` argument) |
+| `user_app` | The user wrote or rewrote the text in the BIO CE app |
+| `import` | Read from an export file; the file's origin stays in `import_source` |
+| `capture` | Found in a conversation file by a capture rule; the tool stays in `host` |
+| `revert` | An undo that put an earlier revision's text back; `reverted_to` names that revision, which keeps its own author |
+| `unknown` | No author recorded: every revision written before this version, and an item without an author that is moved or approved |
+
+- A text that goes through the inbox, the review queue, a suggestion, or a capture card keeps its author; who moved
+  or approved it is `handled_by`, and an inbox item's source is kept as `origin`. A text the user rewrote on the way
+  is `user_app`.
+- Old revisions are never rewritten. An old `user-entered` source is not turned into `user_app`, and an old `host`
+  is not turned into an AI author: both read as `unknown`.
+- clientInfo is compared with the connection's tool without case, spaces, hyphens, underscores, or other punctuation
+  (`Codex-MCP Client` = `codexmcpclient`), by the words `claudecode` (Claude Code), `codex`, `claudeai` or
+  `claudedesktop` (Claude desktop app), `chatgpt` or `openai`. A name that doesn't match is recorded
+  (`client_matches: false`, and `client_mismatch` in the activity log), never refused. The names real clients send
+  were not checked against the installed tools for this build.
+- **Trust.** The author's tool is what BIO CE set when it made the connection, which is more reliable than a model's
+  own report, but it is not proof of identity: another program on this PC that has a connection's settings can write
+  as that connection. clientInfo and `model` are what the client and the model say about themselves; recording and
+  comparing them does not remove that limit.
 
 ## How it works
 
@@ -63,10 +96,10 @@ flowchart LR
 | Tool | Mode needed | Notes |
 |---|---|---|
 | `bio_memory_search` | Read only or Auto memory | Unchanged from v0.2 |
-| `bio_memory_read` | Read only or Auto memory | Unchanged from v0.2 |
-| `bio_memory_history` | Read only or Auto memory | Revisions of a current memory, oldest first |
-| `bio_memory_create` | Auto memory | `title`, `content`, `category`, `confidence`, `evidence`, `reason` |
-| `bio_memory_update` | Auto memory | Revision-checked (`expected_revision_id`); `change_type` = `correction`, `refinement`, or `conflict` |
+| `bio_memory_read` | Read only or Auto memory | Unchanged from v0.2; v0.4.5 adds `author` and `created_by` |
+| `bio_memory_history` | Read only or Auto memory | Revisions of a current memory, oldest first; v0.4.5 adds each one's `author` |
+| `bio_memory_create` | Auto memory | `title`, `content`, `category`, `confidence`, `evidence`, `reason`; optional `model` (v0.4.5) |
+| `bio_memory_update` | Auto memory | Revision-checked (`expected_revision_id`); `change_type` = `correction`, `refinement`, or `conflict`; optional `model` (v0.4.5) |
 | `bio_memory_retract` | Auto memory | Only files a request for the user; retraction is still not secure erasure |
 
 Categories: `preference`, `decision`, `project_goal`, `work_context`, `correction`, `recurring_fact`.

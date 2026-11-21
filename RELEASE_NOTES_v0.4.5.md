@@ -43,6 +43,11 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
   keeping, with the memories most like it. Buttons: **Already there · Update this memory · Save as new**. The most
   similar memory is shown open when it is close; the others are folded. Each choice waits 8 seconds with Undo.
 - A memory saved from a card records who judged it (you, or BIO CE's quick check).
+- **Who wrote it.** Each new revision records its author: the AI tool it was connected as (Codex, Claude Code, the
+  Claude app), you in the app, an import, conversation capture, or an undo (which names the version it put back).
+  The memory drawer says "Saved by Codex · changed by you in the app", and History names each version's author.
+  Memories from earlier versions say the author is unknown; BIO CE doesn't guess. AI tools see the author in
+  `bio_memory_read` and `bio_memory_history`, and may pass their model's name (kept as a note only).
 
 ## Changed
 
@@ -52,6 +57,8 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 
 ## Fixed
 
+- An item an AI tool saved to the inbox and you then kept as a memory was recorded as typed by you; it now keeps
+  the AI tool as its author, and you as who moved it.
 - A memory moved to another space no longer leaves its kept inbox item behind when it is deleted or forgotten (V4).
 - **Forget completely** of a deleted memory now says how many kept inbox items go with it (V5).
 - Experimental Stop hook only: hooks running side by side no longer lose or fail a count, and a failure can never

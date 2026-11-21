@@ -64,6 +64,10 @@
   session hooks off and on in v0.4.4 removes it.
 - **Copy my context** puts text on the clipboard. If Windows clipboard history is on, the text stays there too.
   Personal is never chosen at first; when you choose it, its memories go wherever you paste the text.
+- **Who wrote a memory is known from this version on.** Revisions written before read "author unknown"; BIO CE does
+  not guess their author from old source fields. An AI author is the tool BIO CE made the connection for; another
+  program on this PC that has that connection's settings could write under its name, and the client's own name and
+  the model's name are only notes. Changes made after going back to v0.4.4 read "author unknown" too.
 - **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by
   v0.4.4 contains the control file whole, so it can contain the text of candidates still waiting; decide or discard
   them before going back if that matters. Backups made by v0.4.5 contain no candidate.

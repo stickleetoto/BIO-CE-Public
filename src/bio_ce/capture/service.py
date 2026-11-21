@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 
+from bio_ce.authorship import VIA_CAPTURE, capture_author, handled, user_author, with_author
 from bio_ce.capture.judge import NEW, USER, Judgement, card_view
 from bio_ce.capture.match import EXISTS, UPDATE, quick_match
 from bio_ce.control_store import CAPTURE_SHOWN_R9_KEY, CaptureCandidate, ControlStore
@@ -250,6 +251,13 @@ class CaptureService:
         source = SourceProvenance(APPROVED_SOURCE_TYPE, source_ref, {
             "host": candidate.host, "session_id": candidate.session_id, "said_at": candidate.said_at or "",
             "quote": candidate.quote, "rule_id": candidate.rule_id, **judgement.provenance()})
+        # Work A: a capture rule found this text (the tool whose conversation it was stays in "host"); a text the user
+        # rewrote on the card is theirs (a candidate found without a title takes its title from the card, so only its
+        # text counts). The user is recorded as who approved it.
+        rewritten = content != candidate.content.strip() or bool(candidate.title.strip() and
+                                                                  title != candidate.title.strip())
+        source = with_author(source, user_author() if rewritten else capture_author(),
+                             handled_by=handled(VIA_CAPTURE))
         failed: Exception | None = None
         with self.control.held_write():
             if self.control.capture_candidate(candidate_id).status not in ("pending", "held"):

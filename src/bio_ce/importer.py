@@ -31,6 +31,7 @@ import time
 from typing import Any, Callable, Iterable, Sequence
 import unicodedata
 
+from bio_ce.authorship import AUTHOR, import_author
 from bio_ce.control_store import ControlStore
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.inbox import discard_inbox_items
@@ -794,6 +795,9 @@ def entry_source(item: PreviewItem, *, source: str, batch_id: str, imported_at: 
         "said_at": item.said_at, "said_at_precision": item.said_at_precision,
         "said_at_confirmed": item.said_at_confirmed, "section": item.section, "line_no": item.key,
         "sensitive": list(item.sensitive) or None,
+        # Work A: an entry read from an export file is written by the import, whatever tool made the file (the file's
+        # origin is ``import_source``). Review items made from it carry this author into their approval.
+        AUTHOR: import_author(),
     }
     return SourceProvenance(SOURCE_TYPE, f"import:{source}", {k: v for k, v in metadata.items() if v is not None})
 

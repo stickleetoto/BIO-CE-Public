@@ -33,10 +33,12 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Annotated, Any, Callable, TypeVar
 
 from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from bio_ce import display_version
+from bio_ce.authorship import author_of
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration
@@ -86,6 +88,9 @@ OptionalSpace = Annotated[str | None, Field(description=(
     "Optional BIO CE space: General, Personal, or a project space, by name. Omit it for General. A name BIO CE "
     "can't match to exactly one space also uses General, and the result says so. Pass 'Personal' only when the user "
     "asks about personal matters; nothing ever falls back to Personal."))]
+OptionalModel = Annotated[str | None, Field(max_length=128, description=(
+    "Optional. The name of the model writing this, as you know it. Kept as a note next to the revision; BIO CE "
+    "records the author as the AI tool this connection was made for, whatever is passed here."))]
 TOOL_NAMES = (
     "bio_memory_search",
     "bio_memory_read",
@@ -193,11 +198,11 @@ class _Access:
         if not grant.can_read:
             raise ToolError("BIO CE access is paused for this connection. The user can resume it in BIO CE.")
 
-    def writer(self, database: Path, scope: MemoryScope) -> AutoMemoryWriter:
+    def writer(self, database: Path, scope: MemoryScope, client: dict[str, Any] | None = None) -> AutoMemoryWriter:
         control = self.control
         if control is None:
             raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
-        return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id)
+        return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client)
 
 
 def create_mcp_server(
@@ -392,15 +397,16 @@ def create_mcp_server(
             raise ToolError("Memory storage is unavailable.") from None
 
     def guarded_write(name: str, action: Callable[[AutoMemoryWriter], dict[str, Any]], *, space: str | None,
-                      project: str | None, namespace: str | None) -> dict[str, Any]:
+                      project: str | None, namespace: str | None, ctx: Context | None = None) -> dict[str, Any]:
         with request_activity():
-            return _guarded_write(name, action, space, project, namespace)
+            return _guarded_write(name, action, space, project, namespace, _client_info(ctx))
 
     def _guarded_write(name: str, action: Callable[[AutoMemoryWriter], dict[str, Any]], space: str | None,
-                       project: str | None, namespace: str | None) -> dict[str, Any]:
+                       project: str | None, namespace: str | None,
+                       client: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             resolution = resolve(space, project, namespace, write=True)
-            writer = access.writer(database_path, _curated(resolution, scope))
+            writer = access.writer(database_path, _curated(resolution, scope), client)
             result = action(writer)
             return {**_space_fields(resolution, access), **result}
         except AccessDenied as exc:
@@ -470,15 +476,26 @@ def create_mcp_server(
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
-        """Read one memory (its current revision unless revision_id is given)."""
+        """Read one memory (its current revision unless revision_id is given).
+
+        ``author`` is who wrote this revision and ``created_by`` who wrote the first one: kind "ai" with the AI tool
+        BIO CE made the connection for, "user_app", "import", "capture", "revert", or "unknown" (written before BIO
+        CE recorded authors).
+        """
         called("bio_memory_read")
         resolution = guarded_read("bio_memory_read", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
         revision, stage = guarded_read("bio_memory_read", lambda: find(
             target, resolution, lambda where: store.read(where, memory_id, revision_id=revision_id)))
+        first = revision
+        if revision.revision_number > 1:
+            where = target if stage == "curated" else resolution.space.inbox
+            history = guarded_read("bio_memory_read", lambda: store.history(where, memory_id))
+            first = history[0] if history else revision
         if stage == "inbox":
             touch([memory_id])
-        return {**_revision_dict(revision), **_space_fields(resolution, access), **_stage(stage, access)}
+        return {**_revision_dict(revision), **_space_fields(resolution, access), **_stage(stage, access),
+                "author": author_of(revision), "created_by": author_of(first)}
 
     @server.tool()
     def bio_memory_history(
@@ -487,13 +504,14 @@ def create_mcp_server(
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
-        """List every revision of a current memory, oldest first, with its source."""
+        """List every revision of a current memory, oldest first, with its source and its author (as in
+        bio_memory_read)."""
         resolution = guarded_read("bio_memory_history", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
         revisions, stage = guarded_read("bio_memory_history", lambda: find(
             target, resolution, lambda where: store.history(where, memory_id)))
         return {"memory_id": memory_id, **_space_fields(resolution, access), **_stage(stage, access),
-                "revisions": [_revision_dict(revision) for revision in revisions]}
+                "revisions": [{**_revision_dict(revision), "author": author_of(revision)} for revision in revisions]}
 
     @server.tool()
     def bio_memory_create(
@@ -506,6 +524,8 @@ def create_mcp_server(
         space: OptionalSpace = None,
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
+        model: OptionalModel = None,
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         """Store a new lasting memory about the user or project (Auto memory mode only).
 
@@ -520,8 +540,8 @@ def create_mcp_server(
         """
         return guarded_write("bio_memory_create", lambda writer: writer.create(
             title=title, content=content, category=category, confidence=confidence, evidence=evidence,
-            reason=reason,
-        ), space=space, project=project, namespace=namespace)
+            reason=reason, model=model,
+        ), space=space, project=project, namespace=namespace, ctx=ctx)
 
     @server.tool()
     def bio_memory_update(
@@ -536,6 +556,8 @@ def create_mcp_server(
         space: OptionalSpace = None,
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
+        model: OptionalModel = None,
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
         """Replace a memory with a new revision (Auto memory mode only).
 
@@ -550,8 +572,8 @@ def create_mcp_server(
         """
         return guarded_write("bio_memory_update", lambda writer: writer.update(
             memory_id=memory_id, expected_revision_id=expected_revision_id, title=title, content=content,
-            change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
-        ), space=space, project=project, namespace=namespace)
+            change_type=change_type, confidence=confidence, evidence=evidence, reason=reason, model=model,
+        ), space=space, project=project, namespace=namespace, ctx=ctx)
 
     @server.tool()
     def bio_memory_retract(
@@ -672,6 +694,19 @@ def _readable(access: "_Access") -> bool:
         return control.grant(access.connection_id).can_read
     except (ControlStoreError, sqlite3.Error):
         return False
+
+
+def _client_info(ctx: Context | None) -> dict[str, Any] | None:
+    """The MCP client's clientInfo (name, version) as it sent it at the start, or None (work A-4). A note recorded
+    with what this connection writes; the author's host always comes from the connection BIO CE made."""
+    try:
+        params = ctx.session.client_params if ctx is not None else None
+        info = params.client_info if params is not None else None
+    except Exception:  # noqa: BLE001 - a missing note never fails a write
+        return None
+    if info is None:
+        return None
+    return {"name": getattr(info, "name", None), "version": getattr(info, "version", None)}
 
 
 def _stage(stage: str, access: "_Access") -> dict[str, Any]:

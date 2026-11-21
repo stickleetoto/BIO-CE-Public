@@ -13,6 +13,7 @@ import tkinter as tk
 
 from bio_ce.core.models import MemoryNotFoundError
 from bio_ce.engine.contract import MemoryView
+from bio_ce.ui import authors as author_words
 from bio_ce.ui.format import body_without_title, format_timestamp, middle_ellipsis, preview, revision_kind_label
 from bio_ce.ui.hub.common import READING_WIDTH, AutoText, in_space, space_label, when
 from bio_ce.ui.hub.data import INBOX, MEMORIES, RETRACTED, HubItem
@@ -139,6 +140,10 @@ class Drawer(tk.Frame):
         self.meta_label = ElideLabel(self.view, font=theme.font("caption"), background=c.surface,
                                      foreground=c.text_muted, width=1)
         self.meta_label.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+        # Work A-6: who saved it and who changed it last ("Codex가 저장 · 사용자가 앱에서 수정"); memories only.
+        self.author_label = ElideLabel(self.view, font=theme.font("caption"), background=c.surface,
+                                       foreground=c.text_muted, width=1)
+        self.authors: tuple = ()
         self.inbox_meta = WrapLabel(self.view, font=theme.font("caption"), foreground=c.text_muted)
         self.reader = AutoText(self.view, theme, font="reading", foreground=c.text)
         self.reader.tag_configure("empty", foreground=c.text_muted, font=theme.font("body"))
@@ -241,6 +246,7 @@ class Drawer(tk.Frame):
                                              t("hub.drawer.updated", when=when(record.recorded_at)))))
         self.meta_label.pack(fill="x", pady=(self.theme.px(SPACE_XS), 0), after=self.title_label)
         self.inbox_meta.pack_forget()
+        self._show_authors(item)
         self._set_reader(record.title, record.content, t("hub.drawer.no_text"))
         values = {"version": str(record.revision_number), "source": source_text(record),
                   "memory_id": middle_ellipsis(record.memory_id, 40),
@@ -262,6 +268,23 @@ class Drawer(tk.Frame):
         self._show(self.view)
         return True
 
+    def _show_authors(self, item: HubItem) -> None:
+        """The author line under "space · when", from the revisions' authors (work A-6). Hidden when the service
+        can't say (another memory engine) or the read fails: the line is never a guess."""
+        self.authors = ()
+        reader = getattr(self.app.service, "authors", None)
+        if reader is not None:
+            try:
+                with in_space(self.app, item.space):
+                    self.authors = tuple(reader(item.item_id))
+            except Exception:  # noqa: BLE001 - the drawer shows the memory without the line
+                self.authors = ()
+        if self.authors:
+            self.author_label.set_text(author_words.summary([author for _id, _number, author in self.authors]))
+            self.author_label.pack(fill="x", pady=(self.theme.px(SPACE_XXS), 0), after=self.meta_label)
+        else:
+            self.author_label.pack_forget()
+
     def _show_sections(self, show: bool) -> None:
         """History and Details, each under a line (POLISH §2.4)."""
         parts = ((self.history_rule, SPACE_S), (self.history, SPACE_XS), (self.details_rule, SPACE_XS),
@@ -277,7 +300,9 @@ class Drawer(tk.Frame):
     def _last_shown_above(self) -> tk.Misc:
         if self.reader.winfo_manager():
             return self.reader
-        return self.inbox_meta if self.inbox_meta.winfo_manager() else self.meta_label
+        if self.inbox_meta.winfo_manager():
+            return self.inbox_meta
+        return self.author_label if self.author_label.winfo_manager() else self.meta_label
 
     def _set_reader(self, title: str | None, text: str | None, empty: str | None = None) -> None:
         """The text under the title, once (rc3): a body that repeats the title shows only the rest, or no text area
@@ -291,7 +316,8 @@ class Drawer(tk.Frame):
             self.reader.pack_forget()
             return
         if not self.reader.winfo_manager():
-            anchor = self.inbox_meta if self.inbox_meta.winfo_manager() else self.meta_label
+            anchor = self.inbox_meta if self.inbox_meta.winfo_manager() else (
+                self.author_label if self.author_label.winfo_manager() else self.meta_label)
             self.reader.pack(fill="x", pady=(self.theme.px(SPACE_L), self.theme.px(SPACE_M)), after=anchor)
 
     def show_inbox(self, item: HubItem) -> bool:
@@ -305,6 +331,7 @@ class Drawer(tk.Frame):
         self.delete_button.set_enabled(allowed)
         self.title_label.set_text(item.title)
         self.meta_label.set_text(space_label(item.space))
+        self.author_label.pack_forget()
         self.inbox_meta.configure(text=inbox_meta(revision) if revision is not None else "")
         self.inbox_meta.pack(fill="x", pady=(self.theme.px(SPACE_XS), 0), after=self.meta_label)
         self._set_reader(item.title, item.text)
@@ -320,6 +347,7 @@ class Drawer(tk.Frame):
         self.title_label.set_text(item.title)
         self.meta_label.set_text(" · ".join((space_label(item.space),
                                              t("hub.retracted.when", when=format_timestamp(item.when)))))
+        self.author_label.pack_forget()
         self.inbox_meta.configure(text=t("hub.retracted.note"))
         self.inbox_meta.pack(fill="x", pady=(self.theme.px(SPACE_XS), 0), after=self.meta_label)
         self._set_reader(item.title, item.text, t("hub.drawer.no_text"))
@@ -372,6 +400,7 @@ class Drawer(tk.Frame):
             self.app.notify("error", t("hub.drawer.history_failed"), title=t("hub.drawer.history_failed_title"))
             return
         self.history.set_hint(t("hub.drawer.history_hint", count=len(self.revisions)))  # the count once, as a hint
+        numbers = {revision_id: (number, author) for revision_id, number, author in self.authors}
         for index, revision in enumerate(reversed(self.revisions)):
             row = tk.Frame(self.history.body, background=c.surface)
             row.pack(fill="x", pady=(0, theme.px(SPACE_S)))
@@ -379,6 +408,8 @@ class Drawer(tk.Frame):
                      kind=revision_kind_label(revision.kind), when=format_timestamp(revision.recorded_at))
             if index == 0:
                 head += " · " + t("hub.drawer.current")
+            if revision.revision_id in numbers:  # work A-6: who wrote this revision
+                head += " · " + author_words.revision_text(numbers[revision.revision_id][1], numbers)
             tk.Label(row, text=head, font=theme.font("caption_strong"), background=c.surface,
                      foreground=c.success if index == 0 else c.text_muted, anchor="w").pack(fill="x")
             WrapLabel(row, preview(f"{revision.title} — {revision.content or ''}", 240), font=theme.font("caption"),

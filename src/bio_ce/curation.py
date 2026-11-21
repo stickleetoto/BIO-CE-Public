@@ -26,6 +26,17 @@ import json
 import re
 from typing import Any, Iterable
 
+from bio_ce.authorship import (
+    VIA_SUGGESTION,
+    author_of,
+    handled,
+    origin_of,
+    revert_author,
+    same_text,
+    unknown_author,
+    user_author,
+    with_author,
+)
 from bio_ce.control_store import ControlStore, ControlStoreError
 from bio_ce.core.models import MemoryNotFoundError, MemoryRevision, MemoryScope, SourceProvenance
 from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
@@ -374,19 +385,27 @@ class CurationService:
             and suggestion.target is not None else None)
         earlier_kept = list(before.source.metadata.get("kept") or ()) if before is not None else []
         mark = {"suggestion": int(proposal_id), "kept": sorted(set(earlier_kept) | set(used))}
+        # Work A: who wrote the result. A text the user left as one item said it keeps that item's author; a text
+        # BIO CE put together from several items keeps their author when they all have the same one (unknown
+        # otherwise); a text the user rewrote is theirs. The user is recorded as who approved it.
+        parts = list(originals) + ([before] if suggestion.action == UPDATE_EXISTING and before is not None else [])
+        author = _result_author(parts, title, content, suggestion)
         # The result and the move of the items it used are one memories transaction (DAY 2026-11-19 item B): a
         # crash leaves either both or neither. The suggestion's status is in the other file; a crash between the
         # two is finished by mark_stale(), which marks a suggestion whose result is in place approved.
         if suggestion.action == MERGE:
-            source = SourceProvenance(newest.source.source_type, newest.source.source_ref,
-                                      {**newest.source.metadata, "merged_from": ids[1:], "stage": "inbox", **mark})
+            source = with_author(SourceProvenance(newest.source.source_type, newest.source.source_ref,
+                                                  {**newest.source.metadata, "merged_from": ids[1:], "stage": "inbox",
+                                                   **mark}), author, handled_by=handled(VIA_SUGGESTION))
             with self.store.together():
                 revision = self.store.revise(space.inbox, newest.memory_id, expected_revision_id=newest.revision_id,
                                              title=title, content=content, source=source)
                 self.store.move(space.inbox, kept_scope(space.inbox), ids[1:])
         elif suggestion.action == UPDATE_EXISTING:
             memory_id, revision_id = suggestion.target  # type: ignore[misc]
-            source = SourceProvenance("user-entered", "bio-ce-curation", {**carried, "from_inbox": ids, **mark})
+            source = with_author(SourceProvenance("user-entered", "bio-ce-curation",
+                                                  {**carried, "from_inbox": ids, **mark}),
+                                 author, handled_by=handled(VIA_SUGGESTION), origin=origin_of(newest.source))
             with self.store.together():
                 revision = self.store.revise(space.curated, memory_id, expected_revision_id=revision_id,
                                              title=title, content=content, source=source)
@@ -399,7 +418,9 @@ class CurationService:
                     self.control.set_curation_proposal_status(proposal_id, "stale")
                     raise CurationError(f"Your memories already have this (“{existing.title}”). Discard the inbox "
                                         "item instead.")
-            source = SourceProvenance("user-entered", "bio-ce-curation", {**carried, "from_inbox": ids, **mark})
+            source = with_author(SourceProvenance("user-entered", "bio-ce-curation",
+                                                  {**carried, "from_inbox": ids, **mark}),
+                                 author, handled_by=handled(VIA_SUGGESTION), origin=origin_of(newest.source))
             with self.store.together():
                 revision = self.store.add(space.curated, title=title, content=content, source=source)
                 self.store.move(space.inbox, kept_scope(space.inbox), ids)
@@ -453,8 +474,8 @@ class CurationService:
             except MemoryNotFoundError:
                 raise CurationError("BIO CE no longer has the items this suggestion used (it was approved by an "
                                     "earlier version, which deleted them). Nothing was changed.") from None
-        undo_source = SourceProvenance("user-entered", "bio-ce-curation-undo",
-                                       {"undid_suggestion": suggestion.proposal_id})
+        undo_source = with_author(SourceProvenance("user-entered", "bio-ce-curation-undo",
+                                                   {"undid_suggestion": suggestion.proposal_id}), user_author())
         with self.store.together():  # the result's earlier text and the items' return: both or neither
             if earlier is None:  # Keep as a memory: the new memory is retracted, never deleted
                 revision = self.store.retract(scope, result.memory_id, expected_revision_id=result.revision_id,
@@ -468,6 +489,9 @@ class CurationService:
                                           if suggestion.action == MERGE
                                           else {**earlier.source.metadata, "undid_suggestion": suggestion.proposal_id,
                                                 "kept": kept_before})
+                # Work A: the earlier text put back is a revert naming that revision (which keeps its own author);
+                # the author copied with the earlier metadata is replaced.
+                source = with_author(source, revert_author(earlier.revision_id))
                 revision = self.store.revise(scope, result.memory_id, expected_revision_id=result.revision_id,
                                              title=earlier.title, content=earlier.content or "", source=source)
             self.store.move(aside, space.inbox, back)
@@ -587,6 +611,19 @@ def _common_words(texts: Iterable[str]) -> frozenset[str]:
         for word in set(_WORD.findall(normalize(text))):
             counts[word] += 1
     return frozenset(word for word, count in counts.items() if count * 5 >= len(texts) * 4)
+
+
+def _result_author(parts: list[MemoryRevision], title: str, content: str, suggestion: "Suggestion") -> dict[str, Any]:
+    """Who wrote an approved suggestion's text (work A): the user when they changed BIO CE's draft; else the item
+    whose text it is as it was; else (a text BIO CE put together) the parts' author when they all have the same one,
+    unknown otherwise."""
+    if (title.strip(), content.strip()) != (" ".join(suggestion.draft_title.split()), suggestion.draft_content.strip()):
+        return user_author()
+    for part in parts:
+        if same_text(part, title, content):
+            return author_of(part)
+    authors = [author_of(part) for part in parts]
+    return authors[0] if authors and all(author == authors[0] for author in authors) else unknown_author()
 
 
 def _keywords(text: str, limit: int = 8) -> str:

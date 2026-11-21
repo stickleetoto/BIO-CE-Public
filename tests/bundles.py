@@ -55,6 +55,10 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_capture_restated_kept.py": None,
     "tests/integration/test_capture_restore_reread.py": None,
     "tests/integration/test_import.py": ("never_stored",),
+    # Work A (owner 2026-11-21): authors are added only: earlier revisions and their old source fields are never
+    # rewritten, and a rollback to rc4 and back keeps every revision byte for byte
+    "tests/integration/test_revision_authors.py": ("rows_stay", "never_rewritten"),
+    "tests/integration/test_authors_rc4_roundtrip.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     "tests/integration/test_stabilization_paths_and_reviews.py": ("backup_and_restore",),

@@ -24,6 +24,16 @@ from typing import Mapping
 import uuid
 
 from bio_ce import __version__
+from bio_ce.authorship import (
+    VIA_INBOX,
+    author_of,
+    carried,
+    handled,
+    origin_of,
+    revert_author,
+    user_author,
+    with_author,
+)
 from bio_ce.auto_memory import ReviewService
 from bio_ce.control_store import AUTO_BACKUP_KEEP, ControlStore, control_database_for
 from bio_ce.core.models import (
@@ -171,12 +181,17 @@ class DesktopMemoryService:
     def history(self, memory_id: str) -> tuple[MemoryRevision, ...]:
         return self._store.history(self.scope, memory_id)
 
+    def authors(self, memory_id: str) -> tuple[tuple[str, int, dict], ...]:
+        """Who wrote each revision of a current memory, oldest first: (revision_id, number, author) (work A-6)."""
+        return tuple((revision.revision_id, revision.revision_number, author_of(revision))
+                     for revision in self._store.history(self.scope, memory_id))
+
     def add(self, *, title: str, content: str, source_ref: str) -> MemoryRevision:
         return self._store.add(
             self.scope,
             title=title,
             content=content,
-            source=SourceProvenance("user-entered", source_ref),
+            source=with_author(SourceProvenance("user-entered", source_ref), user_author()),  # work A
         )
 
     def revise(
@@ -193,7 +208,7 @@ class DesktopMemoryService:
             expected_revision_id=current.revision_id,
             title=title,
             content=content,
-            source=SourceProvenance("user-entered", source_ref),
+            source=with_author(SourceProvenance("user-entered", source_ref), user_author()),  # work A
         )
 
     def retract(self, current: MemoryRevision, *, control: ControlStore | None = None) -> MemoryRevision:
@@ -204,7 +219,7 @@ class DesktopMemoryService:
             self.scope,
             current.memory_id,
             expected_revision_id=current.revision_id,
-            source=SourceProvenance("user-requested-retraction", "bio-ce-desktop"),
+            source=with_author(SourceProvenance("user-requested-retraction", "bio-ce-desktop"), user_author()),
         )
         if kept:
             owned = control is None
@@ -297,8 +312,14 @@ class DesktopMemoryService:
         if detect_secrets(title, content):
             raise ValueError("This text contains a password, token, or key, so BIO CE won't store it.")
         earlier = list(update.source.metadata.get("kept") or ()) if update is not None else []
-        source = SourceProvenance("user-entered", "bio-ce-inbox",
-                                  {"from_inbox": memory_id, "kept": sorted(set(earlier) | {memory_id})})
+        # Work A (owner 2026-11-21; the defect fixed here): the item's author stays the author when its text is
+        # moved as it is (an item without one passes on unknown), its source is kept as ``origin``, and the user is
+        # recorded as who moved it. Text the user rewrote while moving is theirs.
+        item = self._store.read(inbox_scope(self.scope), memory_id)
+        source = with_author(SourceProvenance("user-entered", "bio-ce-inbox",
+                                              {"from_inbox": memory_id, "kept": sorted(set(earlier) | {memory_id})}),
+                             carried(item, title, content), handled_by=handled(VIA_INBOX),
+                             origin=origin_of(item.source))
         if update is not None:
             revision = self._store.revise(self.scope, update.memory_id, expected_revision_id=update.revision_id,
                                           title=title, content=content, source=source)
@@ -318,15 +339,17 @@ class DesktopMemoryService:
         changes. Returns the memory's new revision."""
         if result.previous_revision_id is None:
             revision = self._store.retract(self.scope, result.memory_id, expected_revision_id=result.revision_id,
-                                           source=SourceProvenance("user-undo", "bio-ce-inbox",
-                                                                   {"undo_of": result.revision_id}))
+                                           source=with_author(SourceProvenance("user-undo", "bio-ce-inbox",
+                                                                               {"undo_of": result.revision_id}),
+                                                              user_author()))
         else:
             earlier = self._store.read(self.scope, result.memory_id, revision_id=result.previous_revision_id)
             metadata = {"undo_of": result.revision_id,
                         "kept": [kept for kept in earlier.source.metadata.get("kept") or () if kept != memory_id]}
             revision = self._store.revise(self.scope, result.memory_id, expected_revision_id=result.revision_id,
                                           title=earlier.title, content=earlier.content or "",
-                                          source=SourceProvenance("user-undo", "bio-ce-inbox", metadata))
+                                          source=with_author(SourceProvenance("user-undo", "bio-ce-inbox", metadata),
+                                                             revert_author(earlier.revision_id)))
         self._store.move(kept_scope(self.scope), inbox_scope(self.scope), [memory_id])
         control.record(host="bio-ce-desktop", connection_id=None, action="inbox-move", outcome="undone",
                        memory_id=revision.memory_id, revision_id=revision.revision_id,

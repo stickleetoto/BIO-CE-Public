@@ -38,6 +38,7 @@ import tempfile
 import time
 import unittest
 
+from bio_ce.authorship import AUTHOR, HANDLED_BY, author_of, revert_author
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
 from bio_ce.curation import MERGE, PROMOTE, UPDATE_EXISTING, CurationError
@@ -141,6 +142,11 @@ def snapshot(database: Path) -> tuple[dict[str, tuple], dict[str, tuple]]:
 def integrity(database: Path) -> list[tuple]:
     with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as raw:
         return raw.execute("PRAGMA integrity_check").fetchall()
+
+
+# Work A (owner 2026-11-21): who wrote a revision and who moved or approved it. An undo's revert author replaces
+# these, so they are compared apart (same_after_undo); where the text came from ("origin") is given back as before.
+AUTHOR_KEYS = (AUTHOR, HANDLED_BY)
 
 
 def norm_meta(metadata: dict, *, drop: tuple[str, ...] = ()) -> dict:
@@ -517,12 +523,12 @@ class RandomOps:
         action = record["action"]
         if action == MERGE:
             earlier = record["items"][result.memory_id]
-            self.same_after_undo(rev, earlier, record, drop=())
+            self.same_after_undo(rev, earlier, record, drop=AUTHOR_KEYS)
             entry.title, entry.content, entry.rev = rev.title, rev.content, rev.revision_id
             self.model.kept_by[result.memory_id] = set(earlier.source.metadata.get("kept") or ())
         elif action == UPDATE_EXISTING:
             earlier = record["target"]
-            self.same_after_undo(rev, earlier, record, drop=("undid_suggestion",))
+            self.same_after_undo(rev, earlier, record, drop=("undid_suggestion", *AUTHOR_KEYS))
             entry.title, entry.content, entry.rev = rev.title, rev.content, rev.revision_id
             self.model.kept_by[result.memory_id] = set(earlier.source.metadata.get("kept") or ())
         else:
@@ -537,6 +543,11 @@ class RandomOps:
                 norm_meta(earlier.source.metadata, drop=drop))  # the earlier one may carry an older undo's mark
         if got != want:
             self.fail(f"undo of suggestion {record['proposal']} gave back {got}, not {want}")
+        # Work A (owner 2026-11-21, a rule change): the undo is a revert that names the revision it put back; that
+        # revision keeps its own author. The rest of its source is still given back exactly (checked above).
+        if author_of(rev) != revert_author(earlier.revision_id):
+            self.fail(f"undo of suggestion {record['proposal']} is not a revert of {earlier.revision_id}: "
+                      f"{author_of(rev)}")
         if "kept" not in earlier.source.metadata and "kept" in rev.source.metadata:
             self.note("undo of a suggestion adds an empty \"kept\" list to metadata that had none")
 

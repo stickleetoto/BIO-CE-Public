@@ -16,8 +16,18 @@ from contextlib import nullcontext
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
+from bio_ce.authorship import (
+    AUTHOR,
+    VIA_REVIEW,
+    ai_author,
+    author_of,
+    client_matches,
+    handled,
+    user_author,
+    with_author,
+)
 from bio_ce.control_store import (
     AccessDenied,
     ControlStore,
@@ -73,12 +83,17 @@ class AutoMemoryWriter:
         scope: MemoryScope,
         connection_id: str,
         max_writes_per_hour: int = MAX_WRITES_PER_HOUR,
+        client: Mapping[str, Any] | None = None,
     ) -> None:
         self.database = Path(database).expanduser().resolve()
         self.control = control
         self.scope = scope
         self.connection_id = connection_id
         self.max_writes_per_hour = max_writes_per_hour
+        # Work A (owner 2026-11-21): the MCP client's clientInfo as it sent it, recorded with every revision this
+        # connection writes, and the model's own report for the current call. Neither decides the author's host.
+        self.client = dict(client) if client else None
+        self.model: str | None = None
 
     # Public operations ------------------------------------------------------
 
@@ -91,7 +106,9 @@ class AutoMemoryWriter:
         confidence: str,
         evidence: str,
         reason: str = "",
+        model: str | None = None,
     ) -> dict[str, Any]:
+        self.model = model
         host = self._authorize_write()
         collect = self._collecting()
         limit = self.control.inbox_settings()["file_content_limit"] if collect and evidence == "external_content" \
@@ -154,7 +171,9 @@ class AutoMemoryWriter:
         confidence: str,
         evidence: str,
         reason: str = "",
+        model: str | None = None,
     ) -> dict[str, Any]:
+        self.model = model
         host = self._authorize_write()
         # DAY 2026-11-19 item G: a malformed id is an invalid request, not "the memory changed since it was read".
         validate_revision_id(expected_revision_id)
@@ -461,7 +480,13 @@ class AutoMemoryWriter:
             metadata["stage"] = stage
         if guess:
             metadata["guess"] = True  # the assistant inferred it; the user did not state it
+        metadata[AUTHOR] = self._author(grant.host)
         return SourceProvenance(AUTO_SOURCE_TYPE, f"{grant.host}:{self.connection_id}", metadata)
+
+    def _author(self, host: str) -> dict[str, Any]:
+        """This connection as the author: the host BIO CE set for it, with the client's clientInfo and the model's own
+        report as notes (work A-4)."""
+        return ai_author(host, self.connection_id, client=self.client, model=self.model)
 
     @staticmethod
     def _redacted(result: dict[str, Any], prepared) -> dict[str, Any]:
@@ -470,10 +495,17 @@ class AutoMemoryWriter:
             result["paths_redacted"] = True
         return result
 
-    @staticmethod
-    def _detail(**values: Any) -> dict[str, Any]:
-        return {key: (value[:500] if isinstance(value, str) else value) for key, value in values.items()
-                if value not in (None, "")}
+    def _detail(self, **values: Any) -> dict[str, Any]:
+        detail = {key: (value[:500] if isinstance(value, str) else value) for key, value in values.items()
+                  if value not in (None, "")}
+        if self.client and self.client.get("name") is not None:
+            try:
+                host = self.control.grant(self.connection_id).host
+            except Exception:  # noqa: BLE001 - a note only; the write path checks the grant itself
+                return detail
+            if not client_matches(host, self.client.get("name")):
+                detail["client_mismatch"] = True  # recorded, never refused (work A-4)
+        return detail
 
     def _rejected(self, host: str, action: str, decision, title: str, detail: dict[str, Any],
                   memory_id: str | None = None) -> dict[str, Any]:
@@ -502,7 +534,8 @@ class AutoMemoryWriter:
             review_id = self.control.enqueue_review(
                 host=host, connection_id=self.connection_id, kind=kind, title=title, content=content,
                 review_reason=why, memory_id=memory_id, expected_revision_id=expected_revision_id,
-                metadata={**detail, "project": scope.project, "namespace": scope.namespace},
+                metadata={**detail, "project": scope.project, "namespace": scope.namespace,
+                          AUTHOR: self._author(host)},  # the approval keeps this connection as the author
             )
             self.control.record(host=host, connection_id=self.connection_id, action=kind, outcome="queued",
                                 memory_id=memory_id, title=title, detail={**detail, "review_id": review_id})
@@ -546,11 +579,16 @@ class ReviewService:
         if item.kind != "retract" and detect_secrets(final_title, final_content):
             self.control.resolve_review(review_id, REVIEW_FAILED, "contains a secret; not stored")
             raise ValueError("This text contains a password, token, or key, so BIO CE won't store it.")
+        edited = final_title != item.title or final_content != (item.content or "")
         source = SourceProvenance(
             APPROVED_SOURCE_TYPE, f"{item.host}:review-{item.review_id}",
             {"host": item.host, "review_id": item.review_id, "kind": "update-as-new" if as_new else item.kind,
-             "edited": final_title != item.title or final_content != (item.content or "")},
+             "edited": edited},
         )
+        # Work A: the proposal's author stays its author (an item queued before authors were recorded passes on
+        # unknown); text the user rewrote before approving is theirs. The user is recorded as who approved it.
+        author = user_author() if edited and item.kind != "retract" else author_of(dict(item.metadata))
+        source = with_author(source, author, handled_by=handled(VIA_REVIEW))
         # DAY 2026-11-19: for a create or an update the control write lock comes first (a locked control file fails
         # before the memory is written) and the item's mark joins that transaction. A retraction erases the items
         # kept for it, which checkpoints the control file: that can't run inside an open transaction, so it keeps
