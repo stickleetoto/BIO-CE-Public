@@ -38,8 +38,8 @@
   an upgrade; while it is off BIO CE reads none of them, as before. See [Conversation capture](conversation-capture.md).
 - **Capture finds only plain statements.** Its rules catch what is said outright ("다크 모드는 별로야", "we decided to
   use SQLite") and miss what is implied. A message typed again in another session (R8) is caught only when its text
-  is the same once punctuation and spacing are left out (Unicode NFC), not when it was edited a little or its
-  letter case changed. Capture follows the tool's connection: a paused
+  is the same once punctuation, spacing and letter case are left out (Unicode NFC), not when it was edited a
+  little. Capture follows the tool's connection: a paused
   connection pauses it, and disconnecting turns it off.
 - **Candidates wait for the conversation to stop.** One found in a conversation still going shows 15 minutes after
   the tool last wrote that conversation, so up to about 25 minutes later with the 10-minute pass.

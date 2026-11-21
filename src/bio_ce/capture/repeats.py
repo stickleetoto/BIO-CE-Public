@@ -16,8 +16,9 @@ messages, not single sentences (§5.3 caps a sentence at 300).
 
 ``capture_repeats`` keeps a message's signature (an HMAC with the capture key), where (tool, session), when and its
 length, never its text, for 14 days. "Again" is the same text once normalized (owner 2026-11-21, D-92): Unicode NFC,
-punctuation removed, runs of white space made one space. Nothing else is folded (letter case, full-width forms and
-symbols stay), and no similarity is measured: that would need the text kept.
+letter case folded (``str.casefold``, owner the same day), punctuation removed, runs of white space made one space.
+Nothing else is folded (full-width forms and symbols stay), and no similarity is measured: that would need the text
+kept.
 """
 
 from __future__ import annotations
@@ -58,8 +59,8 @@ def _when(value: str) -> datetime | None:
 
 
 def normalized(text: str) -> str:
-    """What "the same text" compares (owner 2026-11-21): NFC, no punctuation, white space as single spaces."""
-    composed = unicodedata.normalize("NFC", text)
+    """What "the same text" compares (owner 2026-11-21): NFC, case folded, no punctuation, single spaces."""
+    composed = unicodedata.normalize("NFC", text).casefold()
     kept = "".join(" " if unicodedata.category(char).startswith("P") else char for char in composed)
     return " ".join(kept.split())
 
