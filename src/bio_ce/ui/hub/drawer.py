@@ -408,10 +408,11 @@ class Drawer(tk.Frame):
                      kind=revision_kind_label(revision.kind), when=format_timestamp(revision.recorded_at))
             if index == 0:
                 head += " · " + t("hub.drawer.current")
-            if revision.revision_id in numbers:  # work A-6: who wrote this revision
-                head += " · " + author_words.revision_text(numbers[revision.revision_id][1], numbers)
             tk.Label(row, text=head, font=theme.font("caption_strong"), background=c.surface,
                      foreground=c.success if index == 0 else c.text_muted, anchor="w").pack(fill="x")
+            if revision.revision_id in numbers:  # work A-6: who wrote this revision, on its own line (it wraps)
+                WrapLabel(row, author_words.revision_text(numbers[revision.revision_id][1], numbers),
+                          font=theme.font("caption"), foreground=c.text_muted).pack(fill="x")
             WrapLabel(row, preview(f"{revision.title} — {revision.content or ''}", 240), font=theme.font("caption"),
                       foreground=c.text_secondary).pack(fill="x")
         buttons = FlowFrame(self.history.body, gap=theme.px(SPACE_S), background=c.surface)
