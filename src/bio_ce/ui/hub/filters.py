@@ -169,7 +169,19 @@ class FilterBar(FlowFrame):
                                               background=theme.colors.bg, foreground=theme.colors.accent,
                                               cursor="hand2"))
         self.clear_button.bind("<Button-1>", lambda _e: self.clear())
+        # Retracted memories are reached from here (owner 2026-11-21), on the Memories tab while there are any.
+        self.retracted_link = self.add(tk.Label(self, text="", font=theme.font("caption"), background=theme.colors.bg,
+                                                foreground=theme.colors.accent, cursor="hand2"))
+        self.retracted_link.bind("<Button-1>", lambda _e: self.on_retracted() if self.on_retracted else None)
+        self.on_retracted = None
+        self.set_visible(self.retracted_link, False)
         self._show_clear()
+
+    def show_retracted(self, count: int | None) -> None:
+        """"Show retracted memories (n)" while there are any; None or 0 hides it."""
+        if count:
+            self.retracted_link.configure(text=t("hub.filter.retracted", count=count))
+        self.set_visible(self.retracted_link, bool(count))
 
     def _saved_view(self) -> dict:
         control = control_of(self.app)

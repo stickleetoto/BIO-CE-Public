@@ -70,7 +70,9 @@ class InboxUiTests(unittest.TestCase):
         hub.open_item(self.item(hub, self.first.memory_id))
         self.root.update()
         self.assertIn("a guess the host made", hub.drawer.inbox_meta.cget("text"))
-        self.assertEqual(hub.tabs[INBOX_TAB].text, "Inbox 2")
+        # D-110 (owner 2026-11-21): the inbox is a chip of the "To check" tab (was: a tab of its own).
+        self.assertEqual(hub.check_chips.chips[INBOX_TAB].text, "Inbox 2")
+        self.assertEqual(hub.tabs["check"].variant, "tab_selected")
         card = hub.grid.cards[f"inbox:{self.first.memory_id}"]
         self.assertEqual(set(card.buttons), {"to_memories", "move", "delete"})  # To memories / Move / Discard
 

@@ -14,7 +14,6 @@ import unittest
 
 from bio_ce.control_store import MODE_AUTO_MEMORY
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
-from bio_ce.ui.hub.data import SUGGESTIONS
 from bio_ce.ui.i18n import set_language
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.tk_support import new_tk_root
@@ -54,7 +53,7 @@ class CaptureTextLeakTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_the_candidate_cards_show_no_internal_value_or_english(self):
-        self.app.open_state(SUGGESTIONS)
+        self.app.open_check("capture")  # D-110: a chip of "To check" (was the Suggestions tab)
         for _ in range(5):
             self.root.update()
         view = self.app.memories.suggestions

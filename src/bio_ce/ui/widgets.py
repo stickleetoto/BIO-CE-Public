@@ -689,6 +689,10 @@ class FlowFrame(tk.Frame):
             widget.place_forget()
         self._relayout()
 
+    def is_visible(self, widget: tk.Widget) -> bool:
+        """Whether ``set_visible`` left this child shown (the frame itself may still be hidden)."""
+        return str(widget) not in self._hidden
+
     def _on_configure(self, event) -> None:
         if int(event.width) != self._width:
             self._width = int(event.width)

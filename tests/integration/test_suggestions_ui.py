@@ -64,7 +64,9 @@ class SuggestionsUiTests(unittest.TestCase):
         self.assertEqual(self.page.find(), 2)
         self.assertEqual(len(self.page.cards), 2)
         self.assertEqual(self.app.pending_cleanup_count(), 2)
-        self.assertEqual(self.hub.tabs[SUGGESTIONS].text, "Suggestions 2")
+        # D-110: counted on "To check" and its chip (was: "Suggestions 2" on a tab of its own).
+        self.assertEqual(self.hub.tabs["check"].text, "To check 2")
+        self.assertEqual(self.hub.check_chips.chips["suggest"].text, "Cleanup suggestions 2")
         self.assertEqual(self.app.nav["memories"].badge_count, 0, "suggestions are not in the badge (owner Q1)")
         first = next(iter(self.page.cards))
         parts = self.page.cards[first]
@@ -234,7 +236,8 @@ class SuggestionsUiTests(unittest.TestCase):
         self.app.importer.refresh()
         self.assertEqual(self.app.importer.review_and_keep(batch.batch_id), 2)
         self.assertIs(self.app.current, self.hub)
-        self.assertEqual(self.hub.state, SUGGESTIONS)
+        # D-110 (owner 2026-11-21): suggestions are a chip of "To check" (was: the Suggestions tab).
+        self.assertEqual((self.hub.state, self.hub.check_filter), ("check", "suggest"))
         self.assertTrue(self.page.filter.get().startswith("From the import of"))
         self.assertEqual(len(self.page.cards), 2)  # only this import's entries, not the other inbox items
 

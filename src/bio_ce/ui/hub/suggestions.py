@@ -27,12 +27,11 @@ from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XS, SPACE_XXS
 from bio_ce.ui.widgets import (
     Button,
     Card,
-    EmptyState,
     FlowFrame,
     Pill,
-    ScrollFrame,
     TextArea,
     WrapLabel,
+    section_label,
 )
 
 ACTION_KEYS = {MERGE: "hub.sugg.merge", PROMOTE: "hub.sugg.promote", UPDATE_EXISTING: "hub.sugg.update"}
@@ -51,14 +50,20 @@ class SuggestionsView(tk.Frame):
         self.candidates: list = []
         self.capture_cards: dict[int, CaptureCard] = {}
         self._batches: list[tuple[str, str]] = []
-        top = FlowFrame(self, gap=theme.px(SPACE_S), background=c.bg)
+        # Two sections of the "To check" tab (hub/check.py), which scrolls: the candidates found in conversations,
+        # then the cleanup suggestions with their tools.
+        self.capture_box = tk.Frame(self, background=c.bg)
+        self.suggest_part = tk.Frame(self, background=c.bg)
+        self.suggest_head = section_label(self.suggest_part, theme, t("hub.check.section.suggest", count=0))
+        self.suggest_head.pack(fill="x", pady=(0, theme.px(SPACE_S)))
+        top = FlowFrame(self.suggest_part, gap=theme.px(SPACE_S), background=c.bg)
         top.pack(fill="x", pady=(0, theme.px(SPACE_M)))
         self.top = top
         self.find_button = top.add(Button(top, theme, t("hub.sugg.find"), icon="refresh", command=self.find))
         self.filter = tk.StringVar(master=self, value=t("hub.sugg.all"))
         self.filter_box = top.add(ttk.Combobox(top, textvariable=self.filter, state="readonly", width=30,
                                                style="BIO.TCombobox", font=theme.font("body")))
-        self.filter_box.bind("<<ComboboxSelected>>", lambda _e: self.refresh())
+        self.filter_box.bind("<<ComboboxSelected>>", lambda _e: self.hub.refresh())
         self.approve_all = top.add(Button(top, theme, t("hub.sugg.approve_all"), variant="primary",
                                           command=self.approve_shown))
         self.reject_all = top.add(Button(top, theme, t("hub.sugg.reject_all"), variant="danger_subtle",
@@ -67,18 +72,19 @@ class SuggestionsView(tk.Frame):
             self.app.gate(button, "review")
         # One line with "More" on the same line, the rest on request (POLISH §3.4); a row of its own made the list
         # run out of height in the smallest window.
-        intro = tk.Frame(self, background=c.bg)
+        intro = tk.Frame(self.suggest_part, background=c.bg)
         intro.pack(fill="x", pady=(0, theme.px(SPACE_M)))
-        self.intro_full = WrapLabel(self, t("hub.sugg.intro"), font=theme.font("caption"),
+        self.intro_full = WrapLabel(self.suggest_part, t("hub.sugg.intro"), font=theme.font("caption"),
                                     foreground=c.text_secondary, background=c.bg)
         self.intro_more = Button(intro, theme, t("hub.more"), icon="chevron_right", variant="link",
                                  command=lambda: self._show_intro(not self.intro_full.winfo_manager(), intro))
         self.intro_more.pack(side="right", anchor="n")
         WrapLabel(intro, t("hub.sugg.intro_short"), font=theme.font("body"), foreground=c.text_secondary,
                   background=c.bg).pack(side="left", fill="x", expand=True)
-        self.empty = EmptyState(self, theme, icon="memories", title=t("hub.sugg.empty_title"),
-                                message=t("hub.sugg.empty_message"))
-        self.scroll = ScrollFrame(self, theme)
+        self.empty = WrapLabel(self.suggest_part, t("hub.sugg.empty_message"), font=theme.font("body"),
+                               foreground=c.text_secondary, background=c.bg)
+        self.list = tk.Frame(self.suggest_part, background=c.bg)
+        self.list.pack(fill="x")
 
     def _show_intro(self, show: bool, row: tk.Frame) -> None:
         if show:
@@ -103,14 +109,17 @@ class SuggestionsView(tk.Frame):
         return next((batch_id for batch_id, text in self._batches if text == label), None)
 
     def show_batch(self, batch_id: str | None) -> None:
-        self.refresh()
+        """The cleanup suggestions of one import (the "To check" tab on its suggestions chip)."""
+        self.refresh()  # reads the imports for the filter's choices
         self.filter.set(next((text for key, text in self._batches if key == batch_id), t("hub.sugg.all")))
-        self.refresh()
+        self.hub.show_check("suggest")
 
     # Data -------------------------------------------------------------------------------------------------------
 
-    def refresh(self) -> None:
-        theme, c = self.theme, self.colors
+    def refresh(self, *, capture: bool = True, suggest: bool = True, keep_tools: bool = False) -> bool:
+        """Draw the candidates (``capture``) and the cleanup suggestions (``suggest``); ``keep_tools`` shows the
+        suggestions part with its tools ("Find suggestions") even when there is none. Returns whether anything is
+        shown."""
         service, control = self.curation(), self.control
         try:
             batches = control.import_batches(limit=20) if control is not None else ()
@@ -139,24 +148,34 @@ class SuggestionsView(tk.Frame):
         self.candidates = [c for c in candidates if c.space_id in known
                            and (space_filter == ALL_SPACES or c.space_id == space_filter)
                            and f"capture:{c.candidate_id}" not in hidden]
-        for child in self.scroll.body.winfo_children():
-            child.destroy()
+        for box in (self.capture_box, self.list):
+            for child in box.winfo_children():
+                child.destroy()
         self.cards = {}
         self.capture_cards = {}
-        if not self.shown and not self.candidates:
-            self.scroll.pack_forget()
-            self.empty.pack(fill="both", expand=True)
-        else:
-            self.empty.pack_forget()
-            self.scroll.pack(fill="both", expand=True)
+        if not capture:
+            self.candidates = []
+        if not suggest:
+            self.shown = []
         spaces = {space.space_id: space for space in self.app.spaces()}
+        self.capture_box.pack_forget()
+        self.suggest_part.pack_forget()
         if self.candidates:
+            self.capture_box.pack(fill="x", pady=(0, self.theme.px(SPACE_M)))
             self._candidates(spaces)
+        if self.shown or (suggest and keep_tools):
+            self.suggest_part.pack(fill="x")
+            self.suggest_head.configure(text=t("hub.check.section.suggest", count=len(self.shown)))
+            if self.shown:
+                self.empty.pack_forget()
+            else:
+                self.empty.pack(fill="x", pady=(0, self.theme.px(SPACE_M)), before=self.list)
         for suggestion in self.shown:
             self._card(service, suggestion, spaces)
         allowed = self.app.allowed("review").enabled
         self.approve_all.set_enabled(bool(self.shown) and allowed)
         self.reject_all.set_enabled(bool(self.shown) and allowed)
+        return bool(self.candidates or self.shown or (suggest and keep_tools))
 
     # Found in conversations (design R2 §7.4, §7.3a B) ----------------------------------------------------------
 
@@ -171,15 +190,15 @@ class SuggestionsView(tk.Frame):
         check and the five similar memories are worked out again as the card is drawn (memories change)."""
         theme, c = self.theme, self.colors
         service = self.capture()
-        tk.Label(self.scroll.body, text=t("capture.section", count=len(self.candidates)), font=theme.font("body_strong"),
-                 background=c.bg, foreground=c.text, anchor="w").pack(fill="x", pady=(0, theme.px(SPACE_S)))
+        section_label(self.capture_box, theme, t("capture.section", count=len(self.candidates))).pack(
+            fill="x", pady=(0, theme.px(SPACE_S)))
         for candidate, others in service.group(self.candidates):  # R2 §7.3: one card for the same topic
             space = spaces.get(candidate.space_id)
             try:
                 view = service.view(candidate)
             except Exception:  # noqa: BLE001 - a card that can't be drawn is left out; the rest still show
                 continue
-            card = CaptureCard(self.scroll.body, theme, candidate, view, space_name=space_label(space),
+            card = CaptureCard(self.capture_box, theme, candidate, view, space_name=space_label(space),
                                others=others, on_judge=lambda _judgement: None)
             # The buttons decide the candidate the user chose on the card; the rest of its group keeps waiting.
             card.on_judge = lambda judgement, shown=card: self.decide(shown.chosen.candidate_id, judgement)
@@ -212,7 +231,7 @@ class SuggestionsView(tk.Frame):
 
     def _card(self, service, suggestion, spaces) -> None:
         theme, c = self.theme, self.colors
-        card = Card(self.scroll.body, theme, padding=SPACE_L)
+        card = Card(self.list, theme, padding=SPACE_L)
         card.pack(fill="x", pady=(0, theme.px(SPACE_M)))
         head = tk.Frame(card.body, background=c.surface)
         head.pack(fill="x")

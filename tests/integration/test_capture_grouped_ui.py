@@ -17,7 +17,6 @@ from bio_ce.capture.judge import NEW
 from bio_ce.control_store import MODE_AUTO_MEMORY
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from bio_ce.ui.hub.captured import days_left
-from bio_ce.ui.hub.data import SUGGESTIONS
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.integration.test_desktop_ui_redesign import new_root
 
@@ -63,7 +62,7 @@ class CaptureGroupedTests(unittest.TestCase):
                                    quote=content, now=now, session_id=session)
 
     def open_tab(self):
-        self.app.open_state(SUGGESTIONS)
+        self.app.open_check("capture")  # D-110: a chip of "To check" (was the Suggestions tab)
         self.root.update()
         return self.app.memories.suggestions
 

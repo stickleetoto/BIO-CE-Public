@@ -18,6 +18,7 @@ from bio_ce.ui.dialogs import HistoryDialog
 from bio_ce.ui.format import format_timestamp, preview
 from bio_ce.ui.hub.actions import HubActions
 from bio_ce.ui.hub.cards import CardGrid
+from bio_ce.ui.hub.check import ALL as CHECK_ALL, CheckChips, CheckView, FILTERS as CHECK_FILTERS, check_counts
 from bio_ce.ui.hub.common import (
     GAP,
     columns_for,
@@ -45,15 +46,17 @@ from bio_ce.ui.hub.drawer import Drawer
 from bio_ce.ui.hub.filters import FilterBar
 from bio_ce.ui.hub.keys import HubKeys
 from bio_ce.ui.hub.quick import QuickAdd, SelectionBar, copy_items
-from bio_ce.ui.hub.reviews import ReviewsView
-from bio_ce.ui.hub.suggestions import SuggestionsView
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
 from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXS
 from bio_ce.ui.widgets import Button, Card, EmptyState, FlowFrame, ScrollFrame, SearchBox, WrapLabel, section_label
 
-TAB_KEYS = {MEMORIES: "hub.tab.memories", INBOX: "hub.tab.inbox", SUGGESTIONS: "hub.tab.suggestions",
-            REVIEWS: "hub.tab.reviews"}
+CHECK = "check"  # the "To check" tab (hub/check.py): reviews, candidates, suggestions, and the folded inbox
+TABS = (MEMORIES, CHECK)
+TAB_KEYS = {MEMORIES: "hub.tab.memories", CHECK: "hub.tab.check"}
+# The states each tab shows: Memories also shows the retracted ones (its filter menu), To check also the inbox's
+# card view (its inbox chip).
+TAB_STATES = {MEMORIES: (MEMORIES, RETRACTED), CHECK: (CHECK, INBOX)}
 
 
 class HubPage(Page):
@@ -132,14 +135,17 @@ class HubPage(Page):
         self.tab_rule = tk.Frame(self, height=1, background=c.border)
         self.tab_rule.pack(fill="x", pady=(0, theme.px(SPACE_L)))
         self.tabs: dict[str, Button] = {}
-        for state in STATES:
+        for state in TABS:
             self.tabs[state] = self.tab_row.add(Button(self.tab_row, theme, t(TAB_KEYS[state]), variant="tab",
                                                        size="compact", command=lambda s=state: self.show_state(s)))
-        # Retracted memories: a view reached from here, not a fifth tab (decision logged in the U1+U2 report).
+        # Retracted memories: reached from the Memories tab's filter menu (owner 2026-11-21); while they are shown,
+        # this link says so and goes back.
         self.retracted_tab = self.tab_row.add(Button(self.tab_row, theme, t("hub.tab.retracted"), variant="link",
-                                                     size="compact", command=lambda: self.show_state(RETRACTED),
+                                                     size="compact", command=lambda: self.show_state(MEMORIES),
                                                      tooltip=t("hub.retracted.tip")))
         self.tab_row.set_visible(self.retracted_tab, False)
+        self.check_filter = CHECK_ALL
+        self.check_counts: dict[str, int] = {}
         self.result_label = self.tab_row.add(tk.Label(self.tab_row, text="", font=theme.font("caption"),
                                                       background=c.bg, foreground=c.text_muted))
         self.tab_row.add(self.tab_tools)
@@ -147,6 +153,7 @@ class HubPage(Page):
         # Content and drawer ------------------------------------------------------------------------------------
         self.body = tk.Frame(self, background=c.bg)
         self.body.pack(fill="both", expand=True)
+        self.check_chips = CheckChips(self, self)  # above the content on the "To check" tab
         self.content = tk.Frame(self.body, background=c.bg)
         self.content.pack(side="left", fill="both", expand=True)
         self.drawer = Drawer(self.body, self)
@@ -158,6 +165,8 @@ class HubPage(Page):
         self.tools.pack(fill="x")
         self.quick_add = QuickAdd(self.tools, self)
         self.filter_bar = FilterBar(self.tools, app, lambda _view: self.refresh(), sort_parent=self.tab_tools)
+        self.filter_bar.on_retracted = lambda: self.show_state(RETRACTED)
+        self.retracted_count = 0
         self.selection_bar = SelectionBar(self.tools, self)
         self._anchor_key: str | None = None
         self.cleanup = Card(self.cards_view, theme, padding=SPACE_L)
@@ -188,8 +197,9 @@ class HubPage(Page):
                                           message=t("hub.retracted.empty_message"),
                                           actions=((t("hub.retracted.back"), lambda: self.show_state(MEMORIES),
                                                     "secondary"),))
-        self.suggestions = SuggestionsView(self.content, self)
-        self.reviews = ReviewsView(self.content, self)
+        self.check = CheckView(self.content, self)
+        self.suggestions = self.check.suggestions
+        self.reviews = self.check.reviews
         self.keys = HubKeys(self)
         self.bind("<Configure>", lambda _e: self.after_idle(self.relayout), add="+")
 
@@ -250,16 +260,26 @@ class HubPage(Page):
         except Exception:  # noqa: BLE001 - a count must never break the screen
             self.app.notify("error", t("hub.read_failed"), title=t("hub.read_failed_title"))
             self.counts = {state: 0 for state in STATES}
+        try:
+            self.check_counts = check_counts(self.data, self.space_filter)
+        except Exception:  # noqa: BLE001 - a count must never break the screen
+            self.check_counts = {}
+        numbers = {MEMORIES: self.counts.get(MEMORIES, 0), CHECK: self.check_counts.get(CHECK_ALL, 0)}
         for state, button in self.tabs.items():
-            count = self.counts.get(state, 0)
-            button.set_text(f"{t(TAB_KEYS[state])} {count:,}")
-            button.set_variant("tab_selected" if state == self.state else "tab")
+            button.set_text(f"{t(TAB_KEYS[state])} {numbers[state]:,}")
+            button.set_variant("tab_selected" if self.state in TAB_STATES[state] else "tab")
         retracted = self.data.retracted_count(self.space_filter)
-        self.retracted_tab.set_text(f"{t('hub.tab.retracted')} {retracted:,}")
-        self.tab_row.set_visible(self.retracted_tab, bool(retracted) or self.state == RETRACTED)
-        self.retracted_tab.set_variant("tab_selected" if self.state == RETRACTED else "link")
+        self.retracted_count = retracted
+        self.retracted_tab.set_text(t("hub.retracted.viewing", count=retracted))
+        self.tab_row.set_visible(self.retracted_tab, self.state == RETRACTED)
+        self.filter_bar.show_retracted(retracted if self.state == MEMORIES else None)
         self.tab_row.relayout()
-        for view in (self.cards_view, self.suggestions, self.reviews):
+        if self.state in TAB_STATES[CHECK]:
+            self.check_chips.pack(fill="x", pady=(0, self.theme.px(SPACE_M)), before=self.body)
+            self.check_chips.show(self.check_counts, INBOX if self.state == INBOX else self.check_filter)
+        else:
+            self.check_chips.pack_forget()
+        for view in (self.cards_view, self.check):
             view.pack_forget()
         query = self.query.get().strip()
         if self.state in (MEMORIES, INBOX, RETRACTED):
@@ -277,14 +297,11 @@ class HubPage(Page):
             self._empty_states(query)
             for card in self.grid.card_list():
                 card.set_state(selected=card.key in self.selected_keys, opened=card.key == self.open_key)
-        elif self.state == SUGGESTIONS:
-            self.items = []
-            self.suggestions.pack(fill="both", expand=True)
-            self.suggestions.refresh()
         else:
-            self.reviews.pack(fill="both", expand=True)
-            self.items = self.data.items(REVIEWS, self.space_filter, query)
-            self.reviews.refresh(self.items)
+            self.check.pack(fill="both", expand=True)
+            self.check.filter = self.check_filter
+            self.check.refresh(self.check_counts, query)
+            self.items = list(self.reviews.items)
         if query:
             self.result_label.configure(text=t("hub.results", count=len(self.items), query=preview(query, 40)))
         else:
@@ -519,11 +536,37 @@ class HubPage(Page):
     # Tabs and spaces --------------------------------------------------------------------------------------------
 
     def show_state(self, state: str) -> None:
+        """A tab or a view. The suggestions and reviews of earlier versions are sections of "To check" now:
+        suggestions open its cleanup-suggestions chip (with "Find suggestions"), reviews everything (they come
+        first)."""
+        if state == SUGGESTIONS:
+            self.show_check("suggest")
+            return
+        if state == REVIEWS:
+            self.show_check(CHECK_ALL)
+            return
+        if state == CHECK and self.state == INBOX:
+            state, self.check_filter = CHECK, CHECK_ALL  # the tab itself, from its inbox view: everything
         if state == self.state and not self.stale:
             return
         if self.drawer_open and not self.close_drawer():
             return
         self.state = state
+        self.selected_keys = set()
+        self.refresh()
+
+    def show_check(self, part: str) -> None:
+        """The "To check" tab on one of its chips (``check.FILTERS``), or the inbox's card view (``INBOX``)."""
+        if part == INBOX:
+            self.show_state(INBOX)
+            return
+        if part not in CHECK_FILTERS:
+            raise ValueError(part)
+        if self.state == CHECK and self.check_filter == part and not self.stale:
+            return
+        if self.drawer_open and not self.close_drawer():
+            return
+        self.state, self.check_filter = CHECK, part
         self.selected_keys = set()
         self.refresh()
 

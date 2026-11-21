@@ -60,7 +60,7 @@ STRINGS: dict[str, object] = {
     "shortcut.list": "Show this list of keys",
     "shortcut.dialog_title": "Keyboard shortcuts",
     # The memory screen (v0.4.4 §2.2)
-    "hub.subtitle": "Memories, the inbox, suggestions, and reviews in one place",
+    "hub.subtitle": "Your memories and what to check, in one place",
     "hub.search": "Search memories (Ctrl+F)",
     "hub.add": "Add",
     "hub.add_tip": "Add a memory (Ctrl+N)",
@@ -70,10 +70,30 @@ STRINGS: dict[str, object] = {
     "hub.export_tip": "Save memories as a text file to paste into another AI",
     "hub.space": "Space",
     "hub.tab.memories": "Memories",
-    "hub.tab.inbox": "Inbox",
-    "hub.tab.suggestions": "Suggestions",
-    "hub.tab.reviews": "Reviews",
+    "hub.tab.check": "To check",
     "hub.tab.retracted": "Deleted memories",
+    "hub.retracted.viewing": {"one": "Showing {count} deleted memory · Back to memories",
+                              "other": "Showing {count} deleted memories · Back to memories"},
+    "hub.filter.retracted": "Show deleted memories ({count})",
+    # "To check" tab (design BIO_CE_V045_REVIEW_TAB_DESIGN.md, owner A plan 2026-11-21)
+    "hub.check.chip.all": "All",
+    "hub.check.chip.change": "Memory changes",
+    "hub.check.chip.new": "New to check",
+    "hub.check.chip.capture": "Found in conversations",
+    "hub.check.chip.suggest": "Cleanup suggestions",
+    "hub.check.chip.inbox": "Inbox",
+    "hub.check.section.change": "Memory changes · {count}",
+    "hub.check.section.new": "New memories to check · {count}",
+    "hub.check.section.suggest": "Cleanup suggestions · {count}",
+    "hub.check.inbox_section": "Inbox · {count}",
+    "hub.check.inbox_hint": "not sorted yet · folded, the least urgent",
+    "hub.check.inbox_all": "Show the whole inbox",
+    "hub.check.inbox_all_count": "Show the whole inbox ({count})",
+    "hub.check.inbox_open": "Open",
+    "hub.check.inbox_keep": "To memories",
+    "hub.check.empty_title": "Nothing to check",
+    "hub.check.empty_message": "Requests from AI tools, candidates found in conversations, and cleanup suggestions "
+                               "gather here.",
     "hub.results": {"one": "{count} result for “{query}”", "other": "{count} results for “{query}”"},
     "hub.show_more": {"one": "Show {count} more", "other": "Show {count} more"},
     "hub.select_first": "Select a card first.",
@@ -323,9 +343,9 @@ STRINGS: dict[str, object] = {
     "hub.cleanup.kept_title": "Kept",
     "hub.cleanup.not_kept": "Not kept",
     "hub.cleanup.proposed": {"one": "{count} inbox item went unused for a while and is proposed for discarding. Keep "
-                                    "it on the Inbox tab if you want it.",
+                                    "it in the inbox on the To check tab if you want it.",
                              "other": "{count} inbox items went unused for a while and are proposed for discarding. "
-                                      "Keep the ones you want on the Inbox tab."},
+                                      "Keep the ones you want in the inbox on the To check tab."},
     "hub.cleanup.proposed_title": "Inbox clean-up",
     # Retracted memories (owner decision 2026-11-16: they can be forgotten completely)
     "hub.retracted.tip": "Memories you deleted: hidden from hosts, but still in the file. Forget them completely "
@@ -372,7 +392,6 @@ STRINGS: dict[str, object] = {
     "hub.sugg.intro": "BIO CE compares what is in the inbox and suggests merging repeats, keeping items your hosts "
                       "keep using, and updating memories an item adds to. It never calls an AI model, and nothing "
                       "changes until you approve.",
-    "hub.sugg.empty_title": "No suggestions",
     "hub.sugg.empty_message": "Nothing to sort right now. BIO CE looks again every day and after imports.",
     "hub.sugg.update_note": "Updates your memory with what the inbox item adds. You can edit the text first.",
     "hub.sugg.extras": "Only in the other items",
@@ -420,9 +439,6 @@ STRINGS: dict[str, object] = {
     "hub.sugg.reject_all_button": "Reject all",
     # Reviews tab (v0.4.4 §2.3)
     "hub.review.intro": "What AI hosts asked to change · nothing changes before you approve",
-    "hub.review.empty_title": "Nothing to review",
-    "hub.review.empty_message": "When a host proposes an uncertain change or asks to delete a memory, it waits here "
-                                "for you.",
     "hub.review.kind_create": "New memory",
     "hub.review.kind_update": "Change",
     "hub.review.kind_retract": "Retraction request",
@@ -461,11 +477,12 @@ STRINGS: dict[str, object] = {
     "hub.review.rejected_title": "Review rejected",
     "hub.review.reject_failed": "Couldn't reject the suggestion",
     # Connections, dashboard, import (v0.4.4 moves)
-    "connections.open_reviews": "Reviews are on the Memories page",
+    "connections.open_reviews": "What AI tools ask is under To check on the Memories page",
     "connections.open_reviews_count": {"one": "{count} review waits on the Memories page",
                                        "other": "{count} reviews wait on the Memories page"},
-    "dashboard.reviews": "Waiting for your review",
-    "dashboard.reviews_open": "Open reviews",
+    "dashboard.check": "To check",
+    "dashboard.check_open": "Check now",
+    "dashboard.check_inbox": "Inbox {count}",
     "dashboard.nothing_waiting": "Nothing waiting",
     "dashboard.inbox_and_suggestions": "Inbox {inbox} · Suggestions {suggestions}",
     "import.back": "Back to memories",
@@ -476,8 +493,8 @@ STRINGS: dict[str, object] = {
                                 "text again: what was saved shows as already there, so Import adds only the rest. Or "
                                 "undo it in Recent imports."},
     "import.partial_title": "Import interrupted",
-    "import.suggested": {"one": "BIO CE has {count} sorting suggestion for them on the Suggestions tab.",
-                         "other": "BIO CE has {count} sorting suggestions for them on the Suggestions tab."},
+    "import.suggested": {"one": "BIO CE has {count} sorting suggestion for them on the To check tab.",
+                         "other": "BIO CE has {count} sorting suggestions for them on the To check tab."},
     # v0.4.4 K3/K5 import preview and MCP servers
     "import.set_date.button": "Set date…",
     "import.set_date.title": {"one": "Set the date of {count} entry", "other": "Set the date of {count} entries"},
@@ -1098,13 +1115,14 @@ STRINGS: dict[str, object] = {
     "import.paste.whose_message": "There are no speaker lines (\"You said:\" and the like). If you wrote all of it, BIO CE looks for candidates in all of it.",
     "import.paste.whose_yes": "Yes, all mine",
     "import.paste.only_mine": "Paste only the parts you wrote.",
-    "import.paste.found": {"one": "Added {count} memory candidate to Suggestions.", "other": "Added {count} memory candidates to Suggestions."},
+    "import.paste.found": {"one": "Added {count} memory candidate to the To check tab.",
+                           "other": "Added {count} memory candidates to the To check tab."},
     "import.paste.none": "No memory candidates found.",
     "dashboard.capture_waiting": {"one": "{count} candidate found in conversations", "other": "{count} candidates found in conversations"},
     "dashboard.capture_expired": {"one": "{count} candidate expired this week", "other": "{count} candidates expired this week"},
     "settings.capture.title": "Capture",
     "settings.capture.description": "Turn it on or off for each tool in Connections. Up to {limit} candidates a day "
-                                    "show in Suggestions; one not decided in {days} days has its text erased.",
+                                    "show on the To check tab; one not decided in {days} days has its text erased.",
     "settings.capture.expired_note": "Expired candidates' text was erased.",
     "settings.capture.excluded_title": "Excluded folders",
     "settings.capture.excluded_note": "Conversations held in these folders are not used for candidates. Only the "
@@ -1174,9 +1192,9 @@ STRINGS: dict[str, object] = {
     "capture.pause.forever": "Until I resume",
     "capture.pause.confirm": "Pause",
     "capture.ran": {"one": "Found {count} new candidate in conversations. From a conversation still going, it shows "
-                           "in Suggestions 15 minutes after the conversation stops.",
+                           "on the To check tab 15 minutes after the conversation stops.",
                     "other": "Found {count} new candidates in conversations. Those from a conversation still going "
-                             "show in Suggestions 15 minutes after the conversation stops."},
+                             "show on the To check tab 15 minutes after the conversation stops."},
     "capture.ran_none": "No new candidates.",
     "capture.run_failed": "BIO CE couldn't read the conversations. Try again in a moment.",
     "capture.preview.title": "Capture comparison (evaluation)",

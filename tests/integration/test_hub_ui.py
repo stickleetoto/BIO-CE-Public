@@ -153,9 +153,11 @@ class HubUiTests(unittest.TestCase):
     def test_one_screen_with_search_chips_tabs_and_cards_from_every_space(self):
         hub = self.hub
         self.assertEqual(list(hub.chips), [ALL_SPACES, "general", "personal"])  # Personal only while it is on
+        # Owner 2026-11-21 (D-110): two tabs; the inbox, suggestions, and reviews are sections of "To check", whose
+        # number leaves the folded inbox out (was: four tabs with their own numbers).
         self.assertEqual({key: tab.text for key, tab in hub.tabs.items()},
-                         {"memories": "Memories 3", "inbox": "Inbox 1", "suggestions": "Suggestions 0",
-                          "reviews": "Reviews 0"})
+                         {"memories": "Memories 3", "check": "To check 0"})
+        self.assertEqual(hub.check_counts["inbox"], 1)
         self.assertEqual({item.title for item in hub.items}, {"Editor", "Indent", "Running"})
         self.assertNotIn("Old phone", {item.title for item in hub.items}, "a retracted memory is never current")
         card = self.card(self.private.memory_id)
@@ -446,8 +448,14 @@ class HubUiTests(unittest.TestCase):
 
     def test_retracted_memories_are_found_and_can_only_be_forgotten(self):
         hub = self.hub
-        self.assertTrue(hub.retracted_tab.winfo_manager())
-        self.assertEqual(hub.retracted_tab.text, "Deleted memories 1")
+        # D-110: reached from the Memories tab's filter menu (was: a link beside the tabs).
+        self.assertTrue(hub.filter_bar.is_visible(hub.filter_bar.retracted_link))
+        self.assertEqual(hub.filter_bar.retracted_link.cget("text"), "Show deleted memories (1)")
+        hub.filter_bar.on_retracted()
+        self.assertEqual(hub.state, RETRACTED)
+        self.assertTrue(hub.retracted_tab.winfo_manager(), "while they are shown, a link goes back")
+        hub.retracted_tab.invoke()
+        self.assertEqual(hub.state, MEMORIES)
         hub.show_state(RETRACTED)
         self.assertEqual([item.title for item in hub.items], ["Old phone"])
         card = self.card(self.gone_id, RETRACTED)
@@ -519,13 +527,13 @@ class HubUiTests(unittest.TestCase):
             self.hub.card_clicked(self.card(self.first.memory_id))
             self.settle()
             self.assertFalse(self.hub.drawer.danger.winfo_manager())
-            self.assertFalse(self.hub.retracted_tab.winfo_manager())
+            self.assertFalse(self.hub.filter_bar.is_visible(self.hub.filter_bar.retracted_link))  # D-110
             self.assertEqual(HubData(self.app).items(RETRACTED, ALL_SPACES), [])
         self.hub.refresh()
         self.hub.open_item(self.card(self.first.memory_id).item)
         self.settle()
         self.assertTrue(self.hub.drawer.danger.winfo_manager())  # positive control
-        self.assertTrue(self.hub.retracted_tab.winfo_manager())
+        self.assertTrue(self.hub.filter_bar.is_visible(self.hub.filter_bar.retracted_link))  # D-110
 
     # Shell: badges, settings, shortcuts -------------------------------------------------------------------------
 

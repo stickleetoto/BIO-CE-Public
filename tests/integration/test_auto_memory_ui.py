@@ -250,9 +250,12 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         self.assertTrue(app.nav["memories"].badge.winfo_manager())
         self.assertFalse(app.nav["connections"].badge.winfo_manager(), "Connections shows no count any more")
         app.review_detail_target = None
-        app.dashboard.review_detail.invoke()  # the number's link opens the Reviews tab
+        # D-110 (owner 2026-11-21): the number's link opens the "To check" tab, where reviews come first (was: the
+        # Reviews tab).
+        app.dashboard.review_detail.invoke()
         self.assertIs(app.current, app.memories)
-        self.assertEqual(app.memories.state, REVIEWS)
+        self.assertEqual((app.memories.state, app.memories.check_filter), ("check", "all"))
+        self.assertEqual(len(app.memories.reviews.review_cards), 3)
         app.show_page("dashboard")
         # The status pill sits on its own line under the host name, inside the card.
         control.set_mode(self.connections.grant.connection_id, MODE_AUTO_MEMORY)
@@ -281,7 +284,10 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         # v0.4.4: the review queue is the Reviews tab of the memory screen (moved from Connections).
         app.open_state(REVIEWS)
         page = app.memories.reviews
-        self.assertEqual(app.memories.tabs[REVIEWS].text, "Reviews 4")
+        # D-110: the reviews are sections of "To check" (was: "Reviews 4" on a tab of their own).
+        self.assertEqual(app.memories.tabs["check"].text, "To check 4")
+        self.assertEqual(app.memories.check_counts["change"], 1)
+        self.assertEqual(app.memories.check_counts["new"], 3)
 
         page.approve(review_item(app, first))
         self.assertEqual(self.service.count(), 2)
@@ -302,7 +308,7 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         self.assertEqual(control.pending_review_count(), 1, "a reject waits for Undo like a delete")
         app.pending.flush()
         self.assertEqual(control.pending_review_count(), 0)
-        self.assertEqual(app.memories.tabs[REVIEWS].text, "Reviews 0")
+        self.assertEqual(app.memories.tabs["check"].text, "To check 0")  # D-110 (was "Reviews 0")
         app.show_page("connections")
         self.assertTrue(app.connections.activity_list.winfo_children())
 

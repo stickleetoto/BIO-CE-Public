@@ -58,7 +58,7 @@ STRINGS: dict[str, object] = {
     "shortcut.list": "이 단축키 목록 보기",
     "shortcut.dialog_title": "단축키",
     # The memory screen
-    "hub.subtitle": "기억·수집함·제안·검토 대기를 한곳에서",
+    "hub.subtitle": "기억과 확인할 것을 한곳에서",
     "hub.search": "기억 검색 (Ctrl+F)",
     "hub.add": "추가",
     "hub.add_tip": "기억 추가 (Ctrl+N)",
@@ -68,10 +68,29 @@ STRINGS: dict[str, object] = {
     "hub.export_tip": "다른 AI에 붙여 넣을 수 있게 기억을 텍스트 파일로 저장",
     "hub.space": "공간",
     "hub.tab.memories": "기억",
-    "hub.tab.inbox": "수집함",
-    "hub.tab.suggestions": "제안",
-    "hub.tab.reviews": "검토 대기",
+    "hub.tab.check": "확인할 것",
     "hub.tab.retracted": "삭제한 기억",
+    "hub.retracted.viewing": {"one": "삭제한 기억 {count}개를 보는 중 · 기억으로 돌아가기",
+                              "other": "삭제한 기억 {count}개를 보는 중 · 기억으로 돌아가기"},
+    "hub.filter.retracted": "삭제한 기억 보기 ({count})",
+    # "To check" tab (design BIO_CE_V045_REVIEW_TAB_DESIGN.md, owner A plan 2026-11-21)
+    "hub.check.chip.all": "전체",
+    "hub.check.chip.change": "기억 바꾸기",
+    "hub.check.chip.new": "새 기억 확인",
+    "hub.check.chip.capture": "대화에서 찾음",
+    "hub.check.chip.suggest": "정리 제안",
+    "hub.check.chip.inbox": "수집함",
+    "hub.check.section.change": "기억 바꾸기 · {count}개",
+    "hub.check.section.new": "새 기억 확인 · {count}개",
+    "hub.check.section.suggest": "정리 제안 · {count}개",
+    "hub.check.inbox_section": "수집함 · {count}개",
+    "hub.check.inbox_hint": "정리 안 한 기억 · 가장 덜 급해서 접어 둠",
+    "hub.check.inbox_all": "수집함 모두 보기",
+    "hub.check.inbox_all_count": "수집함 모두 보기 ({count})",
+    "hub.check.inbox_open": "열기",
+    "hub.check.inbox_keep": "기억으로",
+    "hub.check.empty_title": "확인할 것이 없습니다",
+    "hub.check.empty_message": "AI 도구의 요청, 대화에서 찾은 후보, 정리 제안이 생기면 여기에 모입니다.",
     "hub.results": {"other": "“{query}” 검색 결과 {count}개"},
     "hub.show_more": {"other": "{count}개 더 보기"},
     "hub.select_first": "먼저 카드를 고르세요.",
@@ -306,7 +325,7 @@ STRINGS: dict[str, object] = {
     "hub.cleanup.kept_title": "보관함",
     "hub.cleanup.not_kept": "보관하지 못함",
     "hub.cleanup.proposed": {"other": "수집함 항목 {count}개가 한동안 쓰이지 않아 버림 제안이 되었습니다. 남길 것은 "
-                                      "수집함 탭에서 보관하세요."},
+                                      "확인할 것 탭의 수집함에서 보관하세요."},
     "hub.cleanup.proposed_title": "수집함 정리",
     # Retracted memories
     "hub.retracted.tip": "삭제한 기억: AI 도구는 보지 못하지만 파일에는 남아 있습니다. 여기서 완전히 잊을 수 있습니다.",
@@ -347,7 +366,6 @@ STRINGS: dict[str, object] = {
     "hub.sugg.intro_short": "수집함을 정리하자는 제안입니다. 승인하기 전에는 아무것도 바뀌지 않습니다.",
     "hub.sugg.intro": "BIO CE가 수집함을 비교해 반복된 것 합치기, AI 도구가 계속 쓰는 것 남기기, 기억에 더할 내용으로 "
                       "바꾸기를 제안합니다. AI 모델을 부르지 않으며, 승인하기 전에는 아무것도 바뀌지 않습니다.",
-    "hub.sugg.empty_title": "제안이 없습니다",
     "hub.sugg.empty_message": "지금은 정리할 것이 없습니다. 매일, 그리고 가져오기 뒤에 다시 찾습니다.",
     "hub.sugg.update_note": "수집함 항목이 더하는 내용으로 기억을 바꿉니다. 먼저 글을 고칠 수 있습니다.",
     "hub.sugg.extras": "다른 항목에만 있는 내용",
@@ -389,8 +407,6 @@ STRINGS: dict[str, object] = {
     "hub.sugg.reject_all_button": "모두 거절",
     # Reviews tab
     "hub.review.intro": "AI 도구가 바꾸자고 한 것 · 승인하기 전에는 아무것도 바뀌지 않습니다",
-    "hub.review.empty_title": "검토할 것이 없습니다",
-    "hub.review.empty_message": "AI 도구가 불확실한 변경을 제안하거나 기억을 지우자고 하면 여기서 기다립니다.",
     "hub.review.kind_create": "새 기억",
     "hub.review.kind_update": "변경",
     "hub.review.kind_retract": "철회 요청",
@@ -428,10 +444,11 @@ STRINGS: dict[str, object] = {
     "hub.review.rejected_title": "검토 거절함",
     "hub.review.reject_failed": "제안을 거절하지 못함",
     # Connections, dashboard, import
-    "connections.open_reviews": "검토 대기는 기억 화면에 있습니다",
+    "connections.open_reviews": "AI 도구의 요청은 기억 화면의 확인할 것에 있습니다",
     "connections.open_reviews_count": {"other": "기억 화면에서 검토 {count}개가 기다립니다"},
-    "dashboard.reviews": "검토 대기",
-    "dashboard.reviews_open": "검토 열기",
+    "dashboard.check": "확인할 것",
+    "dashboard.check_open": "확인하기",
+    "dashboard.check_inbox": "수집함 {count}",
     "dashboard.nothing_waiting": "기다리는 것 없음",
     "dashboard.inbox_and_suggestions": "수집함 {inbox} · 제안 {suggestions}",
     "import.back": "기억으로",
@@ -439,7 +456,7 @@ STRINGS: dict[str, object] = {
                                 "것은 이미 있음으로 나오므로, 가져오기를 누르면 나머지만 더합니다. 최근 가져오기에서 "
                                 "취소할 수도 있습니다."},
     "import.partial_title": "가져오기 중단됨",
-    "import.suggested": {"other": "제안 탭에 이 항목들의 정리 제안이 {count}개 있습니다."},
+    "import.suggested": {"other": "확인할 것 탭에 이 항목들의 정리 제안이 {count}개 있습니다."},
     # v0.4.4 K3/K5 import preview and MCP servers
     "import.set_date.button": "날짜 넣기…",
     "import.set_date.title": {"other": "항목 {count}개의 날짜 넣기"},
@@ -1043,12 +1060,13 @@ STRINGS: dict[str, object] = {
     "import.paste.whose_message": "말한 사람 표시(\"나의 말:\", \"You said:\" 등)가 없습니다. 전부 내가 쓴 글이면 그대로 후보를 찾습니다.",
     "import.paste.whose_yes": "네, 전부 내 글",
     "import.paste.only_mine": "내가 쓴 부분만 붙여 넣어 주세요.",
-    "import.paste.found": {"one": "기억 후보 {count}개를 제안 탭에 올렸습니다.", "other": "기억 후보 {count}개를 제안 탭에 올렸습니다."},
+    "import.paste.found": {"one": "기억 후보 {count}개를 확인할 것 탭에 올렸습니다.",
+                           "other": "기억 후보 {count}개를 확인할 것 탭에 올렸습니다."},
     "import.paste.none": "기억 후보를 찾지 못했습니다.",
     "dashboard.capture_waiting": {"one": "대화에서 찾은 후보 {count}개", "other": "대화에서 찾은 후보 {count}개"},
     "dashboard.capture_expired": {"one": "이번 주 만료된 후보 {count}개", "other": "이번 주 만료된 후보 {count}개"},
     "settings.capture.title": "대화 수집",
-    "settings.capture.description": "켜기·끄기는 연결 화면의 도구마다 있습니다. 후보는 하루 최대 {limit}개까지 제안 탭에 "
+    "settings.capture.description": "켜기·끄기는 연결 화면의 도구마다 있습니다. 후보는 하루 최대 {limit}개까지 확인할 것 탭에 "
                                     "보이고, {days}일 안에 정하지 않으면 내용을 지웁니다.",
     "settings.capture.expired_note": "만료된 후보는 내용이 지워졌습니다.",
     "settings.capture.excluded_title": "제외한 폴더",
@@ -1112,10 +1130,10 @@ STRINGS: dict[str, object] = {
     "capture.pause.today": "오늘",
     "capture.pause.forever": "다시 켤 때까지",
     "capture.pause.confirm": "일시정지",
-    "capture.ran": {"one": "대화에서 새 후보 {count}개를 찾았습니다. 진행 중인 대화의 후보는 대화가 15분 멈춘 뒤 제안 탭에 "
-                           "보입니다.",
-                    "other": "대화에서 새 후보 {count}개를 찾았습니다. 진행 중인 대화의 후보는 대화가 15분 멈춘 뒤 제안 탭에 "
-                             "보입니다."},
+    "capture.ran": {"one": "대화에서 새 후보 {count}개를 찾았습니다. 진행 중인 대화의 후보는 대화가 15분 멈춘 뒤 확인할 것 "
+                           "탭에 보입니다.",
+                    "other": "대화에서 새 후보 {count}개를 찾았습니다. 진행 중인 대화의 후보는 대화가 15분 멈춘 뒤 확인할 것 "
+                             "탭에 보입니다."},
     "capture.ran_none": "새 후보가 없습니다.",
     "capture.run_failed": "대화를 읽지 못했습니다. 잠시 뒤 다시 해 보세요.",
     "capture.preview.title": "수집 방식 비교 (평가용)",

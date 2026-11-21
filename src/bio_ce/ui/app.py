@@ -428,11 +428,16 @@ class BIOCEDesktop:
             self.memories.open_memory(memory_id)
 
     def open_state(self, state: str, *, batch_id: str | None = None) -> None:
-        """The memory screen on one of its tabs (memories, inbox, suggestions, reviews)."""
+        """The memory screen on a tab or view: memories, the inbox; suggestions and reviews open "To check"."""
         if self.show_page("memories"):
             self.memories.show_state(state)
             if state == SUGGESTIONS and batch_id is not None:
                 self.suggestions.show_batch(batch_id)
+
+    def open_check(self, part: str) -> None:
+        """The memory screen's "To check" tab on one chip (hub/check.py FILTERS, or the inbox)."""
+        if self.show_page("memories"):
+            self.memories.show_check(part)
 
     def _bind_shortcuts(self) -> None:
         # The table in bio_ce.ui.shortcuts lists every key; the memory screen binds its own (hub/keys.py).
@@ -596,6 +601,25 @@ class BIOCEDesktop:
         except Exception:  # noqa: BLE001 - a count must never break the window
             return None
 
+    def pending_check_counts(self) -> dict | None:
+        """What the "To check" tab holds, from the control file: reviews, conversation candidates, cleanup
+        suggestions, and (apart) the inbox; ``total`` leaves the folded inbox out (owner 2026-11-21). None when the
+        control file can't be read."""
+        control = getattr(self.connection_manager, "control", None)
+        if control is None:
+            return None
+        try:
+            reviews = int(control.pending_review_count())
+            proposals = int(control.pending_proposal_count())
+        except Exception:  # noqa: BLE001 - a count must never break the window
+            return None
+        try:
+            candidates = int(control.capture_count("pending"))
+        except Exception:  # noqa: BLE001 - an older control file has no candidates
+            candidates = 0
+        return {"reviews": reviews, "capture": candidates, "suggest": proposals, "inbox": self.inbox_count_all(),
+                "total": reviews + candidates + proposals}
+
     def pending_cleanup_count(self) -> int | None:
         """Inbox items to sort: proposed discards plus sorting suggestions; None when the control file can't be read."""
         control = getattr(self.connection_manager, "control", None)
@@ -621,7 +645,7 @@ class BIOCEDesktop:
             self.nav["connections"].set_alert(self.connection_problem())
         dashboard = getattr(self, "dashboard", None)
         if dashboard is not None:
-            dashboard.show_review_count(reviews)
+            dashboard.show_check_counts(self.pending_check_counts())
 
     # Spaces and the inbox -------------------------------------------------
 

@@ -10,7 +10,7 @@ import tkinter as tk
 from bio_ce.connections import HostStatus, auto_memory_support
 from bio_ce.engine.contract import EngineUnavailable
 from bio_ce.ui.format import HOSTS, body_without_title, host_name, preview, relative_time
-from bio_ce.ui.hub.data import REVIEWS, SUGGESTIONS
+from bio_ce.ui.hub.data import INBOX
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
 from bio_ce.ui.theme import RECENT_TWO_COLUMNS_FROM, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXS
@@ -111,18 +111,25 @@ class DashboardPage(Page):
                                           t("dashboard.connected_of", count=len(HOSTS)), muted=True)
         self.hosts_detail.pack(fill="x")
 
-        # v0.4.4 §2.4: one number, the review queue; it and its link open the memory screen's Reviews tab.
-        caption_label(self.review_card.body, theme, t("dashboard.reviews")).pack(fill="x")
-        self.review_value = tk.Label(self.review_card.body, text="0", font=theme.font("stat"), background=c.surface,
+        # One number: everything on the memory screen's "To check" tab except the folded inbox, whose number stands
+        # small beside it (owner 2026-11-21; it was the review queue only, v0.4.4 §2.4). Both open the tab.
+        caption_label(self.review_card.body, theme, t("dashboard.check")).pack(fill="x")
+        number_row = tk.Frame(self.review_card.body, background=c.surface)
+        number_row.pack(fill="x")
+        self.review_value = tk.Label(number_row, text="0", font=theme.font("stat"), background=c.surface,
                                      foreground=c.text, anchor="w", cursor="hand2")
-        self.review_value.pack(fill="x")
-        self.review_detail = Button(self.review_card.body, theme, t("dashboard.reviews_open"), variant="link",
-                                    command=lambda: app.open_state(REVIEWS))
+        self.review_value.pack(side="left")
+        self.inbox_value = tk.Label(number_row, text="", font=theme.font("caption"), background=c.surface,
+                                    foreground=c.text_muted, anchor="w", cursor="hand2")
+        self.inbox_value.pack(side="left", anchor="s", padx=(theme.px(SPACE_S), 0), pady=(0, theme.px(SPACE_XS)))
+        self.inbox_value.bind("<ButtonRelease-1>", lambda _e: app.open_check(INBOX))
+        self.review_detail = Button(self.review_card.body, theme, t("dashboard.check_open"), variant="link",
+                                    command=lambda: app.open_check("all"))
         self.review_detail.pack(anchor="w")
-        self.review_value.bind("<ButtonRelease-1>", lambda _e: app.open_state(REVIEWS))
+        self.review_value.bind("<ButtonRelease-1>", lambda _e: app.open_check("all"))
         # v0.4.5 R2 §7.2: candidates found in conversations (not in the sidebar badge) and this week's expired ones.
         self.capture_line = Button(self.review_card.body, theme, "", variant="link",
-                                   command=lambda: app.open_state(SUGGESTIONS))
+                                   command=lambda: app.open_check("capture"))
         self.expired_line = Button(self.review_card.body, theme, "", variant="link",
                                    command=lambda: app.open_capture_settings())
 
@@ -315,7 +322,7 @@ class DashboardPage(Page):
                 connected += 1
         self.hosts_value.configure(text=str(connected))
         self.hosts_detail.configure(text=t("dashboard.connected_of", count=len(self.host_rows)))
-        self.show_review_count(self.app.pending_review_count())
+        self.show_check_counts(self.app.pending_check_counts())
         try:
             inbox = int(self.app.inbox_count_all())
             control = getattr(self.app.connection_manager, "control", None)
@@ -356,12 +363,16 @@ class DashboardPage(Page):
         self._relayout()
         return waiting, expired
 
-    def show_review_count(self, reviews: int | None, _unused: int | None = None) -> None:
-        """The review queue only (owner decision Q1); the old "inbox items to clean up" line is gone (§2.4)."""
+    def show_check_counts(self, counts: dict | None) -> None:
+        """"To check": reviews, conversation candidates, and cleanup suggestions; the inbox small beside it. The
+        number is in the warning colour while a review waits (a memory change)."""
         c = self.colors
-        self.review_value.configure(text="—" if reviews is None else str(reviews),
-                                    foreground=c.warning if reviews else c.text)
-        self.review_detail.set_text(t("dashboard.reviews_open") if reviews else t("dashboard.nothing_waiting"))
+        total = None if counts is None else counts["total"]
+        self.review_value.configure(text="—" if total is None else str(total),
+                                    foreground=c.warning if counts and counts["reviews"] else c.text)
+        inbox = counts["inbox"] if counts else 0
+        self.inbox_value.configure(text=t("dashboard.check_inbox", count=inbox) if inbox else "")
+        self.review_detail.set_text(t("dashboard.check_open") if total else t("dashboard.nothing_waiting"))
         self.after_idle(self._relayout)  # a longer button text may need fewer cards per row
 
 

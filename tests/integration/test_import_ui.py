@@ -294,7 +294,7 @@ class ImportUiTests(unittest.TestCase):
         self.service.import_service(self.control, spaces).commit(preview)
         self.app.open_state(INBOX)
         self.assertEqual(len(self.app.memories.items), 600)  # more than one page of 500
-        self.assertEqual(self.app.memories.tabs[INBOX].text, "Inbox 600")
+        self.assertEqual(self.app.memories.check_chips.chips[INBOX].text, "Inbox 600")  # D-110 (was a tab)
         self.assertLess(len(self.app.memories.grid.cards), 600)  # cards are made a page at a time
         self.assertTrue(self.app.memories.grid.more_button.winfo_manager())
         self.assertIsInstance(ImportPlanner, type)

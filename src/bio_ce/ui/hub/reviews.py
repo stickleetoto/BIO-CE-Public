@@ -29,7 +29,7 @@ from bio_ce.ui.hub.data import REVIEWS, HubItem
 from bio_ce.ui.i18n import t
 from bio_ce.ui.service_text import say
 from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XS
-from bio_ce.ui.widgets import Button, Card, ElideLabel, EmptyState, FlowFrame, Pill, ScrollFrame, Tooltip, WrapLabel
+from bio_ce.ui.widgets import Button, Card, ElideLabel, FlowFrame, Pill, Tooltip, WrapLabel, section_label
 
 KIND_KEYS = {"create": "hub.review.kind_create", "update": "hub.review.kind_update",
              "retract": "hub.review.kind_retract"}
@@ -75,13 +75,13 @@ class ReviewsView(tk.Frame):
         self.colors = c
         self.review_cards: list[ReviewCard] = []
         self.items: list[HubItem] = []
-        # Said once for every card: nothing changes before you approve (POLISH §8 decision 3).
+        # A section of the "To check" tab (hub/check.py): memory changes first, then new memories to check; the
+        # tab scrolls. Said once for every card: nothing changes before you approve (POLISH §8 decision 3).
         self.intro_label = WrapLabel(self, t("hub.review.intro"), font=theme.font("body"),
                                      foreground=c.text_secondary, background=c.bg)
         self.intro_label.pack(fill="x", pady=(0, theme.px(SPACE_M)))
-        self.empty = EmptyState(self, theme, icon="check", title=t("hub.review.empty_title"),
-                                message=t("hub.review.empty_message"))
-        self.scroll = ScrollFrame(self, theme)
+        self.list = tk.Frame(self, background=c.bg)
+        self.list.pack(fill="x")
 
     @property
     def control(self):
@@ -90,18 +90,19 @@ class ReviewsView(tk.Frame):
     def refresh(self, items: list[HubItem] | None = None) -> None:
         if items is None:
             items = self.hub.data.items(REVIEWS, self.hub.space_filter, self.hub.query.get())
-        self.items = list(items)
-        for child in self.scroll.body.winfo_children():
+        changes = [item for item in items if getattr(item.record, "kind", "") != "create"]
+        new = [item for item in items if getattr(item.record, "kind", "") == "create"]
+        self.items = changes + new
+        for child in self.list.winfo_children():
             child.destroy()
         self.review_cards = []
-        if not self.items:
-            self.scroll.pack_forget()
-            self.empty.pack(fill="both", expand=True)
-            return
-        self.empty.pack_forget()
-        self.scroll.pack(fill="both", expand=True)
-        for item in self.items:
-            self._card(item)
+        for key, group in (("hub.check.section.change", changes), ("hub.check.section.new", new)):
+            if not group:
+                continue
+            section_label(self.list, self.theme, t(key, count=len(group))).pack(
+                fill="x", pady=(0, self.theme.px(SPACE_S)))
+            for item in group:
+                self._card(item)
 
     def _current_memory(self, item: HubItem):
         review = item.record
@@ -120,7 +121,7 @@ class ReviewsView(tk.Frame):
         proposed_text = f"{review.title}\n{review.content or ''}"
         warn = (review.kind == "update" and current is not None
                 and different_fact(f"{current.title}\n{current.content or ''}", proposed_text))
-        card = Card(self.scroll.body, theme, padding=SPACE_L)
+        card = Card(self.list, theme, padding=SPACE_L)
         card.pack(fill="x", pady=(0, theme.px(SPACE_M)))
         if warn:
             band = tk.Frame(card.body, background=c.warning_bg)

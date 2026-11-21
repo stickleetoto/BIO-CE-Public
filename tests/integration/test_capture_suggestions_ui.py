@@ -52,7 +52,7 @@ class CaptureSuggestionsUiTests(unittest.TestCase):
                                    host="claude-code", quote=content, now=datetime.now(timezone.utc))
 
     def open_tab(self):
-        self.app.open_state(SUGGESTIONS)
+        self.app.open_check("capture")  # D-110: a chip of "To check" (was the Suggestions tab)
         self.root.update()
         return self.app.memories.suggestions
 
