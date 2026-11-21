@@ -1143,7 +1143,7 @@ STRINGS: dict[str, object] = {
     "settings.measure.rate": "Rate",
     "settings.measure.waiting": "Waiting",
     "settings.measure.copies": "Copy · paste",
-    "settings.measure.recalls": "Recalls per session",
+    "settings.measure.recalls": "Recalls/session",
     "capture.row": "Capture",
     "capture.state.off": "Off",
     "capture.state.on": {"one": "On · {count} candidate waiting", "other": "On · {count} candidates waiting"},
