@@ -45,6 +45,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_capture_upkeep.py": ("expires",),  # a candidate's text goes after 14 days, capture off too
     "tests/integration/test_capture_repeats.py": ("backup", "only_a_signature"),  # no text kept; backups hold none
     "tests/integration/test_capture_excluded.py": None,  # an excluded folder's conversations are never used
+    # dev7 (owner 2026-11-21): an excluded folder's name stays in its setting row: not in measurements, the
+    # preview, an export, a backup's other rows, or MCP answers
+    "tests/integration/test_capture_excluded_label.py": None,
     # Owner 2026-11-21: a candidate said again is kept unless the later one says all of it; a restore and reading
     # the files again make no candidate twice
     "tests/integration/test_capture_restated_kept.py": None,
