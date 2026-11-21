@@ -12,7 +12,10 @@ context. BIO CE uses that to:
 * on each prompt, look up memories that share words with the prompt.
 
 The prompt is only used for that lookup. It is never stored, logged, or sent
-anywhere. Hooks never write memories: saving is done by the host's model
+anywhere. A hook that adds context keeps only counts: one line in
+``runtime/hooks`` with the time, connection, event, a hash of the session ID
+and how many memories it added (``bio_ce.recalls``, design R2 §10.3).
+Hooks never write memories: saving is done by the host's model
 calling ``bio_memory_create``/``bio_memory_update`` under the server-side
 policy. A hook that cannot authenticate, or whose connection is paused or
 revoked, prints nothing, and errors never block the user's prompt.
@@ -115,7 +118,23 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
             "hookSpecificOutput": {"hookEventName": HOOK_EVENTS[request.event], "additionalContext": context}
         }, ensure_ascii=False))
         stdout.flush()
+        _note_recall(request, payload, context)  # after the output: what the host gets never depends on it
     return 0
+
+
+_RECALLED = re.compile(r"^- .+ \[[^\[\]\s]+\]$", re.MULTILINE)  # a whole ``_memory_line`` in the context
+
+
+def _note_recall(request: HookRequest, payload: Mapping[str, Any], context: str) -> None:
+    """Recalls per session (design R2 §10.3): one line of counts in ``runtime/hooks`` (``bio_ce.recalls``) — how
+    many memories this context added, never the prompt, a memory's text or the session ID. Never fails the hook."""
+    try:
+        from bio_ce.recalls import note_hook
+
+        note_hook(request.database.parent, connection_id=request.connection_id, event=request.event,
+                  session_id=str(payload.get("session_id") or ""), items=len(_RECALLED.findall(context)))
+    except Exception:  # noqa: BLE001 - never break the host session because of BIO CE
+        pass
 
 
 def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapping[str, str],

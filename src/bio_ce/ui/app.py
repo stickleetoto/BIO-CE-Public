@@ -911,6 +911,14 @@ class BIOCEDesktop:
                 expired = came_up = 0
             if expired or came_up:
                 self.data_changed()
+        if own is not None:
+            # R2 §10.3: recalls per session; the days before today, from the servers' and the hooks' count files
+            try:
+                from bio_ce.recalls import collect as collect_recalls
+
+                collect_recalls(Path(self.service.database).parent, own)
+            except Exception:  # noqa: BLE001 - numbers only; tried again on the next pass
+                pass
         control = own if self.allowed("review").enabled else None
         delay = 24 * 60 * 60 * 1000
         if control is not None:

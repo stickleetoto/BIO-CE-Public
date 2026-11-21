@@ -1088,6 +1088,7 @@ STRINGS: dict[str, object] = {
     "settings.measure.rate": "승인율",
     "settings.measure.waiting": "대기",
     "settings.measure.copies": "복사 · 붙여넣기",
+    "settings.measure.recalls": "세션당 회상",
     "capture.row": "대화 수집",
     "capture.state.off": "꺼짐",
     "capture.state.on": {"one": "켜짐 · 대기 후보 {count}개", "other": "켜짐 · 대기 후보 {count}개"},

@@ -48,6 +48,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # dev7 (owner 2026-11-21): an excluded folder's name stays in its setting row: not in measurements, the
     # preview, an export, a backup's other rows, or MCP answers
     "tests/integration/test_capture_excluded_label.py": None,
+    # dev7 R2 §10.3: the hooks' count lines hold no prompt text or session ID (byte search)
+    "tests/integration/test_recalls.py": ("no_prompt_text",),
     # Owner 2026-11-21: a candidate said again is kept unless the later one says all of it; a restore and reading
     # the files again make no candidate twice
     "tests/integration/test_capture_restated_kept.py": None,

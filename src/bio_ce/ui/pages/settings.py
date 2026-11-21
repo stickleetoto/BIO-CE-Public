@@ -682,15 +682,16 @@ class SettingsPage(Page):
             self.measure_rows = weeks(control) if control is not None else []
         except Exception:  # noqa: BLE001 - an older control file: nothing to show
             self.measure_rows = []
-        columns = ("week", "approved", "rejected", "expired", "rate", "waiting", "copies")
+        columns = ("week", "approved", "rejected", "expired", "rate", "waiting", "copies", "recalls")
         for column, key in enumerate(columns):
             tk.Label(self.measure_table, text=t(f"settings.measure.{key}"), font=theme.font("caption_strong"),
                      background=c.surface, foreground=c.text_secondary, anchor="w").grid(
                 row=0, column=column, sticky="w", padx=(0, theme.px(SPACE_S)))
         for row, week in enumerate(self.measure_rows, start=1):
             rate = "—" if week.approval_rate is None else f"{week.approval_rate:.0%}"
+            recalls = "—" if week.recalls_per_session is None else f"{week.recalls_per_session:g}"
             values = (week.start[5:], week.approved, week.rejected, week.expired, rate, week.waiting,
-                      f"{week.copies} · {week.pastes}")
+                      f"{week.copies} · {week.pastes}", recalls)  # recalls per session, R2 §10.3
             for column, value in enumerate(values):
                 tk.Label(self.measure_table, text=str(value), font=theme.font("caption"), background=c.surface,
                          foreground=c.text, anchor="w").grid(row=row, column=column, sticky="w",
