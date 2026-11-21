@@ -77,6 +77,8 @@ class CheckTabTests(unittest.TestCase):
     def open(self, part: str = "all"):
         self.app.open_check(part)
         self.root.update()
+        self.app.tasks.wait(10)  # dev7: the candidate cards are prepared off the Tk thread
+        self.root.update()
         return self.hub.check
 
     def test_two_tabs_and_the_sections_in_order_with_the_inbox_folded(self):

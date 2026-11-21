@@ -10,11 +10,16 @@ keeps a small record in the data folder: ``runtime/servers/<pid>.json`` with its
 start time and last request. The record goes when the server ends; a record whose process is gone is removed when
 read. Ending a server is the user's choice in the app, and only a process whose executable is still the one the
 record names is ended, so a reused process id never ends another program.
+
+Recalls per session (design R2 §10.3, dev7): the record also counts the server's ``bio_memory_search`` and
+``bio_memory_read`` calls (``calls``; written with the last-request time, at most once a minute). A record with
+counts is not deleted when its server ends or is found gone: it moves to ``runtime/servers/ended/`` with the time
+it ended, for the app's daily maintenance to sum (``bio_ce.recalls``) and delete. Numbers only.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
@@ -26,7 +31,9 @@ import time
 from bio_ce.server_lifetime import process_alive
 
 RUNTIME_FOLDER = ("runtime", "servers")
+ENDED_FOLDER = "ended"  # inside RUNTIME_FOLDER: records of ended servers that still hold call counts
 TOUCH_EVERY_SECONDS = 60.0  # a request updates the record at most once a minute
+COUNTED_TOOLS = ("bio_memory_search", "bio_memory_read")  # R2 §10.3: recalls
 _logger = logging.getLogger(__name__)
 
 
@@ -39,6 +46,8 @@ class ServerRecord:
     executable: str
     started_at: str
     last_request_at: str
+    calls: dict = field(default_factory=dict)  # tool name -> calls (COUNTED_TOOLS only); none in v0.4.4 records
+    ended_at: str = ""  # set when the record moves to ENDED_FOLDER
 
     def idle_seconds(self, now: datetime | None = None) -> float:
         now = now or datetime.now(timezone.utc)
@@ -55,6 +64,46 @@ def _now() -> str:
 
 def folder(data_folder: str | Path) -> Path:
     return Path(data_folder).joinpath(*RUNTIME_FOLDER)
+
+
+def ended_folder(data_folder: str | Path) -> Path:
+    return folder(data_folder) / ENDED_FOLDER
+
+
+def _local_now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _retire(path: Path, record: ServerRecord) -> None:
+    """The server of ``record`` ended: keep its counts in ENDED_FOLDER (if it has any), and remove ``path``. Never
+    makes the data folder: ENDED_FOLDER goes inside the records' folder, which exists (``path`` is in it)."""
+    try:
+        calls = record.calls if isinstance(record.calls, dict) else {}
+        if any(isinstance(value, int) and value > 0 for value in calls.values()):
+            target = path.parent / ENDED_FOLDER
+            target.mkdir(exist_ok=True)
+            stamp = "".join(char for char in record.started_at if char.isalnum())
+            ended = ServerRecord(**{**asdict(record), "ended_at": record.ended_at or _local_now()})
+            temporary = target / f"{record.pid}-{stamp}.tmp"
+            temporary.write_text(json.dumps(asdict(ended)), encoding="utf-8")
+            os.replace(temporary, target / f"{record.pid}-{stamp}.json")
+        path.unlink(missing_ok=True)
+    except OSError:
+        _logger.warning("BIO CE could not keep an ended server's counts in %s", path.parent)
+
+
+def ended_records(data_folder: str | Path) -> list[tuple[Path, ServerRecord | None]]:
+    """The records of ended servers with counts, oldest file first; None for one that can't be read."""
+    base = ended_folder(data_folder)
+    if not base.is_dir():
+        return []
+    found: list[tuple[Path, ServerRecord | None]] = []
+    for path in sorted(base.glob("*.json")):
+        try:
+            found.append((path, ServerRecord(**json.loads(path.read_text(encoding="utf-8")))))
+        except (OSError, ValueError, TypeError):
+            found.append((path, None))
+    return found
 
 
 def process_image(pid: int) -> str | None:
@@ -95,6 +144,7 @@ class ServerRegistration:
     def __init__(self, data_folder: str | Path, *, connection_id: str | None, parent_pid: int | None,
                  clock=time.monotonic) -> None:
         self.path = folder(data_folder) / f"{os.getpid()}.json"
+        self._calls: dict[str, int] = {}
         self._clock = clock
         self._touched = clock()
         parent_name = ""
@@ -119,14 +169,18 @@ class ServerRegistration:
         if self._clock() - self._touched < TOUCH_EVERY_SECONDS:
             return
         self._touched = self._clock()
-        self._record = ServerRecord(**{**asdict(self._record), "last_request_at": _now()})
+        self._record = ServerRecord(**{**asdict(self._record), "last_request_at": _now(),
+                                       "calls": dict(self._calls)})
         self._write()
 
+    def count(self, tool: str) -> None:
+        """One call of ``tool``; only COUNTED_TOOLS are counted. Written with the next ``touch`` that writes."""
+        if tool in COUNTED_TOOLS:
+            self._calls[tool] = self._calls.get(tool, 0) + 1
+
     def remove(self) -> None:
-        try:
-            self.path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        """The server ends: its record goes; its counts, if any, stay for the app (ENDED_FOLDER)."""
+        _retire(self.path, ServerRecord(**{**asdict(self._record), "calls": dict(self._calls)}))
 
 
 def running(data_folder: str | Path) -> list[ServerRecord]:
@@ -143,10 +197,7 @@ def running(data_folder: str | Path) -> list[ServerRecord]:
         if process_alive(record.pid) and _same_file(process_image(record.pid), record.executable):
             found.append(record)
         else:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            _retire(path, record)  # its counts, if any, stay for the app
     return found
 
 
@@ -159,7 +210,7 @@ def end_idle(data_folder: str | Path, idle_seconds: float, *, now: datetime | No
             continue
         if _terminate(record):
             ended.append(record.pid)
-            (folder(data_folder) / f"{record.pid}.json").unlink(missing_ok=True)
+            _retire(folder(data_folder) / f"{record.pid}.json", record)
     return ended
 
 
@@ -184,4 +235,5 @@ def _terminate(record: ServerRecord) -> bool:
         return False
 
 
-__all__ = ["ServerRecord", "ServerRegistration", "end_idle", "folder", "process_image", "running"]
+__all__ = ["COUNTED_TOOLS", "ServerRecord", "ServerRegistration", "end_idle", "ended_folder", "ended_records",
+           "folder", "process_image", "running"]

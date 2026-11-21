@@ -209,6 +209,7 @@ def create_mcp_server(
     token: str | None = None,
     activity: Callable[[], AbstractContextManager[Any]] | None = None,
     release_hook: list[Callable[[], None]] | None = None,
+    on_call: Callable[[str], None] | None = None,
 ) -> tuple[MCPServer, Callable[[], None]]:
     """Build a server bound to exactly one existing database scope; also return its close function.
 
@@ -218,8 +219,17 @@ def create_mcp_server(
     opens a short-lived writable connection inside one atomic transaction.
     ``activity`` (optional) wraps every tool request, for example to reset an idle timer.
     ``release_hook`` (optional) receives a function that closes the database connections while idle.
+    ``on_call`` (optional) is told the name of each search and read call (recalls per session, design R2 §10.3);
+    it never fails a call.
     """
     request_activity = activity or nullcontext
+
+    def called(name: str) -> None:
+        if on_call is not None:
+            try:
+                on_call(name)
+            except Exception:  # noqa: BLE001 - a count never fails the call
+                pass
     database_path = Path(database).expanduser().absolute()
     if not database_path.parent.is_dir() or not database_path.is_file():
         raise DataFolderMissing(NO_DATA_MESSAGE)
@@ -434,6 +444,7 @@ def create_mcp_server(
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
         """Search the user's current memories by keywords. Use before creating a memory to avoid duplicates."""
+        called("bio_memory_search")
         resolution = guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
         hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit))
@@ -460,6 +471,7 @@ def create_mcp_server(
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
         """Read one memory (its current revision unless revision_id is given)."""
+        called("bio_memory_read")
         resolution = guarded_read("bio_memory_read", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
         revision, stage = guarded_read("bio_memory_read", lambda: find(
@@ -600,6 +612,7 @@ def run_mcp_stdio(
         server, close = create_mcp_server(
             database, project=project, namespace=namespace, connection_id=connection_id, token=token,
             activity=activity, release_hook=release,
+            on_call=lambda name: registration[0].count(name) if registration else None,
         )
     except DataFolderMissing as exc:
         _logger.error("%s", exc)

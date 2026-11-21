@@ -49,6 +49,7 @@ class SuggestionsView(tk.Frame):
         self.shown: list = []
         self.candidates: list = []
         self.capture_cards: dict[int, CaptureCard] = {}
+        self._capture_generation = 0  # which refresh the cards being prepared off the Tk thread belong to
         self._batches: list[tuple[str, str]] = []
         # Two sections of the "To check" tab (hub/check.py), which scrolls: the candidates found in conversations,
         # then the cleanup suggestions with their tools.
@@ -148,6 +149,7 @@ class SuggestionsView(tk.Frame):
         self.candidates = [c for c in candidates if c.space_id in known
                            and (space_filter == ALL_SPACES or c.space_id == space_filter)
                            and f"capture:{c.candidate_id}" not in hidden]
+        self._capture_generation += 1  # cards still being prepared for an earlier refresh are not drawn
         for box in (self.capture_box, self.list):
             for child in box.winfo_children():
                 child.destroy()
@@ -187,17 +189,42 @@ class SuggestionsView(tk.Frame):
 
     def _candidates(self, spaces) -> None:
         """The "Found in conversations" part: one card per pending candidate, above the suggestions. The quick
-        check and the five similar memories are worked out again as the card is drawn (memories change)."""
+        check and the five similar memories are worked out again each time (memories change), off the Tk thread
+        (dev7, owner 2026-11-21: a search per card, about 450 ms each at 100k memories): a worker opens a store of
+        its own (an SQLite connection is never shared across threads) and the cards are drawn when it is done.
+        Meanwhile the part shows one line. A refresh while it works makes the earlier result stale: only the
+        newest one is drawn (``_capture_generation``)."""
         theme, c = self.theme, self.colors
-        service = self.capture()
         section_label(self.capture_box, theme, t("capture.section", count=len(self.candidates))).pack(
             fill="x", pady=(0, theme.px(SPACE_S)))
-        for candidate, others in service.group(self.candidates):  # R2 §7.3: one card for the same topic
+        preparing = WrapLabel(self.capture_box, t("capture.preparing"), font=theme.font("caption"),
+                              foreground=c.text_secondary, background=c.bg)
+        preparing.pack(fill="x", pady=(0, theme.px(SPACE_M)))
+        generation = self._capture_generation  # refresh() made it new
+        candidates = list(self.candidates)
+        service = self.capture()
+
+        def work():
+            # R2 §7.3: one card for the same topic (the candidates' own text), then each lead's view over a store
+            # of the worker's own (CaptureService.views_apart)
+            return service.views_apart(service.group(candidates))
+
+        def done(views) -> None:
+            if generation != self._capture_generation:
+                return  # a newer refresh is drawing (or drew) its own cards
+            preparing.destroy()
+            self._draw_candidates(spaces, views)
+
+        def failed(_error: BaseException) -> None:
+            if generation == self._capture_generation:
+                preparing.configure(text=t("capture.prepare_failed"))
+
+        self.app.run_task(work, done, failed)
+
+    def _draw_candidates(self, spaces, views) -> None:
+        theme = self.theme
+        for candidate, others, view in views:
             space = spaces.get(candidate.space_id)
-            try:
-                view = service.view(candidate)
-            except Exception:  # noqa: BLE001 - a card that can't be drawn is left out; the rest still show
-                continue
             card = CaptureCard(self.capture_box, theme, candidate, view, space_name=space_label(space),
                                others=others, on_judge=lambda _judgement: None)
             # The buttons decide the candidate the user chose on the card; the rest of its group keeps waiting.

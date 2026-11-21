@@ -120,6 +120,11 @@ they add up to three memories that share words with it, and in Auto memory mode 
 Context is capped at 3,500 and 1,500 characters, which bounds the extra tokens the host's model processes.
 **The prompt is used only for that lookup. It is never stored, logged, or sent anywhere.** Hooks never write
 memories, print nothing when the connection is paused, revoked, or misconfigured, and never block the prompt.
+They record only counts: each hook that adds context appends one line to `runtime\hooks\<date>.jsonl` in the data
+folder with the time, the connection, the event, a hash of the session ID (never the ID itself), and how many
+memories it added. The MCP server likewise counts its search and read calls in its record. The app adds these up
+once a day for Settings → Measurements ("recalls per session") and then deletes the files. If a count can't be
+written, the hook still answers exactly as it would have.
 
 **Without hooks** (not installed, or not trusted in Codex), BIO CE still works through MCP, but nothing reminds
 the model at session start. Whether it searches or saves then depends entirely on the model reading the tool

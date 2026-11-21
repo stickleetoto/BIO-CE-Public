@@ -28,6 +28,7 @@ from bio_ce.capture.service import CaptureService
 from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from bio_ce.ui.i18n import t
 from tests.capture_fixtures import _claude_user, _write, make
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.tk_support import new_tk_root
@@ -96,6 +97,21 @@ class MetricsTests(unittest.TestCase):
             self.assertNotIn(leaked, stored)
         self.assertEqual(len(text.splitlines()), 1 + 4)
 
+    def test_recalls_per_session_by_week(self):
+        """R2 §10.3 (dev7): (MCP calls + memories the hooks added) ÷ sessions, by week; none without a session."""
+        self.control.bump_metric("recall.sessions", 4, day="2026-11-23")
+        self.control.bump_metric("recall.mcp_calls", 3, day="2026-11-23")
+        self.control.bump_metric("recall.hook_items", 7, day="2026-11-25")
+        current, = weeks(self.control, count=1, today=date(2026, 11, 26))
+        self.assertEqual((current.sessions, current.recalls), (4, 10))
+        self.assertEqual(current.recalls_per_session, 2.5)
+        empty, = weeks(self.control, count=1, today=date(2026, 12, 2))
+        self.assertIsNone(empty.recalls_per_session)
+        text = as_text(weeks(self.control, count=2, today=date(2026, 12, 2)))
+        self.assertIn("recalls per session", text.splitlines()[0])
+        self.assertTrue(text.splitlines()[1].endswith("| 4 | 2.5"), text)
+        self.assertTrue(text.splitlines()[2].endswith("| 0 | -"), text)
+
     def test_weeks_start_on_monday(self):
         self.control.bump_metric("handoff.context_copy", day="2026-11-23")  # a Monday
         self.control.bump_metric("handoff.context_copy", day="2026-11-29")  # its Sunday
@@ -132,6 +148,31 @@ class MeasurementsScreenTests(unittest.TestCase):
             text = page.copy_measurements()
         self.assertEqual(self.root.clipboard_get(), text)
         self.assertIn("| 1 | 0", text.splitlines()[-1])
+
+    def test_the_card_shows_recalls_per_session(self):
+        control = self.connections.control
+        control.bump_metric("recall.sessions", 2)
+        control.bump_metric("recall.mcp_calls", 1)
+        control.bump_metric("recall.hook_items", 2)
+        page = self.app.pages["settings"]
+        self.app.show_page("settings")
+        page.refresh()
+        shown = [child.cget("text") for child in page.measure_table.winfo_children()]
+        self.assertIn(t("settings.measure.recalls"), shown)
+        self.assertIn("1.5", shown, "this week: 3 recalls in 2 sessions")
+
+    def test_daily_maintenance_sums_the_recalls_of_earlier_days(self):
+        from bio_ce import recalls
+
+        data = Path(self.paths.user_database).parent
+        yesterday = datetime.now().astimezone() - timedelta(days=1)
+        recalls.note_hook(data, connection_id="c1", event="session-start", session_id="s1", items=3, now=yesterday)
+        (written,) = recalls.hooks_folder(data).glob("*.jsonl")
+        self.app.inbox_maintenance()
+        values = {key: value for day, key, value in self.connections.control.metrics("2000-01-01")
+                  if day == yesterday.date().isoformat()}
+        self.assertEqual((values.get("recall.sessions"), values.get("recall.hook_items")), (1, 3))
+        self.assertFalse(written.exists(), "summed, then deleted")
 
 
 if __name__ == "__main__":

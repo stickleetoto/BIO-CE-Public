@@ -42,8 +42,8 @@ conversations** until you choose **Already there**, **Update this memory**, or *
 - For a message of 40 characters or more: its signature (a keyed hash), the tool, session, time and length, for 14
   days, never its text. A message typed again in another session becomes a candidate ("you keep telling the AI
   this"); 200 characters or more typed again in the other tool is counted as moved by hand (a number). "Again"
-  means the same text once punctuation and extra spaces are left out (Unicode NFC); a message edited even a little
-  is a different one.
+  means the same text once punctuation, extra spaces and letter case are left out (Unicode NFC); a message edited
+  even a little is a different one.
 - Counts of what was dropped (for example "2 sentences with a token"), never the sentences.
 - Backups made by v0.4.5 contain no candidate.
 

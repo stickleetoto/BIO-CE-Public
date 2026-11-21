@@ -54,7 +54,13 @@ class CaptureSuggestionsUiTests(unittest.TestCase):
     def open_tab(self):
         self.app.open_check("capture")  # D-110: a chip of "To check" (was the Suggestions tab)
         self.root.update()
+        self.settle()
         return self.app.memories.suggestions
+
+    def settle(self) -> None:
+        """dev7: the cards are prepared off the Tk thread; wait until they are drawn."""
+        self.app.tasks.wait(10)
+        self.root.update()
 
     def titles(self) -> list[str]:
         return [item.title for item in self.service._store.list_current(self.general.curated, limit=100)]
@@ -86,6 +92,7 @@ class CaptureSuggestionsUiTests(unittest.TestCase):
         with patch.object(self.app, "notify"):
             card.buttons[NEW].command()
             self.root.update()
+            self.settle()
             self.assertNotIn(candidate.candidate_id, self.app.memories.suggestions.capture_cards, "hidden")
             self.assertNotIn("Deploy day", self.titles(), "nothing written while it waits")
             self.app.pending.flush()
@@ -102,6 +109,7 @@ class CaptureSuggestionsUiTests(unittest.TestCase):
             card.buttons[UPDATE].command()
             self.assertTrue(self.app.pending.undo())
         self.root.update()
+        self.settle()
         self.assertEqual(self.service._store.read(self.general.curated, self.tea.memory_id).revision_id,
                          self.tea.revision_id)
         self.assertEqual(self.control.capture_candidate(candidate.candidate_id).status, "pending")

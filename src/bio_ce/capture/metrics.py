@@ -8,10 +8,12 @@ From ``capture_metrics`` (day, key, value):
 - **decided**: approved, rejected, expired, already there (by the user, or by the quick check); the approval rate is
   approved ÷ (approved + rejected + expired), R2 §10.1; how many approvals were edited first;
 - **waiting**: the last daily snapshot of the week (``pending.count``) and the oldest waiting one's age in days;
-- **copy and paste** (R2 §10.4): "Copy my context" and "Pasted conversation" uses.
+- **copy and paste** (R2 §10.4): "Copy my context" and "Pasted conversation" uses;
+- **recalls per session** (R2 §10.3, ``bio_ce.recalls``): (``recall.mcp_calls`` + ``recall.hook_items``) ÷
+  ``recall.sessions``; none in a week without a session.
 
 Counted but not shown yet: conversations moved between tools by hand (``handoff.detected``, ``repeats.py``).
-Not measured yet (R2 §10.3): recalls per session (the hooks would have to keep a count). Nothing reads a hand-kept
+Nothing reads a hand-kept
 log of copy and paste: R2 §10.4's link to one was dropped because its file could not be found (owner 2026-11-21);
 the counts above are the app's own.
 """
@@ -35,11 +37,17 @@ class Week:
     oldest_days: int = 0
     copies: int = 0
     pastes: int = 0
+    sessions: int = 0  # recall.sessions
+    recalls: int = 0  # recall.mcp_calls + recall.hook_items
 
     @property
     def approval_rate(self) -> float | None:
         decided = self.approved + self.rejected + self.expired
         return round(self.approved / decided, 3) if decided else None
+
+    @property
+    def recalls_per_session(self) -> float | None:
+        return round(self.recalls / self.sessions, 1) if self.sessions else None
 
 
 def weeks(control, *, count: int = 4, today: date | None = None) -> list[Week]:
@@ -66,6 +74,10 @@ def weeks(control, *, count: int = 4, today: date | None = None) -> list[Week]:
             totals[start]["copies"] += value
         elif key == "handoff.paste":
             totals[start]["pastes"] += value
+        elif key == "recall.sessions":
+            totals[start]["sessions"] += value
+        elif key in ("recall.mcp_calls", "recall.hook_items"):
+            totals[start]["recalls"] += value
     result = []
     for start_day in starts:
         start = start_day.isoformat()
@@ -74,18 +86,21 @@ def weeks(control, *, count: int = 4, today: date | None = None) -> list[Week]:
         result.append(Week(start, sums.get("approved", 0), sums.get("rejected", 0), sums.get("expired", 0),
                            sums.get("duplicate", 0), sums.get("edited", 0),
                            snapshot.get("pending.count", ("", 0))[1], snapshot.get("pending.oldest_days", ("", 0))[1],
-                           sums.get("copies", 0), sums.get("pastes", 0)))
+                           sums.get("copies", 0), sums.get("pastes", 0), sessions=sums.get("sessions", 0),
+                           recalls=sums.get("recalls", 0)))
     return result
 
 
 def as_text(rows: list[Week]) -> str:
     """"Copy measurements" (R2 §10.5): a plain table for the dogfood gate report; numbers only, no path."""
     lines = ["week | approved | rejected | expired | already there | approval rate | edited | waiting | oldest days "
-             "| copies | pastes"]
+             "| copies | pastes | sessions | recalls per session"]
     for week in rows:
         rate = "-" if week.approval_rate is None else f"{week.approval_rate:.0%}"
+        recalls = "-" if week.recalls_per_session is None else f"{week.recalls_per_session:g}"
         lines.append(f"{week.start} | {week.approved} | {week.rejected} | {week.expired} | {week.already_there} | "
-                     f"{rate} | {week.edited} | {week.waiting} | {week.oldest_days} | {week.copies} | {week.pastes}")
+                     f"{rate} | {week.edited} | {week.waiting} | {week.oldest_days} | {week.copies} | {week.pastes} "
+                     f"| {week.sessions} | {recalls}")
     return "\n".join(lines)
 
 

@@ -71,15 +71,17 @@ class CaptureRepeatTests(unittest.TestCase):
         self.assertNotIn("long", other.found.flags)
 
     def test_the_same_text_means_nfc_without_punctuation_and_extra_spaces(self):
-        """Owner 2026-11-21 (D-92): only the same text after NFC, punctuation removed and white space made single
-        spaces is typed again; nothing else is folded, and no similarity is measured."""
+        """Owner 2026-11-21 (D-92, case folding added the same day): only the same text after NFC, case folding,
+        punctuation removed and white space made single spaces is typed again; nothing else is folded, and no
+        similarity is measured."""
         import unicodedata
 
         from bio_ce.capture.repeats import normalized
 
         base = "Deploy the garden planner only on Fridays and write the release notes in English"
+        # Expected value lower-cased by the owner's case-folding rule (2026-11-21, dev7 bundle).
         self.assertEqual(normalized("  Deploy, the garden planner!  only on Fridays... "),
-                         "Deploy the garden planner only on Fridays")
+                         "deploy the garden planner only on fridays")
         self.assertEqual(normalized(unicodedata.normalize("NFD", "배포는 금요일")), "배포는 금요일")
         self.say(base, session="s1", at=self.now - timedelta(days=1))
         spaced = "Deploy the garden planner, only on Fridays —  and write the release notes in English!"
@@ -88,7 +90,10 @@ class CaptureRepeatTests(unittest.TestCase):
         self.assertIsNone(self.say(plus, session="s5", at=self.now).found, "a symbol is not punctuation: kept")
         same = "Deploy the garden planner only on Fridays, and write the release notes in English."
         self.assertIsNotNone(self.say(same, session="s3", at=self.now).found, "commas and a full stop")
-        self.assertIsNone(self.say(base.lower(), session="s4", at=self.now).found, "letter case is not folded")
+        # Owner rule change 2026-11-21 (dev7 bundle): letter case is folded now (casefold after NFC), so the same
+        # message in lower case is typed again. Until then this asserted that case was not folded.
+        self.assertIsNotNone(self.say(base.lower(), session="s4", at=self.now).found, "letter case is folded")
+        self.assertEqual(normalized("STRASSE Straße"), "strasse strasse", "casefold, not only lower()")
         decomposed = unicodedata.normalize("NFD", CONTEXT)
         self.say(CONTEXT, session="k1", at=self.now - timedelta(days=1))
         self.assertIsNotNone(self.say(decomposed, session="k2", at=self.now).found, "NFD is the same as NFC")
