@@ -701,13 +701,14 @@ STRINGS: dict[str, object] = {
     "connections.connect.title": "{name}을(를) 연결할까요?",
     "connections.connect.message": "BIO CE가 {name}의 자체 명령으로 사용자 설정에 “bio-ce”라는 MCP 서버 항목 하나를 "
                                    "추가합니다.",
-    "connections.connect.point_read": "{name}이(가) 이 PC에 저장된 활성 기억을 검색하고 읽을 수 있게 됩니다. 기억을 "
-                                      "추가·수정·삭제할 수는 없습니다.",
+    "connections.connect.point_read": "{name}이(가) 이 PC에 저장된 활성 기억을 검색하고 읽을 수 있게 됩니다.",
     "connections.connect.point_provider": "{name}이(가) 읽은 기억은 대화의 일부가 되며, {name}이(가) 쓰는 AI 모델 "
                                           "제공자({provider})에게 보내질 수 있습니다. 그곳에서 어떻게 되는지는 BIO CE가 "
                                           "통제할 수 없습니다.",
-    "connections.connect.point_auto_off": "자동 기억은 꺼진 채로 둡니다. 켜기 전까지 AI 도구는 검색하고 읽을 수만 "
-                                          "있습니다.",
+    "connections.connect.point_auto_on": "자동 기억이 켜진 채로 시작합니다(바로 저장). {name}이(가) 사용자가 말했거나 "
+                                         "확인한 오래 갈 선호·결정·목표·정정을 바로 저장합니다. 추측한 것과 모든 삭제 "
+                                         "요청은 검토를 기다리고, 저장된 기억은 버전 기록에서 되돌릴 수 있습니다. 비밀번호·"
+                                         "토큰·키와 파일·웹 페이지·도구 출력에서 가져온 내용은 거부합니다.",
     "connections.connect.point_backup": "지금의 MCP 설정을 먼저 백업합니다. 백업에는 다른 서버의 설정이나 환경 값이 들어 "
                                         "있을 수 있으며, 이 PC에 암호화되지 않은 채로 저장됩니다.",
     "connections.connect.point_check": "그다음 BIO CE가 데이터베이스를 이 PC에서 읽기 전용으로 확인합니다. AI 모델은 "
@@ -722,12 +723,19 @@ STRINGS: dict[str, object] = {
     "connections.desktop.point_read": "Claude 앱의 대화에서 이 PC에 저장된 활성 기억을 검색하고 읽을 수 있게 됩니다. 채팅에서 "
                                       "읽은 기억은 대화의 일부가 되어 {provider}에 보내집니다. 그곳에서 어떻게 되는지는 "
                                       "BIO CE가 통제할 수 없습니다.",
-    "connections.desktop.point_auto_off": "자동 기억은 꺼진 채로 둡니다. 켜기 전까지 앱은 검색하고 읽을 수만 있습니다.",
     "connections.desktop.point_check": "그다음 BIO CE가 데이터베이스를 이 PC에서 읽기 전용으로 확인합니다. AI 모델은 "
                                        "부르지 않습니다.",
     "connections.desktop.restart": "Claude 앱을 완전히 종료한 뒤(시스템 트레이에서도) 다시 여세요.",
     "connections.connected.again": "{name}은(는) 이미 연결되어 있었습니다. BIO CE가 읽기 전용 서버를 다시 확인했습니다.",
     "connections.connected.now": "이제 {name}이(가) 기억을 검색하고 읽을 수 있습니다.",
+    "connections.connected.auto_on": "자동 기억이 켜져 있습니다(바로 저장).",
+    "connections.curated_notice.text": "이제 새로 연결하는 AI 도구는 자동 기억(바로 저장)으로 시작합니다. 사용자가 말했거나 "
+                                       "확인한 것은 바로 저장되고, 저장된 기억은 버전 기록에서 되돌릴 수 있습니다. 이미 "
+                                       "연결된 {names}은(는) 지금 설정 그대로입니다. 바꾸려면 그 카드에서 접근을 "
+                                       "“자동 기억”으로, 세부 정보의 저장 방식을 “바로 저장”으로 바꾸세요.",
+    "connections.curated_notice.close": "닫기",
+    "connections.connected.auto_failed": "자동 기억은 켜지 못해 읽기 전용으로 연결했습니다. 이 카드에서 다시 켤 수 "
+                                         "있습니다.",
     "connections.connected.backup": "이전 MCP 설정의 백업을 저장했습니다.",
     "connections.connected.skill_failed": "기억 스킬은 설치하지 못했습니다: {error}",
     "connections.connected.title": "{name} 연결됨",

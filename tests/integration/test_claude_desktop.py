@@ -97,7 +97,11 @@ class ClaudeDesktopTests(unittest.TestCase):
         self.assertEqual(len(self.verified), 1)
         status = self.manager.status(DESKTOP)
         self.assertTrue(status.connected)
-        self.assertEqual(status.mode, "read_only")
+        # D18 (owner 2026-11-21): a new connection starts in Auto memory (was: Read only until turned on).
+        self.assertTrue(result.auto_memory)
+        self.assertEqual(status.mode, MODE_AUTO_MEMORY)
+        self.manager.set_mode(DESKTOP, "read_only")
+        self.assertEqual(self.manager.status(DESKTOP).mode, "read_only")
         self.manager.set_mode(DESKTOP, MODE_AUTO_MEMORY)
         self.assertEqual(self.manager.status(DESKTOP).mode, MODE_AUTO_MEMORY)
         again = self.manager.connect(DESKTOP, approved=True)

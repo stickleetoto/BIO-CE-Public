@@ -745,13 +745,15 @@ STRINGS: dict[str, object] = {
     "connections.connect.title": "Connect {name}?",
     "connections.connect.message": "BIO CE will use {name}’s own command to add one MCP server entry named “bio-ce” to "
                                    "your user settings.",
-    "connections.connect.point_read": "{name} will be able to search and read active memories in your personal store. "
-                                      "It can't add, edit, or retract them.",
+    "connections.connect.point_read": "{name} will be able to search and read active memories in your personal store.",
     "connections.connect.point_provider": "Memories {name} reads become part of your conversation and may be sent to "
                                           "the AI model provider {name} uses ({provider}). BIO CE can't control what "
                                           "happens to them there.",
-    "connections.connect.point_auto_off": "Auto memory stays off: the host can only search and read until you turn it "
-                                          "on.",
+    "connections.connect.point_auto_on": "Auto memory starts on (Curated): {name} saves lasting preferences, "
+                                         "decisions, goals, and corrections that you state or confirm right away. "
+                                         "Guesses and every retraction wait for your review, and a saved memory can be "
+                                         "rolled back from its history. Passwords, tokens, keys, and anything taken "
+                                         "from files, web pages, or tool output are refused.",
     "connections.connect.point_backup": "Your current MCP settings are backed up first. The backup can contain settings "
                                         "or environment values for other servers and is stored locally without "
                                         "encryption.",
@@ -768,14 +770,20 @@ STRINGS: dict[str, object] = {
     "connections.desktop.point_read": "Claude chats will be able to search and read active memories in your personal "
                                       "store. Memories read in a chat become part of the conversation and are sent to "
                                       "{provider}. BIO CE can't control what happens to them there.",
-    "connections.desktop.point_auto_off": "Auto memory stays off: the app can only search and read until you turn it "
-                                          "on.",
     "connections.desktop.point_check": "BIO CE then runs a local read-only check against your database. No AI model is "
                                        "called.",
     "connections.desktop.restart": "Quit the Claude desktop app completely (also from the system tray) and open it "
                                    "again.",
     "connections.connected.again": "{name} was already connected. BIO CE verified the read-only server again.",
     "connections.connected.now": "{name} can now search and read your memories.",
+    "connections.connected.auto_on": "Auto memory is on (Curated).",
+    "connections.curated_notice.text": "AI tools you connect from now on start with Auto memory (Curated): what you "
+                                       "state or confirm is saved right away, and a saved memory can be rolled back "
+                                       "from its history. {names} stay as they are. To switch one, set its access to "
+                                       "“Auto memory” and, under Details, its saving to “Curated”.",
+    "connections.curated_notice.close": "Close",
+    "connections.connected.auto_failed": "Auto memory couldn't be turned on, so it was connected Read only. You can "
+                                         "turn it on on this card.",
     "connections.connected.backup": "A backup of its previous MCP settings was saved.",
     "connections.connected.skill_failed": "The memory skill was not installed: {error}",
     "connections.connected.title": "{name} connected",

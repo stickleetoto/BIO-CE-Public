@@ -3,7 +3,7 @@
 
 - Official support target is Windows 11 x64 for v0.3.0-rc1. Only Windows 11 Home build 26200 (Korean locale, 100% scale) was exercised. Windows 10 is not tested; Setup does not block it, but it is not supported.
 - The release build and test runtime is the official python.org CPython 3.12.10 x64 build (the last 3.12 release with Windows binaries). Package metadata requires Python >=3.12; Python 3.11 compatibility is not claimed.
-- CPU-first; no neural retrieval, embedding, model manager, or model API call. BIO CE never extracts memories from conversations itself; Auto memory writes come only from tool calls of a host the user switched to Auto memory.
+- CPU-first; no neural retrieval, embedding, model manager, or model API call. BIO CE never extracts memories from conversations itself; Auto memory writes come only from tool calls of a host in Auto memory (new connections start in it since v0.4.5; the user can switch a host to Read only or Paused).
 - Search uses SQLite FTS5 lexical ranking. Recall/MRR data measures exact synthetic targets, not semantic evaluation.
 - MCP uses local stdio only. There is no HTTP transport or remote listener. Per-connection tokens identify host connections; there are no user accounts or multi-user access control.
 - The MCP server serves one scope. Managed (v0.3) connections take it from their grant and refuse any other; servers without a connection take it from their launch arguments. Scope strings are never used as authentication.
@@ -27,6 +27,12 @@
 - The installer and the programs it installs are **not code-signed**.
 - **Development builds (0.4.5-devN) are not releases.** They are built for the owner's own tests and are not
   published.
+- **New connections start in Auto memory, and BIO CE takes the AI tool's word for where a memory came from.**
+  Claude Code, Codex, and the Claude desktop app save what you state or confirm right away (Curated). These tools
+  also read files and web pages: BIO CE refuses what a tool says it took from them, but it can't tell when a tool
+  saves such text as something you said. Such a save stays visible on the Memories page and can be rolled back
+  from its history. Deletions and conversation-capture candidates still wait for you. Connections made before keep
+  their settings.
 - **The v0.3 promise changed: BIO CE can read conversation files, but only if you turn it on.** Finding memory
   candidates in Codex's and Claude Code's conversation files (Connections → Capture) is off by default, also after
   an upgrade; while it is off BIO CE reads none of them, as before. See [Conversation capture](conversation-capture.md).

@@ -652,6 +652,18 @@ class ConnectionsPage(Page):
                   background=c.info_bg).pack(fill="x", pady=(theme.px(SPACE_S), 0))
         self._callout_decided = False
 
+        # R2 D18 (owner 2026-11-21): new connections start in Auto memory (Curated); one made before keeps its
+        # settings, and this says once how to switch it.
+        self.curated_notice = Card(body, theme, padding=SPACE_L, background=c.info_bg)
+        notice_row = tk.Frame(self.curated_notice.body, background=c.info_bg)
+        notice_row.pack(fill="x")
+        self.curated_notice_text = WrapLabel(notice_row, "", font=theme.font("body"), foreground=c.text,
+                                             background=c.info_bg)
+        self.curated_notice_text.pack(side="left", fill="x", expand=True)
+        Button(notice_row, theme, t("connections.curated_notice.close"), variant="link",
+               command=self.close_curated_notice).pack(side="right", anchor="n", padx=(theme.px(SPACE_M), 0))
+        self.curated_notice_hosts: tuple[str, ...] = ()
+
         self.cards: dict[str, HostCard] = {}
         for host in HOSTS:
             card = HostCard(self, body, host)
@@ -724,9 +736,40 @@ class ConnectionsPage(Page):
             self._callout_decided = True
             if not any(status is not None and status.connected for status in statuses.values()):
                 self.callout_more.set_open(True)
+        self.show_curated_notice(statuses)
         self.refresh_activity()
         self.refresh_servers()
         self.refresh_capture()
+
+    CURATED_NOTICE = "d18_curated_default"
+
+    def show_curated_notice(self, statuses) -> tuple[str, ...]:
+        """R2 D18: once, when a tool connected before is not in Auto memory with Curated saving, say that new
+        connections start that way and where to switch this one. Shown once (remembered as soon as it is shown);
+        its settings are never changed for the user. Returns the hosts it names."""
+        control = self.control
+        if self.curated_notice_hosts or control is None:
+            return self.curated_notice_hosts
+        try:
+            if control.notice_shown(self.CURATED_NOTICE):
+                return ()
+            hosts = tuple(host for host in HOSTS
+                          if (status := statuses.get(host)) is not None and status.connected and not status.legacy
+                          and (status.mode != MODE_AUTO_MEMORY
+                               or (self.connection_settings(host) or {}).get("save_mode") == "collect"))
+            if not hosts:
+                return ()
+            control.mark_notice_shown(self.CURATED_NOTICE)
+        except Exception:  # noqa: BLE001 - an older control file: no notice
+            return ()
+        self.curated_notice_hosts = hosts
+        self.curated_notice_text.configure(text=t("connections.curated_notice.text",
+                                                  names=", ".join(host_name(host) for host in hosts)))
+        self.curated_notice.pack(fill="x", pady=(self.theme.px(SPACE_L), 0), before=self.cards[HOSTS[0]])
+        return hosts
+
+    def close_curated_notice(self) -> None:
+        self.curated_notice.pack_forget()
 
     # Capture: finding memory candidates in conversations (design R2 §9.2-§9.3) ---------------------------------
 
@@ -975,7 +1018,8 @@ class ConnectionsPage(Page):
                 else t("connections.desktop.settings_file_found"),
                 t("connections.desktop.point_backup"),
                 t("connections.desktop.point_read", provider=PROVIDER_EXAMPLES[host]),
-                t("connections.desktop.point_auto_off"),
+                t("connections.connect.point_auto_on", name=name),  # R2 D18: Auto memory from the start
+                t("connections.auto.point_back"),
                 t("connections.desktop.point_check"),
                 desktop_restart(),
             ),
@@ -1032,7 +1076,12 @@ class ConnectionsPage(Page):
             points=(
                 t("connections.connect.point_read", name=name),
                 t("connections.connect.point_provider", name=name, provider=PROVIDER_EXAMPLES[host]),
-                t("connections.connect.point_auto_off"),
+                # R2 D18 (owner 2026-11-21): Auto memory from the start; what the Auto memory dialog said is here.
+                *((t("connections.auto.point_support", name=name, detail=say(auto_memory_support(host).detail)),)
+                  if auto_memory_support(host).level != "available" else ()),
+                t("connections.connect.point_auto_on", name=name),
+                t("connections.auto.point_approval", name=name),
+                t("connections.auto.point_back"),
                 t("connections.connect.point_backup"),
                 t("connections.connect.point_check"),
                 *code_mode_point,
@@ -1418,6 +1467,8 @@ class ConnectionsPage(Page):
             message = t("connections.connected.now", name=name)
             if result.backup_file is not None:
                 message += " " + t("connections.connected.backup")
+            message += " " + t("connections.connected.auto_on" if getattr(result, "auto_memory", False)
+                               else "connections.connected.auto_failed")
         message += " " + settings_summary(self.connection_settings(host))
         if result.code_mode is not None:
             message += " " + say(result.code_mode.detail)

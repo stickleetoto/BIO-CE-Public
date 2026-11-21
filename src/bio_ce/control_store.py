@@ -1196,6 +1196,22 @@ class ControlStore:
         """The built-in Personal space while it is on, else None."""
         return PERSONAL_SPACE if self.personal_enabled() else None
 
+    # One-time notices (v0.4.5) ---------------------------------------------------
+
+    def notice_shown(self, name: str) -> bool:
+        """Whether the one-time notice ``name`` was shown (an app_settings row ``notice.<name>``, no schema
+        change)."""
+        with self._lock:
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
+                                           (f"notice.{name}",)).fetchone()
+        return row is not None
+
+    def mark_notice_shown(self, name: str) -> None:
+        with self._write():
+            self._connection.execute(
+                "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, '1', ?)",
+                (f"notice.{name}", _now()))
+
     # App language (v0.4.4) ----------------------------------------------------
 
     def ui_language(self) -> str:

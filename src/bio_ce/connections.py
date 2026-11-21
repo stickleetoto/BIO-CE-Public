@@ -157,6 +157,9 @@ class ConnectionResult:
     already_configured: bool
     backup_file: Path | None
     code_mode: CodeModeResult | None = None
+    # Design R2 D18 (owner 2026-11-21): a new connection starts in Auto memory, saving what the user said directly.
+    # False when allowing BIO CE's tools in the host failed: the connection then stays Read only.
+    auto_memory: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,8 +295,23 @@ class MCPConnectionManager:
             raise MCPConnectionError(
                 "BIO CE MCP verification failed; the host registration was rolled back."
             ) from exc
+        auto = self._start_with_auto_memory(host, grant.connection_id)
         code_mode = self._apply_code_mode() if host == "codex" else None
-        return ConnectionResult(host, True, False, backup_file, code_mode)
+        return ConnectionResult(host, True, False, backup_file, code_mode, auto)
+
+    def _start_with_auto_memory(self, host: str, connection_id: str) -> bool:
+        """Design R2 D18 (owner 2026-11-21): a local AI tool connected now starts in Auto memory with the save mode
+        Curated (the connection's default): what the user said or confirmed is saved at once, a guess waits for
+        review, and a retraction always does. Revisions and undo make a saved memory recoverable. As with a mode
+        change, BIO CE's tools are allowed in the host first; when that fails, the connection stays Read only and
+        the result says so. Connections made before keep their mode."""
+        try:
+            if host != DESKTOP:  # the Claude desktop app asks per tool itself
+                self._sync_tool_approval(host, True)
+            self.control.set_mode(connection_id, MODE_AUTO_MEMORY)
+        except MCPConnectionError:
+            return False
+        return True
 
     def set_mode(self, host: str, mode: str) -> Grant:
         """Change what a connected host may do. Running servers apply it on their next call."""
@@ -507,7 +525,8 @@ class MCPConnectionManager:
                 raise
             raise MCPConnectionError("BIO CE MCP verification failed; the Claude desktop settings were put "
                                      "back.") from exc
-        return ConnectionResult(DESKTOP, True, False, backup_file)
+        auto = self._start_with_auto_memory(DESKTOP, grant.connection_id)
+        return ConnectionResult(DESKTOP, True, False, backup_file, None, auto)
 
     def _desktop_put_back(self, path: Path, written: bytes, original: bytes | None) -> None:
         """Undo our write only if nobody changed the file since; otherwise keep the backup and say so."""

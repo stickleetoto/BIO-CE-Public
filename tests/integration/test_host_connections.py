@@ -124,7 +124,9 @@ class HostConnectionIntegrationTests(unittest.TestCase):
         self.assertIn("bio-ce-test-other", self._configured_names(manager, host))
         status = manager.status(host)
         self.assertTrue(status.connected)
-        self.assertEqual(status.mode, "read_only", "Auto memory must be off by default")
+        # D18 (owner 2026-11-21): a new connection starts in Auto memory (was: "must be off by default").
+        self.assertEqual(status.mode, "auto_memory" if result.auto_memory else "read_only")
+        self.assertTrue(result.auto_memory)
         if host == "codex":
             # The real Codex CLI accepts BIO CE's code-mode option (0.166+), or BIO CE leaves it out.
             version, _shown = manager.codex_version()
@@ -138,7 +140,11 @@ class HostConnectionIntegrationTests(unittest.TestCase):
         self.assertFalse(status.legacy)
 
         approvals = host_hooks.tool_approval_path(host, manager.env)
-        self.assertFalse(host_hooks.tool_approval_enabled(host, approvals), "nothing is pre-approved by default")
+        # D18: Auto memory from the start, so BIO CE's own tools are allowed (was: "nothing is pre-approved by
+        # default"); Read only takes the approval away again.
+        self.assertTrue(host_hooks.tool_approval_enabled(host, approvals))
+        manager.set_mode(host, "read_only")
+        self.assertFalse(host_hooks.tool_approval_enabled(host, approvals))
         manager.set_mode(host, "auto_memory")
         self.assertEqual(manager.status(host).mode, "auto_memory")
         self.assertTrue(host_hooks.tool_approval_enabled(host, approvals))
