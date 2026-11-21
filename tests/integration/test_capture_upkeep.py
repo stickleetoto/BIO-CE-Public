@@ -89,7 +89,9 @@ class CaptureUpkeepTests(unittest.TestCase):
         self.assertEqual(self.statuses(), {"탭은 안 씀": "pending"}, "15 minutes quiet: it comes up")
 
     def test_held_ones_come_up_in_the_design_order_within_the_limits(self):
-        now = datetime.now(timezone.utc)
+        # Midday UTC: the daily limits count by UTC day, and a run near midnight crossed into the next day between
+        # the steps (failed at 00:00 UTC on 2026-11-21, D-107).
+        now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
         for index in range(5):
             self.submit(f"그 보고서는 매주 금요일 {index}시에 보내자", "R9a", now=now - timedelta(minutes=index))
         self.submit("배포는 늘 수동으로 해", "R4b", now=now)
