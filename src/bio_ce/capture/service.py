@@ -257,7 +257,9 @@ class CaptureService:
         rewritten = content != candidate.content.strip() or bool(candidate.title.strip() and
                                                                   title != candidate.title.strip())
         source = with_author(source, user_author() if rewritten else capture_author(),
-                             handled_by=handled(VIA_CAPTURE))
+                             handled_by=handled(VIA_CAPTURE),  # owner A1: what found it stays on record
+                             origin={"capture_candidate": candidate_id, "host": candidate.host,
+                                     "author": capture_author()})
         failed: Exception | None = None
         with self.control.held_write():
             if self.control.capture_candidate(candidate_id).status not in ("pending", "held"):

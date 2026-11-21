@@ -18,8 +18,10 @@ Authors (``kind``):
 - ``user_app``: the user wrote or rewrote the text in the BIO CE app.
 - ``import``: read from an export file (the file's origin stays in the source, e.g. ``import_source``).
 - ``capture``: taken from a conversation file by a capture rule (the tool's name stays in the source's ``host``).
-- ``revert``: an undo that put an earlier revision's text back; ``reverted_to`` is that revision, which keeps its
-  own author.
+- ``revert``: an undo in the app. ``reverted_to`` is the revision whose text it put back (which keeps its own
+  author); ``undo_of`` the revision it undid by retracting the memory that revision made.
+- ``multiple``: a text BIO CE put together from several authors' items (an approved suggestion); ``authors`` lists
+  them. A text that is one item's as it was keeps that item's author, and the other items are listed in ``origin``.
 - ``unknown``: no author recorded. Every revision written before this change reads so; the old source fields are
   never turned into an author (an old "user-entered" source is not "user (app)", an old ``host`` is not an AI
   author). An item without an author that is moved or approved passes ``unknown`` on.
@@ -41,8 +43,10 @@ USER_APP = "user_app"
 IMPORT = "import"
 CAPTURE = "capture"
 REVERT = "revert"
+MULTIPLE = "multiple"  # owner A2 (2026-11-22): a text BIO CE put together from several authors' items
 UNKNOWN = "unknown"
-KINDS = (AI, USER_APP, IMPORT, CAPTURE, REVERT, UNKNOWN)
+KINDS = (AI, USER_APP, IMPORT, CAPTURE, REVERT, MULTIPLE, UNKNOWN)
+ORIGIN_LIMIT = 10  # entries kept in an origin list (metadata stays well under its 4,096 characters)
 
 # The AI tools BIO CE connects, by the key it gives the connection (connections.HOSTS), and the words a matching MCP
 # client name contains once compared (see normalized_client_name). The names are what each client sends today as far
@@ -99,8 +103,29 @@ def capture_author() -> dict[str, Any]:
     return {"kind": CAPTURE}
 
 
-def revert_author(reverted_to: str) -> dict[str, Any]:
-    return {"kind": REVERT, "reverted_to": reverted_to}
+def revert_author(reverted_to: str | None = None, *, undo_of: str | None = None) -> dict[str, Any]:
+    """An undo: ``reverted_to`` when it put an earlier revision's text back, ``undo_of`` when it retracted what the
+    undone step made (owner A3, 2026-11-22: every undo in the app is a revert, never the user's own edit)."""
+    if reverted_to is not None:
+        return {"kind": REVERT, "reverted_to": reverted_to}
+    return {"kind": REVERT, "undo_of": undo_of}
+
+
+def multiple_author(authors: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Several authors (each one once, in order). One author left is that author, not "several"."""
+    unique: list[dict[str, Any]] = []
+    for author in authors:
+        read = author_of({AUTHOR: author})
+        if read.get("kind") == MULTIPLE:
+            candidates = read["authors"]
+        else:
+            candidates = [read]
+        for candidate in candidates:
+            if candidate not in unique:
+                unique.append(candidate)
+    if len(unique) == 1:
+        return unique[0]
+    return {"kind": MULTIPLE, "authors": unique[:ORIGIN_LIMIT]}
 
 
 def unknown_author() -> dict[str, Any]:
@@ -128,8 +153,9 @@ def with_author(source: SourceProvenance, author: Mapping[str, Any], *, handled_
     return SourceProvenance(source.source_type, source.source_ref, metadata)
 
 
-def origin_of(source: SourceProvenance) -> dict[str, Any]:
-    """Where an inbox item or a proposal came from, kept on the memory made from it: its source fields (and host)."""
+def origin_of(source: SourceProvenance, *, author: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Where an inbox item or a proposal came from, kept on the memory made from it: its source fields (and host),
+    and who wrote it (owner A1, 2026-11-22: when the user rewrote it, the AI that wrote it stays on record here)."""
     if isinstance(source.metadata.get(ORIGIN), Mapping):
         return dict(source.metadata[ORIGIN])  # moved twice: the first origin stays
     origin: dict[str, Any] = {"source_type": source.source_type, "source_ref": source.source_ref}
@@ -139,7 +165,37 @@ def origin_of(source: SourceProvenance) -> dict[str, Any]:
     for key in ("import_source",):
         if isinstance(source.metadata.get(key), str):
             origin[key] = source.metadata[key]
+    if author is not None:
+        origin[AUTHOR] = dict(author)
     return origin
+
+
+def origin_list(parts: list[Any]) -> dict[str, Any]:
+    """The items a text was made from (owner A2): each one's id, revision, source type, host, and author."""
+    entries = []
+    for part in parts[:ORIGIN_LIMIT]:
+        source = getattr(part, "source", None)
+        entry: dict[str, Any] = {"memory_id": str(getattr(part, "memory_id", "")),
+                                 "revision_id": str(getattr(part, "revision_id", "")), AUTHOR: author_of(part)}
+        if isinstance(source, SourceProvenance):
+            entry["source_type"] = source.source_type
+            if isinstance(source.metadata.get("host"), str):
+                entry["host"] = source.metadata["host"]
+        entries.append(entry)
+    return {"from": entries}
+
+
+def author_name(author: Mapping[str, Any]) -> str:
+    """The author in one word, for search results (owner 2026-11-22 item 2): the AI tool's key, or the kind."""
+    kind = author.get("kind")
+    if kind == AI:
+        return str(author.get("host") or UNKNOWN)
+    return str(kind) if kind in KINDS else UNKNOWN
+
+
+def without_authorship(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Source metadata without the author, its handler, and its origin (what a search result carries)."""
+    return {key: value for key, value in metadata.items() if key not in (AUTHOR, HANDLED_BY, ORIGIN)}
 
 
 def carried(original: Any, title: str, content: str) -> dict[str, Any]:
@@ -181,9 +237,22 @@ def author_of(record: Any) -> dict[str, Any]:
             author["model_reported"] = _clip(value["model_reported"], _NAME_LIMIT)
         return author
     if kind == REVERT:
-        target = value.get("reverted_to")
-        return revert_author(target) if isinstance(target, str) and _REVISION_ID.fullmatch(target) else \
-            unknown_author()
+        target, undone = value.get("reverted_to"), value.get("undo_of")
+        if isinstance(target, str) and _REVISION_ID.fullmatch(target):
+            return revert_author(target)
+        if isinstance(undone, str) and _REVISION_ID.fullmatch(undone):
+            return revert_author(undo_of=undone)
+        return unknown_author()
+    if kind == MULTIPLE:
+        listed = value.get("authors")
+        if not isinstance(listed, list) or not listed:
+            return unknown_author()
+        authors = []
+        for entry in listed[:ORIGIN_LIMIT]:
+            if not isinstance(entry, Mapping) or entry.get("kind") == MULTIPLE:
+                return unknown_author()  # never nested
+            authors.append(author_of({AUTHOR: entry}))
+        return {"kind": MULTIPLE, "authors": authors}
     if kind in (USER_APP, IMPORT, CAPTURE, UNKNOWN):
         return {"kind": kind}
     return unknown_author()
@@ -225,9 +294,9 @@ def _clip(value: Any, limit: int) -> str:
 
 
 __all__ = [
-    "AI", "AI_HOSTS", "AUTHOR", "CAPTURE", "CLIENT_WORDS", "HANDLED_BY", "IMPORT", "KINDS", "ORIGIN", "REVERT",
-    "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW", "VIA_SUGGESTION", "ai_author", "author_of",
-    "capture_author", "carried", "client_matches", "handled", "handled_by_of", "import_author",
-    "normalized_client_name", "origin_of", "revert_author", "same_text", "unknown_author", "user_author",
-    "with_author",
+    "AI", "AI_HOSTS", "AUTHOR", "CAPTURE", "CLIENT_WORDS", "HANDLED_BY", "IMPORT", "KINDS", "MULTIPLE", "ORIGIN",
+    "ORIGIN_LIMIT", "REVERT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW", "VIA_SUGGESTION",
+    "ai_author", "author_name", "author_of", "capture_author", "carried", "client_matches", "handled",
+    "handled_by_of", "import_author", "multiple_author", "normalized_client_name", "origin_list", "origin_of",
+    "revert_author", "same_text", "unknown_author", "user_author", "with_author", "without_authorship",
 ]

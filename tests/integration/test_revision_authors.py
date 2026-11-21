@@ -89,7 +89,8 @@ class InboxMoveTests(_Fixture):
         self.assertEqual(metadata.get("handled_by"), {"kind": "user_app", "via": "inbox"})
         self.assertEqual(metadata.get("origin"), {"source_type": "ai-auto-memory",
                                                   "source_ref": f"codex:{self.grant.connection_id}",
-                                                  "host": "codex"})
+                                                  "host": "codex",
+                                                  "author": self.codex_author()})  # owner A1 2026-11-22: added
 
     def test_an_item_saved_through_the_writer_and_moved_keeps_the_connection_as_author(self):
         result = self.writer(collect=True).create(title="Deploy day", content="The user deploys only on Fridays.",
@@ -111,6 +112,8 @@ class InboxMoveTests(_Fixture):
         self.assertEqual(author_of(moved), {"kind": "user_app"})
         self.assertEqual(handled_by_of(moved), {"kind": "user_app", "via": "inbox"})
         self.assertEqual(moved.source.metadata["origin"]["host"], "codex")
+        # Owner A1 (2026-11-22): the AI that wrote the text the user rewrote stays on record in the origin.
+        self.assertEqual(author_of(moved.source.metadata["origin"]), self.codex_author())
 
     def test_an_old_item_without_an_author_passes_on_unknown_and_its_rows_stay_as_they_were(self):
         # What an earlier version saved: an AI source with a host, but no author. The host is not used to guess one.
@@ -157,6 +160,28 @@ class ReviewTests(_Fixture):
             review_id, content="The user likes dark themes at night only.")
         self.assertEqual(author_of(revision), {"kind": "user_app"})
         self.assertEqual(handled_by_of(revision), {"kind": "user_app", "via": "review"})
+        origin = revision.source.metadata["origin"]  # owner A1: the proposing AI stays on record
+        self.assertEqual(author_of(origin)["host"], "codex")
+        self.assertEqual(origin["review_id"], review_id)
+
+    def test_undoing_an_approval_is_a_revert(self):
+        """Owner A3 (2026-11-22): the app's Undo after approving a review is recorded as an undo (revert), not as the
+        user's own edit: a change approved is put back to the revision before it; a memory made is retracted."""
+        before = self.service.add(title="Theme", content="The user likes light themes.", source_ref="t")
+        review_id = self.control.enqueue_review(
+            host="codex", connection_id=self.grant.connection_id, kind="update", title="Theme",
+            content="The user likes dark themes.", memory_id=before.memory_id,
+            expected_revision_id=before.revision_id, review_reason="medium",
+            metadata={"author": self.codex_author()})
+        after = ReviewService(self.store(), self.control, GENERAL).approve(review_id)
+        back = self.service.revert_to(after.memory_id, expected_revision_id=after.revision_id,
+                                      target_revision_id=before.revision_id)
+        self.assertEqual((back.title, back.content), (before.title, before.content))
+        self.assertEqual(author_of(back), {"kind": "revert", "reverted_to": before.revision_id})
+        made_id = self.queue_a_guess()
+        made = ReviewService(self.store(), self.control, GENERAL).approve(made_id)
+        gone = self.service.undo_by_retracting(made.memory_id, expected_revision_id=made.revision_id)
+        self.assertEqual(author_of(gone), {"kind": "revert", "undo_of": made.revision_id})
 
     def test_an_item_queued_by_an_earlier_version_passes_on_unknown(self):
         review_id = self.control.enqueue_review(host="codex", connection_id=self.grant.connection_id, kind="create",
@@ -207,6 +232,59 @@ class OtherPathTests(_Fixture):
         self.assertEqual(author_of(rewritten), {"kind": "user_app"})
 
 
+class SuggestionResultTests(unittest.TestCase):
+    """Owner A2 (2026-11-22): never "unknown" for an approved suggestion. The text that survives keeps its author and
+    the other items go into the origin list; only a text BIO CE put together from several is "several authors"."""
+
+    CODEX = {"kind": "ai", "host": "codex", "connection_id": "conn_a"}
+    CLAUDE = {"kind": "ai", "host": "claude", "connection_id": "conn_b"}
+
+    def part(self, number: int, content: str, author: dict | None):
+        from types import SimpleNamespace
+        metadata = {"host": author["host"]} if author else {}
+        if author:
+            metadata["author"] = author
+        return SimpleNamespace(memory_id=f"mem_part{number:08d}", revision_id="rev_" + f"{number:x}" * 64,
+                               title="Deploys", content=content,
+                               source=SourceProvenance("ai-auto-memory", f"x:{number}", metadata))
+
+    def test_the_surviving_text_keeps_its_author_and_the_rest_are_its_origin(self):
+        from bio_ce.curation import result_authorship
+        first = self.part(1, "The user deploys on Fridays.", self.CODEX)
+        second = self.part(2, "The user deploys on Fridays only.", self.CLAUDE)
+        author, origin = result_authorship([first, second], "Deploys", "The user deploys on Fridays only.",
+                                           "Deploys", "The user deploys on Fridays only.")
+        self.assertEqual(author, self.CLAUDE)
+        self.assertEqual([entry["memory_id"] for entry in origin["from"]], [first.memory_id])
+        self.assertEqual(author_of(origin["from"][0]), self.CODEX)
+
+    def test_a_text_put_together_from_several_is_several_authors(self):
+        from bio_ce.curation import result_authorship
+        parts = [self.part(1, "The user deploys on Fridays.", self.CODEX),
+                 self.part(2, "Never on Mondays.", self.CLAUDE), self.part(3, "Release notes go out first.", None)]
+        author, origin = result_authorship(parts, "Deploys", "The user deploys on Fridays. Never on Mondays. "
+                                           "Release notes go out first.", "Deploys",
+                                           "The user deploys on Fridays. Never on Mondays. Release notes go out first.")
+        self.assertEqual(author, {"kind": "multiple", "authors": [self.CODEX, self.CLAUDE, {"kind": UNKNOWN}]})
+        self.assertNotEqual(author_of({"author": author}), {"kind": UNKNOWN})
+        self.assertEqual(len(origin["from"]), 3)
+
+    def test_a_text_put_together_from_one_authors_items_keeps_that_author(self):
+        from bio_ce.curation import result_authorship
+        parts = [self.part(1, "The user deploys on Fridays.", self.CODEX), self.part(2, "Never on Mondays.", self.CODEX)]
+        author, _origin = result_authorship(parts, "Deploys", "The user deploys on Fridays. Never on Mondays.",
+                                            "Deploys", "The user deploys on Fridays. Never on Mondays.")
+        self.assertEqual(author, self.CODEX)
+
+    def test_a_draft_the_user_rewrote_is_theirs_with_every_item_in_the_origin(self):
+        from bio_ce.curation import result_authorship
+        parts = [self.part(1, "The user deploys on Fridays.", self.CODEX), self.part(2, "Never on Mondays.", None)]
+        author, origin = result_authorship(parts, "Deploys", "Fridays only, at noon.", "Deploys",
+                                           "The user deploys on Fridays. Never on Mondays.")
+        self.assertEqual(author, {"kind": "user_app"})
+        self.assertEqual(len(origin["from"]), 2)
+
+
 class EarlierRevisionTests(_Fixture):
     def test_earlier_revisions_read_as_unknown_and_are_never_rewritten(self):
         store = self.store()
@@ -223,7 +301,9 @@ class EarlierRevisionTests(_Fixture):
         self.assertEqual(stored_rows(self.database, old_ai.memory_id), before[old_ai.memory_id])
 
     def test_a_malformed_or_foreign_author_value_reads_as_unknown(self):
-        for value in ("codex", {"kind": "ai"}, {"kind": "ai", "host": 7}, {"kind": "owner"}, ["ai"]):
+        for value in ("codex", {"kind": "ai"}, {"kind": "ai", "host": 7}, {"kind": "owner"}, ["ai"],
+                      {"kind": "multiple", "authors": "codex"}, {"kind": "revert"},
+                      {"kind": "multiple", "authors": [{"kind": "multiple", "authors": []}]}):
             with self.subTest(value=value):
                 source = SourceProvenance("ai-auto-memory", "codex:x", {"author": value})
                 self.assertEqual(author_of(source), {"kind": UNKNOWN})

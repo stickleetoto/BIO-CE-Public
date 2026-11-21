@@ -162,6 +162,8 @@ STRINGS: dict[str, object] = {
     "hub.author.by.capture": "대화 수집으로",
     "hub.author.by.revert": "되돌리기로",
     "hub.author.by.unknown": "알 수 없는 작성자가",
+    "hub.author.by.multiple": "여러 작성자가",
+    "hub.author.name.multiple": "여러 작성자 ({names})",
     "hub.author.name.codex": "Codex",
     "hub.author.name.claude": "Claude Code",
     "hub.author.name.claude_desktop": "Claude 앱",

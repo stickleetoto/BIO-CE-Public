@@ -319,7 +319,7 @@ class DesktopMemoryService:
         source = with_author(SourceProvenance("user-entered", "bio-ce-inbox",
                                               {"from_inbox": memory_id, "kept": sorted(set(earlier) | {memory_id})}),
                              carried(item, title, content), handled_by=handled(VIA_INBOX),
-                             origin=origin_of(item.source))
+                             origin=origin_of(item.source, author=author_of(item)))  # owner A1: the writer stays
         if update is not None:
             revision = self._store.revise(self.scope, update.memory_id, expected_revision_id=update.revision_id,
                                           title=title, content=content, source=source)
@@ -341,7 +341,7 @@ class DesktopMemoryService:
             revision = self._store.retract(self.scope, result.memory_id, expected_revision_id=result.revision_id,
                                            source=with_author(SourceProvenance("user-undo", "bio-ce-inbox",
                                                                                {"undo_of": result.revision_id}),
-                                                              user_author()))
+                                                              revert_author(undo_of=result.revision_id)))
         else:
             earlier = self._store.read(self.scope, result.memory_id, revision_id=result.previous_revision_id)
             metadata = {"undo_of": result.revision_id,
@@ -355,6 +355,27 @@ class DesktopMemoryService:
                        memory_id=revision.memory_id, revision_id=revision.revision_id,
                        detail={"project": self.scope.project})
         return revision
+
+    def revert_to(self, memory_id: str, *, expected_revision_id: str, target_revision_id: str) -> MemoryRevision:
+        """An undo that puts an earlier revision's text back as a new revision (owner A3, 2026-11-22: the Undo after
+        approving a review). The author is a revert naming that revision; a memory changed since ``expected``
+        raises RevisionConflictError and nothing changes."""
+        target = next((revision for revision in self._store.history(self.scope, memory_id)
+                       if revision.revision_id == target_revision_id), None)
+        if target is None or target.content is None:
+            raise MemoryNotFoundError("memory is unavailable in the requested scope")  # the store's own message
+        source = with_author(SourceProvenance("user-undo", "bio-ce-desktop", {"undo_of": expected_revision_id}),
+                             revert_author(target_revision_id))
+        return self._store.revise(self.scope, memory_id, expected_revision_id=expected_revision_id,
+                                  title=target.title, content=target.content, source=source)
+
+    def undo_by_retracting(self, memory_id: str, *, expected_revision_id: str) -> MemoryRevision:
+        """An undo that retracts the memory a step made (owner A3: the Undo after approving a new memory); the
+        author is a revert naming the revision it undid. For a memory an approval made: it keeps no inbox items, so
+        nothing else goes with it."""
+        source = with_author(SourceProvenance("user-undo", "bio-ce-desktop", {"undo_of": expected_revision_id}),
+                             revert_author(undo_of=expected_revision_id))
+        return self._store.retract(self.scope, memory_id, expected_revision_id=expected_revision_id, source=source)
 
     def discard_inbox(self, control: ControlStore, memory_ids: list[str], *, item_id: int | None = None):
         return discard_inbox_items(self._store, control, inbox_scope(self.scope), memory_ids, item_id=item_id)

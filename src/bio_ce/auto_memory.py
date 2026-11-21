@@ -587,8 +587,11 @@ class ReviewService:
         )
         # Work A: the proposal's author stays its author (an item queued before authors were recorded passes on
         # unknown); text the user rewrote before approving is theirs. The user is recorded as who approved it.
-        author = user_author() if edited and item.kind != "retract" else author_of(dict(item.metadata))
-        source = with_author(source, author, handled_by=handled(VIA_REVIEW))
+        proposed_by = author_of(dict(item.metadata))
+        author = user_author() if edited and item.kind != "retract" else proposed_by
+        # Owner A1 (2026-11-22): the proposal's own author stays on record in the origin, also when the user rewrote it.
+        source = with_author(source, author, handled_by=handled(VIA_REVIEW),
+                             origin={"review_id": item.review_id, "host": item.host, AUTHOR: proposed_by})
         # DAY 2026-11-19: for a create or an update the control write lock comes first (a locked control file fails
         # before the memory is written) and the item's mark joins that transaction. A retraction erases the items
         # kept for it, which checkpoints the control file: that can't run inside an open transaction, so it keeps

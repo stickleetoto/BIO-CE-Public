@@ -28,12 +28,13 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 SCOPE = MemoryScope("bio-ce-personal", "default")
 REVISION_FIELDS = {"memory_id", "revision_id", "revision_number", "kind", "project", "namespace", "title", "content",
                    "source", "recorded_at", "valid_from", "valid_until", "previous_revision_id"}
+# v0.4.5 (owner 2026-11-22, a contract change): search results add "author", the author's name only.
 SEARCH_FIELDS = {"memory_id", "revision_id", "rank", "score", "title", "preview", "source", "recorded_at",
-                 "valid_from", "valid_until"}
+                 "valid_from", "valid_until", "author"}
 SOURCE_FIELDS = {"source_type", "source_ref", "metadata"}
 # MCP fields the engine-neutral views do not carry yet (the routing step must add them or map around them).
 REVISION_GAPS = {"project", "namespace", "previous_revision_id", "source.metadata"}
-SEARCH_GAPS = {"valid_from", "valid_until", "source.source_ref", "source.metadata"}
+SEARCH_GAPS = {"valid_from", "valid_until", "source.source_ref", "source.metadata", "author"}
 
 
 def view_fields(view_type) -> set[str]:

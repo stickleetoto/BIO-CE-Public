@@ -167,6 +167,8 @@ STRINGS: dict[str, object] = {
     "hub.author.by.capture": "conversation capture",
     "hub.author.by.revert": "an undo",
     "hub.author.by.unknown": "an unknown author",
+    "hub.author.by.multiple": "several authors",
+    "hub.author.name.multiple": "Several authors ({names})",
     "hub.author.name.codex": "Codex",
     "hub.author.name.claude": "Claude Code",
     "hub.author.name.claude_desktop": "Claude desktop app",

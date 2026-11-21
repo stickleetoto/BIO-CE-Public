@@ -38,7 +38,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from bio_ce import display_version
-from bio_ce.authorship import author_of
+from bio_ce.authorship import author_name, author_of, without_authorship
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration
@@ -449,7 +449,10 @@ def create_mcp_server(
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
-        """Search the user's current memories by keywords. Use before creating a memory to avoid duplicates."""
+        """Search the user's current memories by keywords. Use before creating a memory to avoid duplicates.
+
+        Each result names its author ("codex", "claude", "claude_desktop", "user_app", "import", "capture", "revert",
+        "multiple", or "unknown"); bio_memory_read and bio_memory_history give the details."""
         called("bio_memory_search")
         resolution = guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
@@ -733,6 +736,11 @@ def _source_dict(source) -> dict[str, Any]:
 
 
 def _search_hit_dict(hit: SearchHit) -> dict[str, Any]:
+    # Owner 2026-11-22 item 2: a search result names its author ("codex", "user_app", "unknown", …) and nothing
+    # more; the client's clientInfo, the model's name, who moved or approved it, and its origin are in read and
+    # history only.
+    source = _source_dict(hit.source)
+    source["metadata"] = without_authorship(source["metadata"])
     return {
         "memory_id": hit.memory_id,
         "revision_id": hit.revision_id,
@@ -740,10 +748,11 @@ def _search_hit_dict(hit: SearchHit) -> dict[str, Any]:
         "score": hit.score,
         "title": hit.title,
         "preview": hit.preview,
-        "source": _source_dict(hit.source),
+        "source": source,
         "recorded_at": hit.recorded_at,
         "valid_from": hit.valid_from,
         "valid_until": hit.valid_until,
+        "author": author_name(author_of(hit.source)),
     }
 
 

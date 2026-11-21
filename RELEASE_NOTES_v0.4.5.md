@@ -46,8 +46,10 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 - **Who wrote it.** Each new revision records its author: the AI tool it was connected as (Codex, Claude Code, the
   Claude app), you in the app, an import, conversation capture, or an undo (which names the version it put back).
   The memory drawer says "Saved by Codex · changed by you in the app", and History names each version's author.
-  Memories from earlier versions say the author is unknown; BIO CE doesn't guess. AI tools see the author in
-  `bio_memory_read` and `bio_memory_history`, and may pass their model's name (kept as a note only).
+  A text you rewrote is yours, and the tool that wrote it first stays on record; a suggestion BIO CE put together
+  from several items says "several authors". Every Undo in the app is recorded as an undo. Memories from earlier
+  versions say the author is unknown; BIO CE doesn't guess. AI tools see the author in `bio_memory_read` and
+  `bio_memory_history` (search results name the author only), and may pass their model's name (kept as a note).
 
 ## Changed
 

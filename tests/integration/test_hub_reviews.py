@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from bio_ce.authorship import author_of
 from bio_ce.control_store import MODE_AUTO_MEMORY
 from bio_ce.core.models import MemoryNotFoundError
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
@@ -120,6 +121,8 @@ class HubReviewTests(unittest.TestCase):
         current = self.service.read(self.coffee.memory_id)
         self.assertEqual(current.content, self.coffee.content)  # the earlier text, as a new revision
         self.assertEqual(current.revision_number, 3)
+        # Owner A3 (2026-11-22, a rule change): the Undo is recorded as an undo naming the revision it put back.
+        self.assertEqual(author_of(current), {"kind": "revert", "reverted_to": self.coffee.revision_id})
 
     def test_approving_a_new_memory_can_be_undone(self):
         with patch.object(self.app, "notify") as notice:
@@ -129,6 +132,9 @@ class HubReviewTests(unittest.TestCase):
         self.assertTrue(undo())
         with self.assertRaises(MemoryNotFoundError):
             self.service.read(created.memory_id)
+        # Owner A3 (2026-11-22, a rule change): the retraction is recorded as an undo of the approval's revision.
+        self.assertEqual(author_of(self.service._store.retracted_history(self.service.scope, created.memory_id)[-1]),
+                         {"kind": "revert", "undo_of": created.revision_id})
 
     def test_a_review_for_personal_is_saved_in_personal_and_follows_the_space_filter(self):
         self.hub.set_space_filter("general")

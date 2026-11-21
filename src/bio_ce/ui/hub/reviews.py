@@ -266,15 +266,21 @@ class ReviewsView(tk.Frame):
 
     def undo_update(self, item: HubItem, before, after) -> bool:
         """The memory gets the text it had before the approval back, as a new revision (History keeps both)."""
+        service = self.app.service
         try:
             with in_space(self.app, item.space):
-                outcome = self.app.memory_engine().revise(after.memory_id, expected_revision_id=after.revision_id,
-                                                          title=before.title, content=before.content or "",
-                                                          source_ref=before.source_ref or "user-input")
+                if hasattr(service, "revert_to"):  # owner A3 (2026-11-22): recorded as an undo, not the user's edit
+                    service.revert_to(after.memory_id, expected_revision_id=after.revision_id,
+                                      target_revision_id=before.revision_id)
+                    outcome = True
+                else:
+                    outcome = self.app.memory_engine().revise(
+                        after.memory_id, expected_revision_id=after.revision_id, title=before.title,
+                        content=before.content or "", source_ref=before.source_ref or "user-input").persisted
         except Exception:  # noqa: BLE001
             outcome = None
         self.app.data_changed()
-        if outcome is None or not outcome.persisted:
+        if not outcome:
             self.app.notify("warning", t("hub.review.undo_failed"), title=t("hub.review.not_undone"))
             return False
         self.app.notify("success", t("hub.review.undo_update_done"), title=t("hub.review.undone"))
@@ -282,14 +288,19 @@ class ReviewsView(tk.Frame):
 
     def undo_create(self, item: HubItem, created) -> bool:
         """A memory the approval made is retracted (the allowed delete); nothing else changes."""
+        service = self.app.service
         try:
             with in_space(self.app, item.space):
-                outcome = self.app.memory_engine().retract(created.memory_id,
-                                                           expected_revision_id=created.revision_id)
+                if hasattr(service, "undo_by_retracting"):  # owner A3: recorded as an undo
+                    service.undo_by_retracting(created.memory_id, expected_revision_id=created.revision_id)
+                    outcome = True
+                else:
+                    outcome = self.app.memory_engine().retract(created.memory_id,
+                                                               expected_revision_id=created.revision_id).persisted
         except (MemoryNotFoundError, Exception):  # noqa: BLE001
             outcome = None
         self.app.data_changed()
-        if outcome is None or not outcome.persisted:
+        if not outcome:
             self.app.notify("warning", t("hub.review.undo_failed"), title=t("hub.review.not_undone"))
             return False
         self.app.notify("success", t("hub.review.undo_create_done"), title=t("hub.review.undone"))

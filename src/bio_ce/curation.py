@@ -30,10 +30,10 @@ from bio_ce.authorship import (
     VIA_SUGGESTION,
     author_of,
     handled,
-    origin_of,
+    multiple_author,
+    origin_list,
     revert_author,
     same_text,
-    unknown_author,
     user_author,
     with_author,
 )
@@ -385,18 +385,18 @@ class CurationService:
             and suggestion.target is not None else None)
         earlier_kept = list(before.source.metadata.get("kept") or ()) if before is not None else []
         mark = {"suggestion": int(proposal_id), "kept": sorted(set(earlier_kept) | set(used))}
-        # Work A: who wrote the result. A text the user left as one item said it keeps that item's author; a text
-        # BIO CE put together from several items keeps their author when they all have the same one (unknown
-        # otherwise); a text the user rewrote is theirs. The user is recorded as who approved it.
+        # Work A, owner A2 (2026-11-22): who wrote the result (never "unknown" for this reason), and the items it was
+        # made from as its origin. The user is recorded as who approved it.
         parts = list(originals) + ([before] if suggestion.action == UPDATE_EXISTING and before is not None else [])
-        author = _result_author(parts, title, content, suggestion)
+        author, made_from = result_authorship(parts, title, content, suggestion.draft_title, suggestion.draft_content)
         # The result and the move of the items it used are one memories transaction (DAY 2026-11-19 item B): a
         # crash leaves either both or neither. The suggestion's status is in the other file; a crash between the
         # two is finished by mark_stale(), which marks a suggestion whose result is in place approved.
         if suggestion.action == MERGE:
             source = with_author(SourceProvenance(newest.source.source_type, newest.source.source_ref,
                                                   {**newest.source.metadata, "merged_from": ids[1:], "stage": "inbox",
-                                                   **mark}), author, handled_by=handled(VIA_SUGGESTION))
+                                                   **mark}), author, handled_by=handled(VIA_SUGGESTION),
+                                 origin=made_from)
             with self.store.together():
                 revision = self.store.revise(space.inbox, newest.memory_id, expected_revision_id=newest.revision_id,
                                              title=title, content=content, source=source)
@@ -405,7 +405,7 @@ class CurationService:
             memory_id, revision_id = suggestion.target  # type: ignore[misc]
             source = with_author(SourceProvenance("user-entered", "bio-ce-curation",
                                                   {**carried, "from_inbox": ids, **mark}),
-                                 author, handled_by=handled(VIA_SUGGESTION), origin=origin_of(newest.source))
+                                 author, handled_by=handled(VIA_SUGGESTION), origin=made_from)
             with self.store.together():
                 revision = self.store.revise(space.curated, memory_id, expected_revision_id=revision_id,
                                              title=title, content=content, source=source)
@@ -420,7 +420,7 @@ class CurationService:
                                         "item instead.")
             source = with_author(SourceProvenance("user-entered", "bio-ce-curation",
                                                   {**carried, "from_inbox": ids, **mark}),
-                                 author, handled_by=handled(VIA_SUGGESTION), origin=origin_of(newest.source))
+                                 author, handled_by=handled(VIA_SUGGESTION), origin=made_from)
             with self.store.together():
                 revision = self.store.add(space.curated, title=title, content=content, source=source)
                 self.store.move(space.inbox, kept_scope(space.inbox), ids)
@@ -475,7 +475,8 @@ class CurationService:
                 raise CurationError("BIO CE no longer has the items this suggestion used (it was approved by an "
                                     "earlier version, which deleted them). Nothing was changed.") from None
         undo_source = with_author(SourceProvenance("user-entered", "bio-ce-curation-undo",
-                                                   {"undid_suggestion": suggestion.proposal_id}), user_author())
+                                                   {"undid_suggestion": suggestion.proposal_id}),
+                                  revert_author(undo_of=result.revision_id))  # owner A3: an undo is a revert
         with self.store.together():  # the result's earlier text and the items' return: both or neither
             if earlier is None:  # Keep as a memory: the new memory is retracted, never deleted
                 revision = self.store.retract(scope, result.memory_id, expected_revision_id=result.revision_id,
@@ -613,17 +614,20 @@ def _common_words(texts: Iterable[str]) -> frozenset[str]:
     return frozenset(word for word, count in counts.items() if count * 5 >= len(texts) * 4)
 
 
-def _result_author(parts: list[MemoryRevision], title: str, content: str, suggestion: "Suggestion") -> dict[str, Any]:
-    """Who wrote an approved suggestion's text (work A): the user when they changed BIO CE's draft; else the item
-    whose text it is as it was; else (a text BIO CE put together) the parts' author when they all have the same one,
-    unknown otherwise."""
-    if (title.strip(), content.strip()) != (" ".join(suggestion.draft_title.split()), suggestion.draft_content.strip()):
-        return user_author()
+def result_authorship(parts: list[Any], title: str, content: str, draft_title: str,
+                      draft_content: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Who wrote an approved suggestion's text, and its origin (work A; owner A2, 2026-11-22: never "unknown" here).
+
+    - The user changed BIO CE's draft: the user (app); every item is in the origin.
+    - The text is one item's as it was (the one that survives): that item's author; the other items are the origin.
+    - BIO CE put the text together from several items: "several authors" (one author when all have the same one);
+      every item is in the origin."""
+    if (title.strip(), content.strip()) != (" ".join(draft_title.split()), draft_content.strip()):
+        return user_author(), origin_list(parts)
     for part in parts:
         if same_text(part, title, content):
-            return author_of(part)
-    authors = [author_of(part) for part in parts]
-    return authors[0] if authors and all(author == authors[0] for author in authors) else unknown_author()
+            return author_of(part), origin_list([other for other in parts if other is not part])
+    return multiple_author([author_of(part) for part in parts]), origin_list(parts)
 
 
 def _keywords(text: str, limit: int = 8) -> str:

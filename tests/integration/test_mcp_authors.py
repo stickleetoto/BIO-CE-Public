@@ -131,13 +131,25 @@ class McpAuthorTests(unittest.TestCase):
             self.assertNotIn("ctx", schema["properties"])
         self.assertNotIn("model", tools["bio_memory_search"].input_schema["properties"])
 
-    def test_search_results_keep_their_fields(self):
+    def test_search_results_carry_the_authors_name_only(self):
+        """Owner 2026-11-22 item 2: a search result names its author and nothing more; clientInfo, the model's name,
+        who moved or approved it, and where it came from are only in read and history."""
         async def steps(client):
-            await client.call_tool("bio_memory_create", CREATE)
-            return payload(await client.call_tool("bio_memory_search", {"query": "Fridays"}))
-        found = self.call(steps)
-        self.assertEqual(set(found["results"][0]), EARLIER_SEARCH_FIELDS)
-        self.assertEqual(found["results"][0]["source"]["metadata"]["author"]["host"], "codex")
+            await client.call_tool("bio_memory_create", {**CREATE, "model": "gpt-5.5-codex"})
+            found = payload(await client.call_tool("bio_memory_search", {"query": "Fridays"}))
+            read = payload(await client.call_tool("bio_memory_read", {"memory_id": found["results"][0]["memory_id"]}))
+            old = payload(await client.call_tool("bio_memory_search", {"query": "tabs"}))
+            return found, read, old
+        found, read, old = self.call(steps)
+        hit = found["results"][0]
+        self.assertEqual(set(hit), EARLIER_SEARCH_FIELDS | {"author"})
+        self.assertEqual(hit["author"], "codex")
+        self.assertFalse({"author", "handled_by", "origin"} & set(hit["source"]["metadata"]), hit["source"])
+        self.assertNotIn("gpt-5.5-codex", json.dumps(found))
+        self.assertNotIn("codex-mcp-client", json.dumps(found))
+        self.assertEqual(read["author"]["model_reported"], "gpt-5.5-codex")
+        self.assertEqual(read["source"]["metadata"]["author"]["client"]["name"], "codex-mcp-client")
+        self.assertEqual(old["results"][0]["author"], "unknown")
 
 
 class ClientNameTests(unittest.TestCase):

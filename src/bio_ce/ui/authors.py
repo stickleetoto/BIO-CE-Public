@@ -21,7 +21,7 @@ def _key(author: Mapping[str, Any]) -> str:
     if kind == AI:
         host = author.get("host")
         return host if host in AI_HOSTS else "ai"
-    return kind if kind in ("user_app", "import", "capture", "revert") else "unknown"
+    return kind if kind in ("user_app", "import", "capture", "revert", "multiple") else "unknown"
 
 
 def who(author: Mapping[str, Any]) -> str:
@@ -30,8 +30,14 @@ def who(author: Mapping[str, Any]) -> str:
 
 
 def name(author: Mapping[str, Any]) -> str:
-    """The author's name on its own (a History row)."""
-    return t(f"hub.author.name.{_key(author)}")
+    """The author's name on its own (a History row); several authors are named in brackets (owner A2)."""
+    key = _key(author)
+    if key == "multiple":
+        listed = author.get("authors")
+        names = ", ".join(name(entry) for entry in listed if isinstance(entry, Mapping)) \
+            if isinstance(listed, list) else ""
+        return t("hub.author.name.multiple", names=names)
+    return t(f"hub.author.name.{key}")
 
 
 def summary(authors: Sequence[Mapping[str, Any]]) -> str:

@@ -26,8 +26,15 @@ param(
     # Folder of JUnit XML files with a README.md log; defaults to $env:BIO_CE_EVIDENCE_DIR.
     [string]$Evidence = $env:BIO_CE_EVIDENCE_DIR,
     # Extra pytest arguments for the non-UI run (default: 8 workers).
-    [string[]]$Workers = @("--numprocesses=8", "--dist=load")
+    [string[]]$Workers = @("--numprocesses=8", "--dist=load"),
+    # This run repeats an earlier one of the same tree that failed (the -Name of that run) and why it is repeated.
+    # Every row it writes, and the commit row, then say "RETRY" (owner 2026-11-22: until the cause of an unstable
+    # test is found, a pass after a retry is shown as one in the evidence log).
+    [string]$RetryOf = "",
+    [string]$RetryReason = ""
 )
+if ($RetryOf -and -not $RetryReason) { throw "Give -RetryReason with -RetryOf (which test failed, and why repeat)." }
+$retryNote = if ($RetryOf) { "**RETRY of ``$RetryOf``** ($RetryReason) — " } else { "" }
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $repo
@@ -79,8 +86,8 @@ function Invoke-Bundle([string]$label, [string[]]$arguments, [string]$note) {
     $result = if (Test-Path -LiteralPath $file) { Read-Junit $file } else { $null }
     $state = if ($code -eq 0 -and $result -and $result.Tests -gt 0) { "passed" } elseif ($result -and $result.Tests -eq 0) { "**not run**" } else { "**failed**" }
     $counts = if ($result) { "$($result.Tests) / $($result.Failures) / $($result.Errors) / $($result.Skipped)" } else { "- / - / - / -" }
-    Add-Content -LiteralPath $readme -Encoding utf8 -Value ("| ``{0}`` | {1} KST | {2} | {3} | commit.ps1 ({4}): {5} |" -f
-        (Split-Path -Leaf $file), $day, $state, $counts, $label, $note)
+    Add-Content -LiteralPath $readme -Encoding utf8 -Value ("| ``{0}`` | {1} KST | {2} | {3} | {6}commit.ps1 ({4}): {5} |" -f
+        (Split-Path -Leaf $file), $day, $state, $counts, $label, $note, $retryNote)
     [pscustomobject]@{ Ok = ($state -eq "passed"); Failed = if ($result) { $result.Failed } else { @("(no JUnit file; pytest exit $code)") } }
 }
 
@@ -101,6 +108,6 @@ if (-not ($nonUi.Ok -and $safety.Ok)) {
 git commit -q -F $MessageFile
 if ($LASTEXITCODE) { Write-Host "git commit failed (exit $LASTEXITCODE)"; exit $LASTEXITCODE }
 $commit = (git rev-parse --short HEAD).Trim()
-Add-Content -LiteralPath $readme -Encoding utf8 -Value ("| (commit) | {0} KST | committed | - | commit.ps1: ``{1}`` {2} (non-UI and data_safety above passed on this tree) |" -f $day, $commit, $subject)
+Add-Content -LiteralPath $readme -Encoding utf8 -Value ("| (commit) | {0} KST | committed | - | {3}commit.ps1: ``{1}`` {2} (non-UI and data_safety above passed on this tree) |" -f $day, $commit, $subject, $retryNote)
 Write-Host "COMMITTED $commit"
 exit 0
