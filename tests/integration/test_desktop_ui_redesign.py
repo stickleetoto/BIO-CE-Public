@@ -65,6 +65,23 @@ class FakeConnections:
         self.statuses[host] = HostStatus(host, True, False)
         return ConnectionResult(host, False, False, Path("backup.toml"))
 
+    # Design R2 D22: one-step setup over the fake's connect and skill install, failing as the real one reports.
+    def connect_all(self, host: str, *, approved: bool = False):
+        from bio_ce.host_setup import SetupResult, Step
+
+        try:
+            self.connect(host, approved=approved)
+        except MCPConnectionError as exc:
+            return SetupResult(host, False, (Step("register", "failed", str(exc)),), "register", str(exc))
+        self.install_memory_skill(host, approved=True)
+        return SetupResult(host, True, (Step("register", "done"),))
+
+    def disconnect_all(self, host: str, *, approved: bool = False):
+        from bio_ce.host_setup import SetupResult
+
+        self.disconnect(host, approved=approved)
+        return SetupResult(host, True, ())
+
     def memory_skill_path(self, host: str) -> Path:
         return Path(f"C:/fake/{host}/skills/bio-ce-memory/SKILL.md")
 
@@ -414,10 +431,12 @@ class RedesignedDesktopTests(unittest.TestCase):
         self.assertIn("may be sent to the AI model provider", disclosure)
         self.assertIn("OpenAI", disclosure)
         self.assertIn("0.166 or later", disclosure, "the code-mode option is disclosed before connecting")
-        options = {key: (label, default) for key, label, default in declined.call_args.kwargs["options"]}
-        self.assertTrue(options["skill"][1], "installing the skill is checked by default")
-        self.assertIn("skills", options["skill"][0], "the dialog names where the skill goes")
-        self.assertFalse(options["agents"][1], "the AGENTS.md block is not checked by default")
+        # D22 (owner 2026-11-21): connecting sets up everything, so there are no part-by-part check boxes any more
+        # (was: skill checked, AGENTS.md block unchecked); the dialog says what is set up and that a failure is
+        # put back.
+        self.assertNotIn("options", declined.call_args.kwargs)
+        self.assertIn("recalls related memories", disclosure)
+        self.assertIn("everything changed is put back", disclosure)
         self.assertTrue(declined.call_args.kwargs["links"], "the skill can be previewed")
         self.connections.release.clear()
         with patch.object(app, "confirm", return_value=True):
@@ -453,12 +472,16 @@ class RedesignedDesktopTests(unittest.TestCase):
         app.tasks.wait(10)
         self.assertEqual(app.infobar.kind, "error")
         self.assertIn("did not save", app.infobar.message)
+        self.assertIn("Everything changed was put back", app.infobar.message)  # D22-2
         self.connections.fail_with = MCPConnectionConflict("The server name bio-ce is already used.")
         with patch.object(app, "confirm", return_value=True):
             app.connect_host("codex")
         app.tasks.wait(10)
-        self.assertEqual(app.infobar.kind, "warning")
-        self.assertIn("Nothing was changed", app.infobar.message)
+        # D22-2: a conflict is one more failed setup: it names the step and says everything was put back (was a
+        # warning saying "Nothing was changed").
+        self.assertEqual(app.infobar.kind, "error")
+        self.assertIn("already used", app.infobar.message)
+        self.assertIn("Everything changed was put back", app.infobar.message)
         app.diagnose_host("codex")
         app.tasks.wait(10)
         card = app.connections.cards["codex"]

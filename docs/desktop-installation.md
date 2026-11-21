@@ -76,10 +76,10 @@ conversation works. To avoid this, close Codex and Claude Code before you update
 
 ## Uninstall
 
-1. In BIO CE, open **Connections** and disconnect Codex CLI and Claude Code. Uninstall does not edit host
-   settings.
-2. Open **Settings → Apps → Installed apps → BIO Community Edition → Uninstall**.
-3. Confirm removal. Setup then asks separately whether to delete your local BIO CE data. The default
+1. Open **Settings → Apps → Installed apps → BIO Community Edition → Uninstall**. Since v0.4.5 the uninstaller
+   first disconnects every AI tool that starts this installation, as **Disconnect** on the Connections page does
+   (only what BIO CE added is taken out); if a tool's settings can't be changed, it says which and lets you cancel.
+2. Confirm removal. Setup then asks separately whether to delete your local BIO CE data. The default
    answer is **No**, which keeps memories, settings, and configuration backups so that a later reinstall
    picks them up again. A silent uninstall (`unins000.exe /VERYSILENT`) always keeps data.
 

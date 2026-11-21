@@ -63,7 +63,16 @@ def main(argv: list[str] | None = None) -> int:
         help="read-only: exit 100+mask if an AI host still starts this installation's MCP server (for the uninstaller)",
     )
     check.add_argument("--app-dir", required=True, help="the BIO CE installation folder")
+    disconnect = commands.add_parser(
+        "disconnect-all",
+        help="for the uninstaller: take BIO CE's setup out of every AI tool that starts this installation",
+    )
+    disconnect.add_argument("--app-dir", required=True, help="the BIO CE installation folder")
     args = parser.parse_args(argv)
+    if args.command == "disconnect-all":
+        from bio_ce.host_setup import uninstall_disconnect
+
+        return uninstall_disconnect(Path(args.app_dir))
     if args.command == "host-check":
         from bio_ce.host_check import main as host_check
 

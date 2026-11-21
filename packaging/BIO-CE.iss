@@ -73,8 +73,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Messages]
-english.ConfirmUninstall=Remove %1 from this Windows user?%n%nYour memories, settings, and backups in your AppData\Local\BIO-CE folder are kept unless you choose to remove them in the next step. Disconnect Codex or Claude on the BIO CE Connections page first; uninstall does not edit host MCP settings.
-korean.ConfirmUninstall=이 Windows 사용자에서 %1을(를) 제거할까요?%n%nAppData\Local\BIO-CE 폴더의 기억, 설정, 백업은 다음 단계에서 삭제를 직접 선택하지 않는 한 보존됩니다. Codex 또는 Claude 연결은 먼저 BIO CE의 연결 화면에서 해제하세요. 제거 프로그램은 AI 도구의 MCP 설정을 수정하지 않습니다.
+english.ConfirmUninstall=Remove %1 from this Windows user?%n%nYour memories, settings, and backups in your AppData\Local\BIO-CE folder are kept unless you choose to remove them in the next step. BIO CE is disconnected from Codex, Claude Code, and the Claude app first: only what BIO CE added to their settings is taken out.
+korean.ConfirmUninstall=이 Windows 사용자에서 %1을(를) 제거할까요?%n%nAppData\Local\BIO-CE 폴더의 기억, 설정, 백업은 다음 단계에서 삭제를 직접 선택하지 않는 한 보존됩니다. 먼저 Codex, Claude Code, Claude 앱과의 연결을 해제합니다. AI 도구 설정에서는 BIO CE가 넣은 항목만 뺍니다.
 
 ; The finish page says that open AI host conversations need a new start after an update: Setup closes the
 ; running BIO CE MCP servers, and Codex does not start them again in the same conversation.
@@ -88,7 +88,7 @@ english.LaunchApp=Start BIO CE
 english.RemoveDataPrompt=Also remove BIO CE local data (memories, settings, and MCP configuration backups)?%n%n%1%n%nThis is not a secure erase and cannot be undone. Choose No to keep your data.
 english.RemoveDataFailed=Some BIO CE data could not be removed because it is in use. Close any AI host that uses BIO CE and delete this folder manually:%n%n%1
 english.DataDirRefused=Choose a program folder outside the BIO CE data folder:%n%n%1
-english.HostsStillConnected=BIO CE is still connected to:%n%n%1%nUninstalling does not change their settings, so they would keep pointing to the removed program and may show start-up errors.%n%nCancel the uninstall so you can disconnect first?%n%nYes: cancel the uninstall.%nNo: uninstall anyway.
+english.HostsStillConnected=BIO CE could not take its setup out of:%n%n%1%nThey would keep pointing to the removed program and may show start-up errors.%n%nCancel the uninstall so you can disconnect first?%n%nYes: cancel the uninstall.%nNo: uninstall anyway.
 english.DisconnectFirst=Open BIO CE, select Connections, and disconnect each host. Then run the uninstall again.
 english.HostCodex=Codex (CLI · desktop app)
 english.HostClaude=Claude Code
@@ -100,7 +100,7 @@ korean.LaunchApp=BIO CE 시작
 korean.RemoveDataPrompt=BIO CE 로컬 데이터(기억, 설정, MCP 설정 백업)도 삭제할까요?%n%n%1%n%n안전 삭제가 아니며 되돌릴 수 없습니다. 데이터를 보존하려면 [아니요]를 선택하세요.
 korean.RemoveDataFailed=사용 중인 파일이 있어 일부 BIO CE 데이터를 삭제하지 못했습니다. BIO CE를 사용하는 AI 도구를 종료한 뒤 다음 폴더를 직접 삭제하세요:%n%n%1
 korean.DataDirRefused=BIO CE 데이터 폴더 밖의 프로그램 폴더를 선택하세요:%n%n%1
-korean.HostsStillConnected=BIO CE가 아직 다음에 연결되어 있습니다:%n%n%1%n제거해도 이 설정은 바뀌지 않으므로, 삭제된 프로그램을 계속 가리켜 시작 오류가 날 수 있습니다.%n%n먼저 연결을 해제할 수 있도록 제거를 취소할까요?%n%n[예]: 제거 취소%n[아니요]: 그래도 제거
+korean.HostsStillConnected=다음 AI 도구에서 BIO CE 설정을 빼지 못했습니다:%n%n%1%n삭제된 프로그램을 계속 가리켜 시작 오류가 날 수 있습니다.%n%n먼저 연결을 해제할 수 있도록 제거를 취소할까요?%n%n[예]: 제거 취소%n[아니요]: 그래도 제거
 korean.DisconnectFirst=BIO CE를 열고 연결 화면에서 각 AI 도구의 연결을 해제한 뒤 다시 제거하세요.
 korean.HostCodex=Codex (CLI · 데스크톱 앱)
 korean.HostClaude=Claude Code
@@ -206,6 +206,11 @@ var
   Hosts: String;
 begin
   Result := True;
+  { v0.4.5 (owner decision D22): take BIO CE's setup out of every AI tool that starts this installation first,
+    as the Connections page's Disconnect does. It never fails the uninstall; the check below still warns about
+    anything left. }
+  Exec(ExpandConstant('{app}\MCP\BIO-CE-MCP.exe'),
+       'disconnect-all --app-dir "' + ExpandConstant('{app}') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if not Exec(ExpandConstant('{app}\MCP\BIO-CE-MCP.exe'),
               'host-check --app-dir "' + ExpandConstant('{app}') + '"', '', SW_HIDE,
               ewWaitUntilTerminated, Code) then

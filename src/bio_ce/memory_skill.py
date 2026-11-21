@@ -20,7 +20,7 @@ import re
 from bio_ce import display_version
 
 SKILL_NAME = "bio-ce-memory"
-SKILL_VERSION = 3
+SKILL_VERSION = 4
 CURATED = "curated"
 COLLECT = "collect"
 VERSION_PLACEHOLDER = "{BIO_CE_VERSION}"
@@ -276,9 +276,32 @@ def _v3(text: str) -> str:
             .replace(_NEVER_PERSONAL_V2, _NEVER_PERSONAL_V3, 1))
 
 
-# v3 (v0.4.3): the texts BIO CE installs now.
-SKILL_TEMPLATE = _v3(_SKILL_V2)
-SKILL_COLLECT_TEMPLATE = _v3(_SKILL_V2_COLLECT)
+# v3 (v0.4.3). Shipped; never change them.
+_SKILL_V3 = _v3(_SKILL_V2)
+_SKILL_V3_COLLECT = _v3(_SKILL_V2_COLLECT)
+
+_STORE_RULE_V3 = ("anything else goes to the user's review queue, which is fine. Do not work around it.\n")
+_STORE_RULE_V4 = _STORE_RULE_V3 + """
+Save when the user states a fact, preference, or decision about themselves or their project; when one changes,
+search and update it. With the saving mode Curated (what connecting sets up), such a memory is saved at once and
+its earlier versions stay in its history; a guess (`inferred`) or anything less than high confidence waits for the
+user's review instead.
+"""
+
+
+def _v4(text: str, *, curated: bool) -> str:
+    """v4 (v0.4.5, design R2 D22-7): connecting sets up Curated saving; the Curated text says when to save and what
+    happens. The Collect text only gets the new version."""
+    text = text.replace("<!-- BIO CE memory skill v3 ·", "<!-- BIO CE memory skill v4 ·", 1)
+    if curated:
+        assert text.count(_STORE_RULE_V3) == 1
+        text = text.replace(_STORE_RULE_V3, _STORE_RULE_V4, 1)
+    return text
+
+
+# v4 (v0.4.5): the texts BIO CE installs now.
+SKILL_TEMPLATE = _v4(_SKILL_V3, curated=True)
+SKILL_COLLECT_TEMPLATE = _v4(_SKILL_V3_COLLECT, curated=False)
 
 _HEADER_COMMENT = re.compile(r"<!-- BIO CE memory skill v(\d+) · for BIO CE ([^ ]+) · ")
 AGENTS_BEGIN = "<!-- BEGIN BIO CE memory skill -->"
@@ -329,12 +352,14 @@ def _normalized_digest(text: str) -> str:
 SHIPPED_DIGESTS: dict[int, str] = {
     1: _normalized_digest(_SKILL_V1),
     2: _normalized_digest(_SKILL_V2),
-    3: _normalized_digest(SKILL_TEMPLATE),
+    3: _normalized_digest(_SKILL_V3),
+    4: _normalized_digest(SKILL_TEMPLATE),
 }
 # Collect-mode texts, by skill version (collect mode starts at v2).
 SHIPPED_COLLECT_DIGESTS: dict[int, str] = {
     2: _normalized_digest(_SKILL_V2_COLLECT),
-    3: _normalized_digest(SKILL_COLLECT_TEMPLATE),
+    3: _normalized_digest(_SKILL_V3_COLLECT),
+    4: _normalized_digest(SKILL_COLLECT_TEMPLATE),
 }
 
 

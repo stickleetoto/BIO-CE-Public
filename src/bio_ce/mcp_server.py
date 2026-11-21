@@ -497,8 +497,14 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Store a new lasting memory about the user or project (Auto memory mode only).
 
-        Search first. BIO CE refuses secrets and content from documents or tools, returns
-        status "duplicate" for an equivalent memory, and queues uncertain items for the user.
+        When to call: the user states or confirms a fact about themselves or their project, a
+        preference, or a decision (with its reason) that will matter in later conversations.
+        Search first; if it is already there, or it changed, use bio_memory_update instead.
+        What happens (saving mode Curated): what the user stated or confirmed (evidence
+        user_stated / user_confirmed, confidence high) is saved at once; anything else, such as a
+        guess (inferred), waits for the user's review, and a low-confidence guess is refused. In
+        Collect mode it goes to the inbox. BIO CE refuses secrets and content from documents or
+        tools, and returns status "duplicate" for an equivalent memory.
         """
         return guarded_write("bio_memory_create", lambda writer: writer.create(
             title=title, content=content, category=category, confidence=confidence, evidence=evidence,
@@ -521,8 +527,14 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Replace a memory with a new revision (Auto memory mode only).
 
-        Use change_type "correction" only when the user clearly corrected the stored fact. Use
-        "conflict" when facts disagree and it is unclear which is right; BIO CE then asks the user.
+        When to call: something the user said changes a stored fact, preference, or decision.
+        Search for it first and pass its memory_id and revision_id. Use change_type "correction"
+        only when the user clearly corrected the stored fact; "refinement" when they added to it;
+        "conflict" when facts disagree and it is unclear which is right (BIO CE then asks the
+        user). What happens (saving mode Curated): a correction or refinement the user stated or
+        confirmed with high confidence is saved at once as a new revision (earlier ones stay in its
+        history); anything else waits for review. Deleting is never automatic: use
+        bio_memory_retract, which the user approves.
         """
         return guarded_write("bio_memory_update", lambda writer: writer.update(
             memory_id=memory_id, expected_revision_id=expected_revision_id, title=title, content=content,

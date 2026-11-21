@@ -186,12 +186,15 @@ class MCPConnectionManager:
         *,
         env: Mapping[str, str] | None = None,
         sdk_verifier=None,
+        server_executable: Path | None = None,
     ) -> None:
         self.database = Path(database).expanduser().resolve()
         self.local_data_root = Path(local_data_root).expanduser().resolve()
         self.env = dict(os.environ if env is None else env)
         self._sdk_verifier = sdk_verifier or self._verify_local_sdk
         self._control: ControlStore | None = None
+        # The uninstaller runs the MCP program itself (``disconnect-all``): it names the installation's program.
+        self._server_override = Path(server_executable) if server_executable is not None else None
 
     @property
     def control(self) -> ControlStore:
@@ -298,6 +301,23 @@ class MCPConnectionManager:
         auto = self._start_with_auto_memory(host, grant.connection_id)
         code_mode = self._apply_code_mode() if host == "codex" else None
         return ConnectionResult(host, True, False, backup_file, code_mode, auto)
+
+    def connect_all(self, host: str, *, approved: bool = False):
+        """Design R2 D22: connect with everything the tool supports, all or nothing (``host_setup.connect_all``)."""
+        from bio_ce.host_setup import connect_all
+
+        return connect_all(self, host, approved=approved)
+
+    def disconnect_all(self, host: str, *, approved: bool = False):
+        """Design R2 D22-6: take away everything connecting added (``host_setup.disconnect_all``)."""
+        from bio_ce.host_setup import disconnect_all
+
+        return disconnect_all(self, host, approved=approved)
+
+    def is_automatic(self, host: str, status: HostStatus | None = None) -> bool:
+        from bio_ce.host_setup import is_automatic
+
+        return is_automatic(self, host, status)
 
     def _start_with_auto_memory(self, host: str, connection_id: str) -> bool:
         """Design R2 D18 (owner 2026-11-21): a local AI tool connected now starts in Auto memory with the save mode
@@ -927,6 +947,8 @@ class MCPConnectionManager:
 
     def _server_executable(self) -> Path:
         """The program hosts start: the packaged MCP exe, or this Python when running from source."""
+        if self._server_override is not None:
+            return self._server_override
         if getattr(sys, "frozen", False):
             return Path(sys.executable).resolve().parent / "MCP" / "BIO-CE-MCP.exe"
         return Path(sys.executable).resolve()

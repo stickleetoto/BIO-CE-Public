@@ -495,11 +495,12 @@ STRINGS: dict[str, object] = {
     "connections.refresh_tip": "AI 도구 다시 확인 (F5)",
     "connections.pause_all": "모든 AI 접근 일시 중지",
     "connections.pause_all_tip": "연결된 모든 AI 도구가 기억을 읽거나 바꾸지 못하게 함",
-    "connections.callout.title": "더 허용하기 전에는 읽기 전용",
-    "connections.callout.body": "연결된 AI 도구는 기억을 검색하고 읽을 수 있습니다. 자동 기억을 켜면 오래 쓸 기억을 저장하고 "
-                                "업데이트할 수도 있습니다. BIO CE는 비밀 정보와 문서에서 가져온 내용을 거부하고, 확실하지 "
-                                "않은 변경과 모든 철회 요청은 검토하도록 남겨 둡니다. BIO CE는 확인을 받은 뒤에만 AI 도구의 "
-                                "설정을 바꾸며, AI 모델을 직접 부르지 않습니다. AI 도구가 읽은 기억은 그 대화의 일부가 되며, "
+    "connections.callout.title": "연결하면 자동으로 저장하고 불러옵니다",
+    "connections.callout.body": "연결한 AI 도구는 대화를 시작할 때와 질문할 때 관련 기억을 불러오고, 사용자가 말했거나 확인한 "
+                                "오래 쓸 정보를 바로 저장합니다. 추측한 것과 모든 삭제 요청은 확인을 기다리고, 저장된 기억은 "
+                                "버전 기록에서 되돌릴 수 있습니다. BIO CE는 비밀 정보와 문서에서 가져온 내용을 거부합니다. "
+                                "BIO CE는 연결을 누른 뒤에만 AI 도구의 설정을 바꾸며, AI 모델을 직접 부르지 않습니다. AI 도구가 "
+                                "읽은 기억은 그 대화의 일부가 되며, "
                                 "그 AI 도구의 AI 모델 제공자(예: Codex는 OpenAI, Claude Code는 Anthropic)에게 그 제공자의 "
                                 "약관에 따라 보내질 수 있습니다.",
     "connections.app_closed_note": "BIO CE 앱을 닫아도 됩니다. 연결된 AI 도구는 계속 기억을 씁니다.",
@@ -518,9 +519,9 @@ STRINGS: dict[str, object] = {
     "connections.row.access": "접근",
     "connections.row.spaces": "공간",
     "connections.row.saving": "저장 방식",
-    "connections.row.hooks": "세션 훅",
+    "connections.row.hooks": "자동 회상",
     "connections.row.code_mode": "코드 모드",
-    "connections.row.skill": "기억 스킬",
+    "connections.row.skill": "지침",
     "connections.mode.read_only": "읽기 전용",
     "connections.mode.auto_memory": "자동 기억",
     "connections.mode.paused": "일시 중지",
@@ -565,7 +566,7 @@ STRINGS: dict[str, object] = {
     "connections.spaces.title": "{name}: 공간",
     "connections.spaces.now_all": "이제 {name}이(가) 일반과 모든 프로젝트 공간을 쓸 수 있습니다.",
     "connections.spaces.now_general": "이제 {name}은(는) 일반만 씁니다. 프로젝트 공간은 그대로 있습니다.",
-    "connections.summary": "모든 프로젝트 공간 사용: {projects}. 저장 방식: {saving}. 둘 다 이 카드에서 바꿀 수 있습니다.",
+    "connections.summary": "모든 프로젝트 공간 사용: {projects}. 저장 방식: {saving}. 둘 다 고급 설정에서 바꿀 수 있습니다.",
     "connections.summary.all": "켬",
     "connections.summary.general_only": "끔(일반만)",
     "connections.summary.collect": "수집(수집함으로)",
@@ -686,10 +687,6 @@ STRINGS: dict[str, object] = {
     "connections.skill.zip_saved": "저장했습니다. Claude에서 Customize → Skills를 열고 이 ZIP을 올리세요.",
     "connections.skill.zip_saved_title": "스킬 저장함",
     "connections.skill.show_in_folder": "폴더에서 보기",
-    "connections.skill.connect_option": "{name}에게 언제 기억을 검색하고 저장할지 알려 주는 BIO CE 기억 스킬도 설치합니다. "
-                                        "위치: {path}",
-    "connections.skill.agents_option": "같은 안내를 Codex의 AGENTS.md에도 추가합니다(Codex가 스킬을 읽지 못할 때만 "
-                                       "필요). 위치: {path}",
     "connections.skill.replace_title": "{name}에서 직접 수정한 기억 스킬을 바꿀까요?",
     "connections.skill.rewrite_message": "기억 스킬을 직접 수정하셨으므로, 새 저장 방식에 맞게 다시 쓰기 전에 BIO CE가 "
                                          "확인합니다.",
@@ -716,8 +713,6 @@ STRINGS: dict[str, object] = {
     "connections.skill.result.other": "기억 스킬: {state}.",
     # Connect and disconnect
     "connections.connect.title": "{name}을(를) 연결할까요?",
-    "connections.connect.message": "BIO CE가 {name}의 자체 명령으로 사용자 설정에 “bio-ce”라는 MCP 서버 항목 하나를 "
-                                   "추가합니다.",
     "connections.connect.point_read": "{name}이(가) 이 PC에 저장된 활성 기억을 검색하고 읽을 수 있게 됩니다.",
     "connections.connect.point_provider": "{name}이(가) 읽은 기억은 대화의 일부가 되며, {name}이(가) 쓰는 AI 모델 "
                                           "제공자({provider})에게 보내질 수 있습니다. 그곳에서 어떻게 되는지는 BIO CE가 "
@@ -743,31 +738,53 @@ STRINGS: dict[str, object] = {
     "connections.desktop.point_check": "그다음 BIO CE가 데이터베이스를 이 PC에서 읽기 전용으로 확인합니다. AI 모델은 "
                                        "부르지 않습니다.",
     "connections.desktop.restart": "Claude 앱을 완전히 종료한 뒤(시스템 트레이에서도) 다시 여세요.",
-    "connections.connected.again": "{name}은(는) 이미 연결되어 있었습니다. BIO CE가 읽기 전용 서버를 다시 확인했습니다.",
-    "connections.connected.now": "이제 {name}이(가) 기억을 검색하고 읽을 수 있습니다.",
-    "connections.connected.auto_on": "자동 기억이 켜져 있습니다(바로 저장).",
-    "connections.curated_notice.text": "이제 새로 연결하는 AI 도구는 자동 기억(바로 저장)으로 시작합니다. 사용자가 말했거나 "
-                                       "확인한 것은 바로 저장되고, 저장된 기억은 버전 기록에서 되돌릴 수 있습니다. 이미 "
-                                       "연결된 {names}은(는) 지금 설정 그대로입니다. 바꾸려면 그 카드에서 접근을 "
-                                       "“자동 기억”으로, 세부 정보의 저장 방식을 “바로 저장”으로 바꾸세요.",
-    "connections.curated_notice.close": "닫기",
-    "connections.connected.auto_failed": "자동 기억은 켜지 못해 읽기 전용으로 연결했습니다. 이 카드에서 다시 켤 수 "
-                                         "있습니다.",
-    "connections.connected.backup": "이전 MCP 설정의 백업을 저장했습니다.",
-    "connections.connected.skill_failed": "기억 스킬은 설치하지 못했습니다: {error}",
     "connections.connected.title": "{name} 연결됨",
-    "connections.disconnect.remove_skill": "BIO CE 기억 스킬도 제거",
-    "connections.disconnect.remove_skill_edited": "BIO CE 기억 스킬도 제거(직접 수정한 스킬이므로 백업 사본을 남김)",
+    # One-step setup (design R2 D22, owner 2026-11-21)
+    "connections.setup.message": "AI 도구 설정에 BIO CE를 등록하고, 대화에서 기억을 자동으로 저장하고 불러옵니다.",
+    "connections.setup.point_recall": "{name}이(가) 대화를 시작할 때와 질문할 때마다 관련 기억을 자동으로 불러옵니다.",
+    "connections.setup.point_undo": "한 단계라도 실패하면 바꾼 것을 모두 되돌립니다. 해제하면 BIO CE가 넣은 것을 모두 "
+                                    "뺍니다.",
+    "connections.setup.point_desktop_parts": "Claude 앱은 자동 회상을 지원하지 않아 그 부분은 설치하지 않습니다.",
+    "connections.setup.done": "{name}에 BIO CE를 연결했습니다. 대화에서 기억을 자동으로 저장하고 불러옵니다.",
+    "connections.setup.failed_title": "{name}을(를) 연결하지 못함",
+    "connections.step.register": "AI 도구에 등록",
+    "connections.step.auto_memory": "자동 기억 켜기",
+    "connections.step.recall": "자동 회상 설치",
+    "connections.step.skill": "지침 설치",
+    "connections.line.failed": "연결하지 못했습니다 ({step}): {reason} 바꾼 것은 모두 되돌렸습니다.",
+    "connections.line.unchecked": "상태를 확인하지 못했습니다. 새로 고침을 눌러 보세요.",
+    "connections.line.conflict": "이 도구의 설정에 같은 이름의 다른 항목이 있어 연결할 수 없습니다.",
+    "connections.line.not_installed": "{name}이(가) 이 PC에 없습니다.",
+    "connections.line.not_connected": "AI 도구 설정에 BIO CE를 등록하고, 대화에서 기억을 자동으로 저장하고 불러옵니다.",
+    "connections.line.legacy": "옛 방식으로 연결되어 있습니다. 다시 연결하면 자동으로 바뀝니다.",
+    "connections.line.used": "연결됨 · 마지막 사용 {when}",
+    "connections.line.on": "연결됨",
+    "connections.line.restart": "{name}을(를) 다시 시작하면 연결됩니다.",
+    "connections.line.paused": "일시 중지됨",
+    "connections.line.not_automatic": "예전 설정 그대로(자동 아님)",
+    "connections.line.no_recall": "자동 회상은 이 도구에서 지원하지 않음",
+    "connections.switch.text": "{names}은(는) 예전 설정 그대로입니다. 자동으로 전환하면 대화에서 기억을 자동으로 저장하고 "
+                               "불러옵니다.",
+    "connections.switch.button": "자동으로 전환",
+    "connections.switch.title": "자동으로 전환할까요?",
+    "connections.switch.message": "연결할 때처럼 필요한 것을 모두 설치합니다.",
+    "connections.switch.point_what": "{names}: 자동 기억(바로 저장)과 자동 회상, 지침을 켭니다.",
     "connections.disconnect.title": "{name}의 연결을 끊을까요?",
-    "connections.disconnect.message": "BIO CE가 {name}에서 자기 “bio-ce” 항목만 제거합니다. 다른 MCP 서버는 그대로 "
-                                      "둡니다.",
-    "connections.disconnect.point_backup": "지금의 MCP 설정을 먼저 백업합니다.",
+    "connections.disconnect.message": "BIO CE가 {name}에 넣은 것을 모두 뺍니다. 다른 설정은 그대로 둡니다.",
+    "connections.disconnect.point_all": "그 사이 다른 프로그램이 바꾼 설정 파일은 BIO CE 항목만 빼고, 나머지는 연결 "
+                                        "전과 똑같이 되돌립니다.",
+    "connections.disconnect.point_backup": "설정 파일은 바꾸기 전에 백업합니다.",
     "connections.disconnect.point_memories": "기억은 바뀌지 않습니다. 언제든 다시 연결할 수 있습니다.",
     "connections.disconnecting": "연결 끊는 중…",
-    "connections.disconnected.backup": "BIO CE가 {name}에서 자기 항목을 제거했습니다. 이전 MCP 설정의 백업을 "
-                                       "저장했습니다.",
-    "connections.disconnected.already": "{name}은(는) 이미 연결이 끊겨 있었습니다.",
+    "connections.disconnected.all": "BIO CE가 {name}에 넣은 것을 모두 뺐습니다.",
+    "connections.disconnected.changed": {"one": "다른 프로그램이 그 사이 바꾼 파일 {count}개에서는 BIO CE 항목만 뺐습니다.",
+                                         "other": "다른 프로그램이 그 사이 바꾼 파일 {count}개에서는 BIO CE 항목만 뺐습니다."},
     "connections.disconnected.title": "{name} 연결 끊음",
+    # First start (design R2 D22-3)
+    "setup.first.title": "AI 도구에 연결할까요?",
+    "setup.first.message": "AI 도구 설정에 BIO CE를 등록하고, 대화에서 기억을 자동으로 저장하고 불러옵니다.",
+    "setup.first.connect_all": "모두 연결",
+    "setup.first.later": "나중에",
     # Auto memory and Pause all
     "connections.auto.title": "{name}의 자동 기억을 켤까요?",
     "connections.auto.message": "작업하는 동안 {name}이(가) 스스로 기억을 저장하고 업데이트할 수 있게 됩니다.",
@@ -1715,9 +1732,9 @@ STRINGS: dict[str, object] = {
     #
     # ===== end of U5-S =====
     # POLISH §3.1 connections (rc2)
-    "connections.details": "세부 정보",
-    "connections.details.hint_connected": "상태 · 공간 · 세션 훅 · 기억 스킬 · 연결 끊기 · 진단",
-    "connections.details.hint_new": "설명 · 상태 · 진단",
+    "connections.details": "고급 설정",
+    "connections.details.hint_connected": "모든 설정 · 진단",
+    "connections.details.hint_new": "설명 · 진단",
     "connections.attention": "확인 필요: {reasons}",
     "connections.attention.conflict": "설정 충돌",
     "connections.attention.legacy": "옛 방식으로 연결됨",

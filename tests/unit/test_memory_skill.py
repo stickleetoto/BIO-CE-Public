@@ -29,6 +29,9 @@ V2_COLLECT_DIGEST = "25aa8cef0721335797cb099537b8b78251fd7333279652419034afedf67
 # v3 (0.4.3): v2 plus the Personal rules and the note on imported memories, in both modes.
 V3_CURATED_DIGEST = "6b33fa4f0dd9b593472c71e1fe7d6e3e8a734ef681225ddfe83bb9ffa1ef81ba"
 V3_COLLECT_DIGEST = "373e9ca90d5ae3014f67df327a32d15783c1a25d52a95c480eb2c255ad42e5e0"
+# v4 (v0.4.5, design R2 D22-7): the Curated text says when to save and what Curated does.
+V4_CURATED_DIGEST = "232cdb9d090bd265ad512c6f32babe6575cf1700496462c1130ea1a087a3a593"
+V4_COLLECT_DIGEST = "e10f63a10c561d524e27a6d11619ba7d70021ea177d4c66458ffbab495880f06"
 WAS_LINE = re.compile(r"\nWas: (?P<previous>[^\n]+)\Z")
 
 
@@ -44,7 +47,7 @@ class SkillV2Tests(unittest.TestCase):
     def test_both_modes_explain_spaces_and_keep_the_shared_rules(self):
         for text in (self.curated, self.collect):
             with self.subTest(mode="collect" if text is self.collect else "curated"):
-                self.assertIn("<!-- BIO CE memory skill v3 ·", text)
+                self.assertIn("<!-- BIO CE memory skill v4 ·", text)  # D22-7: was v3
                 self.assertIn("## Spaces", text)
                 self.assertIn("uses General", text)
                 self.assertIn("Personal information", text)
@@ -83,7 +86,11 @@ class SkillTextTests(unittest.TestCase):
     text = memory_skill.render()
 
     def test_the_shipped_text_is_pinned(self):
-        self.assertEqual(memory_skill.SKILL_VERSION, 3)
+        self.assertEqual(memory_skill.SKILL_VERSION, 4)  # D22-7 (owner 2026-11-21); was 3
+        self.assertEqual(memory_skill.SHIPPED_DIGESTS[4], V4_CURATED_DIGEST,
+                         "the skill text changed: bump SKILL_VERSION and add a SHIPPED_DIGESTS entry")
+        self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[4], V4_COLLECT_DIGEST,
+                         "the collect skill text changed: bump SKILL_VERSION and add an entry")
         self.assertEqual(memory_skill.SHIPPED_DIGESTS[1], V1_DIGEST, "the shipped v1 text must never change")
         self.assertEqual(memory_skill.SHIPPED_DIGESTS[2], V2_CURATED_DIGEST,
                          "the skill text changed: bump SKILL_VERSION and add a SHIPPED_DIGESTS entry")
@@ -94,6 +101,15 @@ class SkillTextTests(unittest.TestCase):
         self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[3], V3_COLLECT_DIGEST,
                          "the collect skill text changed: bump SKILL_VERSION and add an entry")
 
+    def test_v4_says_when_to_save_and_what_curated_does(self):
+        curated, collect = memory_skill.render(), memory_skill.render(mode=memory_skill.COLLECT)
+        self.assertIn("Save when the user states a fact, preference, or decision", curated)
+        self.assertIn("saved at once", curated)
+        self.assertIn("waits for the\nuser's review", curated)
+        self.assertNotIn("saved at once", collect, "Collect saves to the inbox: only its version changed")
+        shipped_v3 = memory_skill._SKILL_V3.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.4-rc4")
+        self.assertEqual(memory_skill.text_state(shipped_v3), memory_skill.OUTDATED, "a v3 file is recognized as older")
+
     def test_frontmatter_and_version(self):
         frontmatter = self.text.split("---\n")[1]
         self.assertIn("name: bio-ce-memory\n", frontmatter)
@@ -102,8 +118,9 @@ class SkillTextTests(unittest.TestCase):
         for trigger in ("지난번", "저번에", "전에 말한", "아까", "기억나?", "우리가 정한", "이전 결정", "왜 이렇게 했더라",
                         "이어서", "규칙", "컨벤션", "before recommending or making", "Once per session"):
             self.assertIn(trigger, description)
-        self.assertIn(f"<!-- BIO CE memory skill v3 · for BIO CE {display_version()} · ", self.text)
-        self.assertEqual(memory_skill.installed_version(self.text), f"v3 · {display_version()}")
+        # D22-7 (owner 2026-11-21): v4 (was v3)
+        self.assertIn(f"<!-- BIO CE memory skill v4 · for BIO CE {display_version()} · ", self.text)
+        self.assertEqual(memory_skill.installed_version(self.text), f"v4 · {display_version()}")
 
     def test_names_match_the_server(self):
         for name in re.findall(r"`(bio_memory_\w+)`", self.text):

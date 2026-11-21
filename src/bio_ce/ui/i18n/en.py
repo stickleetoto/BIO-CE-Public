@@ -534,11 +534,12 @@ STRINGS: dict[str, object] = {
     "connections.refresh_tip": "Check the hosts again (F5)",
     "connections.pause_all": "Pause all AI access",
     "connections.pause_all_tip": "Stop every connected host from reading or changing memories",
-    "connections.callout.title": "Read only unless you allow more",
-    "connections.callout.body": "A connected host can search and read your memories. With Auto memory on, it can also "
-                                "save and update lasting ones; BIO CE refuses secrets and anything taken from documents, "
-                                "and keeps uncertain changes and every retraction for your review. BIO CE changes a "
-                                "host’s settings only after you confirm, and never calls an AI model itself. Memories a "
+    "connections.callout.title": "Connected tools save and recall automatically",
+    "connections.callout.body": "A connected AI tool recalls related memories when a conversation starts and with each "
+                                "prompt, and saves lasting things you state or confirm right away. Guesses and every "
+                                "deletion wait for you, and a saved memory can be rolled back from its history. BIO CE "
+                                "refuses secrets and anything taken from documents. BIO CE changes a tool’s settings "
+                                "only after you press Connect, and never calls an AI model itself. Memories a "
                                 "host reads become part of that conversation and may be sent to the host’s AI model "
                                 "provider (for example OpenAI for Codex or Anthropic for Claude Code) under that "
                                 "provider’s terms.",
@@ -558,9 +559,9 @@ STRINGS: dict[str, object] = {
     "connections.row.access": "Access",
     "connections.row.spaces": "Spaces",
     "connections.row.saving": "Saving",
-    "connections.row.hooks": "Session hooks",
+    "connections.row.hooks": "Automatic recall",
     "connections.row.code_mode": "Code mode",
-    "connections.row.skill": "Memory skill",
+    "connections.row.skill": "Instructions",
     "connections.mode.read_only": "Read only",
     "connections.mode.auto_memory": "Auto memory",
     "connections.mode.paused": "Paused",
@@ -605,7 +606,7 @@ STRINGS: dict[str, object] = {
     "connections.spaces.title": "{name}: spaces",
     "connections.spaces.now_all": "{name} can now use General and all project spaces.",
     "connections.spaces.now_general": "{name} now uses General only. Project spaces stay as they are.",
-    "connections.summary": "Use all project spaces: {projects}. Saving: {saving}. You can change both on this card.",
+    "connections.summary": "Use all project spaces: {projects}. Saving: {saving}. You can change both under Advanced.",
     "connections.summary.all": "on",
     "connections.summary.general_only": "off (General only)",
     "connections.summary.collect": "Collect (to your inbox)",
@@ -730,10 +731,6 @@ STRINGS: dict[str, object] = {
     "connections.skill.zip_saved": "Saved. In Claude, open Customize → Skills and upload this ZIP.",
     "connections.skill.zip_saved_title": "Skill saved",
     "connections.skill.show_in_folder": "Show in folder",
-    "connections.skill.connect_option": "Also install the BIO CE memory skill, which tells {name} when to search and "
-                                        "save memories. Location: {path}",
-    "connections.skill.agents_option": "Also add the same guidance to Codex’s AGENTS.md (only needed if Codex does not "
-                                       "pick up the skill). Location: {path}",
     "connections.skill.replace_title": "Replace your edited memory skill in {name}?",
     "connections.skill.rewrite_message": "You edited the memory skill, so BIO CE asks before rewriting it for the new "
                                          "saving mode.",
@@ -760,8 +757,6 @@ STRINGS: dict[str, object] = {
     "connections.skill.result.other": "Memory skill: {state}.",
     # Connect and disconnect
     "connections.connect.title": "Connect {name}?",
-    "connections.connect.message": "BIO CE will use {name}’s own command to add one MCP server entry named “bio-ce” to "
-                                   "your user settings.",
     "connections.connect.point_read": "{name} will be able to search and read active memories in your personal store.",
     "connections.connect.point_provider": "Memories {name} reads become part of your conversation and may be sent to "
                                           "the AI model provider {name} uses ({provider}). BIO CE can't control what "
@@ -791,32 +786,62 @@ STRINGS: dict[str, object] = {
                                        "called.",
     "connections.desktop.restart": "Quit the Claude desktop app completely (also from the system tray) and open it "
                                    "again.",
-    "connections.connected.again": "{name} was already connected. BIO CE verified the read-only server again.",
-    "connections.connected.now": "{name} can now search and read your memories.",
-    "connections.connected.auto_on": "Auto memory is on (Curated).",
-    "connections.curated_notice.text": "AI tools you connect from now on start with Auto memory (Curated): what you "
-                                       "state or confirm is saved right away, and a saved memory can be rolled back "
-                                       "from its history. {names} stay as they are. To switch one, set its access to "
-                                       "“Auto memory” and, under Details, its saving to “Curated”.",
-    "connections.curated_notice.close": "Close",
-    "connections.connected.auto_failed": "Auto memory couldn't be turned on, so it was connected Read only. You can "
-                                         "turn it on on this card.",
-    "connections.connected.backup": "A backup of its previous MCP settings was saved.",
-    "connections.connected.skill_failed": "The memory skill was not installed: {error}",
     "connections.connected.title": "{name} connected",
-    "connections.disconnect.remove_skill": "Also remove the BIO CE memory skill",
-    "connections.disconnect.remove_skill_edited": "Also remove the BIO CE memory skill (you edited it; a backup copy "
-                                                  "is kept)",
+    # One-step setup (design R2 D22, owner 2026-11-21)
+    "connections.setup.message": "BIO CE adds itself to the AI tool's settings, then saves and recalls memories from "
+                                 "your conversations automatically.",
+    "connections.setup.point_recall": "{name} recalls related memories when a conversation starts and with each "
+                                      "prompt.",
+    "connections.setup.point_undo": "If any step fails, everything changed is put back. Disconnecting takes out "
+                                    "everything BIO CE added.",
+    "connections.setup.point_desktop_parts": "The Claude app has no automatic recall, so that part is not set up.",
+    "connections.setup.done": "BIO CE is connected to {name}. It saves and recalls memories from your conversations "
+                              "automatically.",
+    "connections.setup.failed_title": "Couldn't connect {name}",
+    "connections.step.register": "adding BIO CE to the tool",
+    "connections.step.auto_memory": "turning Auto memory on",
+    "connections.step.recall": "setting up automatic recall",
+    "connections.step.skill": "installing the instructions",
+    "connections.line.failed": "Couldn't connect ({step}): {reason} Everything changed was put back.",
+    "connections.line.unchecked": "The status couldn't be checked. Try Refresh.",
+    "connections.line.conflict": "Another entry with the same name is in this tool's settings, so it can't be "
+                                 "connected.",
+    "connections.line.not_installed": "{name} isn't on this PC.",
+    "connections.line.not_connected": "Adds BIO CE to the AI tool's settings, then saves and recalls memories from "
+                                      "your conversations automatically.",
+    "connections.line.legacy": "Connected the old way. Reconnect to make it automatic.",
+    "connections.line.used": "Connected · last used {when}",
+    "connections.line.on": "Connected",
+    "connections.line.restart": "Restart {name} to finish connecting.",
+    "connections.line.paused": "Paused",
+    "connections.line.not_automatic": "earlier settings (not automatic)",
+    "connections.line.no_recall": "automatic recall isn't supported by this tool",
+    "connections.switch.text": "{names} keep their earlier settings. Switch to automatic to save and recall memories "
+                               "from your conversations automatically.",
+    "connections.switch.button": "Switch to automatic",
+    "connections.switch.title": "Switch to automatic?",
+    "connections.switch.message": "Everything connecting sets up is set up now.",
+    "connections.switch.point_what": "{names}: Auto memory (Curated), automatic recall, and the instructions.",
     "connections.disconnect.title": "Disconnect {name}?",
-    "connections.disconnect.message": "BIO CE will remove only its own “bio-ce” entry from {name}. Other MCP servers "
-                                      "stay as they are.",
-    "connections.disconnect.point_backup": "The current MCP settings are backed up first.",
+    "connections.disconnect.message": "BIO CE takes out everything it added to {name}. Other settings stay as they "
+                                      "are.",
+    "connections.disconnect.point_all": "A settings file another program changed meanwhile only loses BIO CE's "
+                                        "items; any other file is put back exactly as it was before connecting.",
+    "connections.disconnect.point_backup": "Settings files are backed up before they change.",
     "connections.disconnect.point_memories": "Your memories are not changed. You can connect again at any time.",
     "connections.disconnecting": "Disconnecting…",
-    "connections.disconnected.backup": "BIO CE removed its entry from {name}. A backup of the previous MCP settings was "
-                                       "saved.",
-    "connections.disconnected.already": "{name} was already disconnected.",
+    "connections.disconnected.all": "BIO CE took out everything it added to {name}.",
+    "connections.disconnected.changed": {"one": "{count} file another program changed meanwhile only lost BIO CE's "
+                                                "items.",
+                                         "other": "{count} files another program changed meanwhile only lost BIO "
+                                                  "CE's items."},
     "connections.disconnected.title": "{name} disconnected",
+    # First start (design R2 D22-3)
+    "setup.first.title": "Connect your AI tools?",
+    "setup.first.message": "BIO CE adds itself to the AI tools' settings, then saves and recalls memories from your "
+                           "conversations automatically.",
+    "setup.first.connect_all": "Connect all",
+    "setup.first.later": "Later",
     # Auto memory and Pause all
     "connections.auto.title": "Turn on Auto memory for {name}?",
     "connections.auto.message": "{name} will be able to save and update memories on its own while you work.",
@@ -1802,9 +1827,9 @@ STRINGS: dict[str, object] = {
     #
     # ===== end of U5-S =====
     # POLISH §3.1 connections (rc2)
-    "connections.details": "Details",
-    "connections.details.hint_connected": "Status · spaces · session hooks · memory skill · disconnect · diagnostics",
-    "connections.details.hint_new": "What it is · status · diagnostics",
+    "connections.details": "Advanced",
+    "connections.details.hint_connected": "All settings · diagnostics",
+    "connections.details.hint_new": "What it is · diagnostics",
     "connections.attention": "Needs attention: {reasons}",
     "connections.attention.conflict": "settings conflict",
     "connections.attention.legacy": "connected the old way",

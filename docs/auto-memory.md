@@ -5,7 +5,21 @@ Status: development build `0.3.0.dev0` on branch `feat/autonomous-memory-v0.3`. 
 been verified is listed in the [v0.3 report](release-v0.3-autonomous-memory-report.md).
 
 Auto memory lets a connected AI host (Codex CLI or Claude Code) save and update the user's long-term memories on
-its own while they work, and recall them in later sessions. It is **off by default** and turned on per host.
+its own while they work, and recall them in later sessions. Since v0.4.5 connecting a tool turns it on, with the
+saving mode Curated, and installs the session hooks and the memory skill in the same step (design R2 D22); a tool
+connected before keeps its settings until **Switch to automatic**. It can be turned off per host under Advanced.
+
+### What changed in v0.4.5 (contract)
+
+| | Before (v0.4.4) | Now (v0.4.5) |
+|---|---|---|
+| A new connection | Read only; Auto memory, hooks, and the skill each turned on separately | Auto memory + Curated + session hooks + skill, all at once; any failed step puts everything back |
+| Disconnect | Removes the server entry (hooks and skill optional) | Removes everything connecting added; an unchanged settings file is put back byte for byte |
+| Uninstall | Leaves the tools' settings; warns | Disconnects every tool that starts this installation first, then warns about anything left |
+| `bio_memory_create` description | What it does | Also when to call it and what Curated does (stated/confirmed with high confidence → saved at once; anything else → review) |
+| `bio_memory_update` description | Change types | Also when to call it, Curated behavior, deleting never automatic |
+| Memory skill | v3 | v4: the Curated text adds when to save and what happens |
+| Still asked every time | Retractions, conversation-capture candidates, guesses | Unchanged; Personal only when the user asks; Stop-hook saving request stays an experiment, off |
 
 ## How it works
 

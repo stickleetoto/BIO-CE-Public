@@ -1,13 +1,14 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""Connections: summary first, details on request (POLISH §3.1, v0.4.4 rc2).
+"""Connections: summary first, the rest on request (POLISH §3.1, v0.4.4 rc2; design R2 D22-3, owner 2026-11-21).
 
-Each AI tool card shows its name, status, access, and one settings line; the rest is under "Details ▸", closed by
-default and never remembered (R5). Whatever the user must act on stays in the summary as one "Needs attention" line
-that opens the details (R2). That line is decided only from status values the card already had: a settings
-conflict, a legacy connection, limited Auto memory, Codex's code-mode option off, an outdated or edited skill, failed
-diagnostics. Positive control: a healthy connection shows no such line.
+Each AI tool card shows its name, status, one status line, and one button (Connect or Disconnect); everything else,
+including the access segment and the settings line (in the summary before D22-3), is under "Advanced ▸", closed by
+default and never remembered (R5). A settings conflict, a legacy connection, or failed diagnostics stay in the
+summary as one "Needs attention" line that opens the details (R2). Limited Auto memory, Codex's code-mode option off,
+and an outdated or edited skill name parts the summary doesn't (D22-3): they are said under "Advanced". Positive
+control: a healthy connection shows no such line.
 """
 
 from __future__ import annotations
@@ -77,15 +78,17 @@ class ConnectionsSummaryTests(unittest.TestCase):
         card = self.card("claude")
         self.assertFalse(card.details.opened, "details are closed by default")
         self.assertTrue(shown(card.pill))
-        self.assertTrue(shown(card.mode_buttons["read_only"]), "the access segment is part of the summary")
-        self.assertTrue(shown(card.settings_line), "spaces, Personal, and saving are one summary line")
+        self.assertTrue(shown(card.status_line), "one status line (D22-3)")
+        self.assertTrue(shown(card.disconnect_button), "one button: Disconnect for a connected tool (D22-3)")
+        self.assertTrue(shown(card.details.toggle))
+        # D22-3: the access segment and the settings line moved under Advanced (they were the summary's).
+        for hidden in (card.mode_buttons["read_only"], card.settings_line, card.message, card.support_pill,
+                       card.support_detail, card.spaces_label, card.saving_label, card.hooks_label, card.skill_label,
+                       card.diagnose_button):
+            self.assertFalse(shown(hidden), f"{hidden} is under Advanced")
         line = card.settings_line.cget("text")
         self.assertIn("General and all project spaces", line)
         self.assertIn("Curated", line)
-        self.assertTrue(shown(card.details.toggle))
-        for hidden in (card.message, card.support_pill, card.support_detail, card.spaces_label, card.saving_label,
-                       card.hooks_label, card.skill_label, card.disconnect_button, card.diagnose_button):
-            self.assertFalse(shown(hidden), f"{hidden} is a detail")
         self.assertFalse(shown(card.desc_line), "a connected tool's description is a detail")
         self.assertFalse(shown(card.connect_button), "Connect is not offered for a connected tool")
 
@@ -106,8 +109,9 @@ class ConnectionsSummaryTests(unittest.TestCase):
         self.assertTrue(card.details.opened)
         for visible in (card.message, card.support_pill, card.support_detail, card.spaces_label, card.spaces_button,
                         card.saving_label, card.saving_button, card.hooks_label, card.skill_label,
-                        card.disconnect_button, card.diagnose_button):
+                        card.mode_buttons["read_only"], card.settings_line, card.diagnose_button):
             self.assertTrue(shown(visible), f"{visible} is shown in the details")
+        self.assertTrue(shown(card.disconnect_button), "the one button stays in the summary (D22-3)")
         self.assertEqual(card.primary.text, "Disconnect")
         self.page.refresh()
         self.root.update()
@@ -136,10 +140,24 @@ class ConnectionsSummaryTests(unittest.TestCase):
         self.assertEqual(self.card("claude").attention_reasons(), [])
 
     def test_each_state_to_act_on_shows_its_line_in_the_summary(self):
-        healthy = self.connections.healthy_claude
         cases = {
             "settings conflict": ("claude", HostStatus("claude", True, False, configuration_conflict=True)),
             "connected the old way": ("claude", HostStatus("claude", True, True, legacy=True, mode="read_only")),
+        }
+        for reason, (host, status) in cases.items():
+            with self.subTest(reason=reason):
+                self.connections.statuses.pop("claude", None)
+                self.connections.statuses[host] = status
+                self.show()
+                text = self.attention(host)
+                self.assertIn("Needs attention", text)
+                self.assertIn(reason, text)
+                self.assertFalse(self.card(host).details.opened, "the line is in the summary; details stay closed")
+
+    def test_the_states_naming_advanced_parts_are_said_under_advanced(self):
+        """D22-3: these were summary lines; they name parts the summary doesn't, so Advanced says them."""
+        healthy = self.connections.healthy_claude
+        cases = {
             "memory skill has an update": ("claude", healthy(skill="outdated")),
             "memory skill was edited": ("claude", healthy(skill="modified")),
             "code mode option is off": ("codex", None),
@@ -151,16 +169,19 @@ class ConnectionsSummaryTests(unittest.TestCase):
                 if status is not None:
                     self.connections.statuses[host] = status
                 self.show()
-                text = self.attention(host)
-                self.assertIn("Needs attention", text)
-                self.assertIn(reason, text)
-                self.assertFalse(self.card(host).details.opened, "the line is in the summary; details stay closed")
+                card = self.card(host)
+                self.assertEqual(self.attention(host), "", "not in the summary")
+                self.assertIn(reason, card.advanced_note.cget("text"))
+                card.details.set_open(True)
+                self.root.update()
+                self.assertTrue(shown(card.advanced_note))
+                card.details.set_open(False)
 
     def test_limited_auto_memory_shows_alone_once_code_mode_is_on(self):
         self.connections.code_mode = "applied"
         self.connections.skill = "current"
         self.show()
-        text = self.attention("codex")
+        text = self.card("codex").advanced_note.cget("text")  # D22-3: under Advanced (was the summary line)
         self.assertIn("Auto memory is limited", text)
         self.assertNotIn("code mode", text)
 
@@ -181,13 +202,13 @@ class ConnectionsSummaryTests(unittest.TestCase):
 
     def test_selecting_the_attention_line_opens_the_details(self):
         self.show()
-        card = self.card("codex")
+        card = self.card("claude")  # the fake's Claude Code entry is a v0.2 (legacy) one (D22-3: was Codex's notes)
         self.assertTrue(shown(card.attention))
         self.assertFalse(card.details.opened)
         card.attention_label.event_generate("<ButtonRelease-1>", x=2, y=2)
         self.root.update()
         self.assertTrue(card.details.opened)
-        self.assertTrue(shown(card.code_mode_label))
+        self.assertTrue(shown(card.diagnose_button))
 
     def test_legacy_connection_offers_reconnect_in_the_summary(self):
         self.show()

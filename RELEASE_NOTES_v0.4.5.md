@@ -10,6 +10,20 @@ v0.3 said BIO CE never reads your AI tools' conversations. From v0.4.5 it **can*
 **only if you turn it on** for that tool (Connections → Capture; off by default, also after an upgrade). With it off,
 nothing changes. What it reads, keeps, and never does: [Conversation capture](docs/conversation-capture.md).
 
+## Changed: connecting sets up everything
+
+- **One step.** Connecting Codex, Claude Code, or the Claude app adds BIO CE to its settings, turns Auto memory on
+  with saving Curated (what you state or confirm is saved at once; guesses and every deletion wait for you), and
+  sets up automatic recall and the memory instructions where the tool supports them. The first start offers
+  **Connect all** for the tools found. If any step fails, everything is put back and the card says which step and
+  why.
+- **Disconnect takes everything out**; a settings file nothing else changed is put back exactly as it was.
+  Uninstalling disconnects every tool first.
+- A tool connected before keeps its settings until you press **Switch to automatic** on the Connections page.
+- The Connections page shows one status line and one button per tool; every setting is under **Advanced**.
+- The memory screen has two tabs: **Memories** and **To check** (requests from AI tools, candidates found in
+  conversations, cleanup suggestions, and the inbox, folded). Deleted memories are under the Memories tab's filters.
+
 ## Added
 
 - **Capture** (Connections, per tool, off by default): finds sentences worth remembering in what you typed, and in

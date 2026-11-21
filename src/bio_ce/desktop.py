@@ -631,8 +631,10 @@ def run_desktop(argv: list[str] | None = None) -> int:
         )
         root.destroy()
         return 2
-    BIOCEDesktop(root, service, paths, theme=theme)
+    app = BIOCEDesktop(root, service, paths, theme=theme)
     root.deiconify()
+    # Design R2 D22-3: the first start with AI tools found offers to connect them all (asked once).
+    root.after(600, app.offer_first_setup)
     if icon is not None:
         # Tk drops an icon set while the root was never mapped (the path taken
         # when the notice was already accepted), so apply it again once shown.

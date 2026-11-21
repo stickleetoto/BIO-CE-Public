@@ -32,7 +32,7 @@ from bio_ce.storage.backup import PAIR_MATCHED, BackupError, pair_path
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.exporter import UNENCRYPTED_NOTICE, ExportOptions, ExportRefused, write_export
 from bio_ce.ui.dialogs import ChoiceDialog, ConfirmDialog, ExportDialog, NameDialog, ReviewEditDialog, export_sources
-from bio_ce.ui.format import HOSTS
+from bio_ce.ui.format import HOSTS, host_name
 from bio_ce.ui.i18n import resolve, set_language, t
 from bio_ce.ui.pending import PendingDeletes
 from bio_ce.ui.service_text import say
@@ -433,6 +433,37 @@ class BIOCEDesktop:
             self.memories.show_state(state)
             if state == SUGGESTIONS and batch_id is not None:
                 self.suggestions.show_batch(batch_id)
+
+    FIRST_SETUP_NOTICE = "first_setup"
+
+    def offer_first_setup(self) -> list[str] | None:
+        """Design R2 D22-3: on the first start with AI tools found and none connected, one screen: the tools found
+        (all ticked) and "Connect all". Asked once (an app_settings row); a tool connected or nothing found asks
+        nothing. Returns the tools set up, or None when nothing was asked."""
+        control = getattr(self.connection_manager, "control", None)
+        try:
+            if control is None or control.notice_shown(self.FIRST_SETUP_NOTICE):
+                return None
+            statuses = self.host_statuses(refresh=True)
+            if any(status is not None and status.connected for status in statuses.values()):
+                control.mark_notice_shown(self.FIRST_SETUP_NOTICE)
+                return None
+            found = [host for host, status in statuses.items()
+                     if status is not None and status.installed and not status.configuration_conflict]
+            if not found:
+                return None  # asked once a tool is installed
+            control.mark_notice_shown(self.FIRST_SETUP_NOTICE)
+        except Exception:  # noqa: BLE001 - an older control file: nothing is asked
+            return None
+        choices = {host: True for host in found}
+        if not self.confirm(title=t("setup.first.title"), message=t("setup.first.message"),
+                            options=[(host, host_name(host), True) for host in found], choices=choices,
+                            confirm_text=t("setup.first.connect_all"), cancel_text=t("setup.first.later")):
+            return []
+        chosen = [host for host in found if choices.get(host)]
+        if chosen and self.show_page("connections"):
+            self.connections.setup_hosts(chosen)
+        return chosen
 
     def open_check(self, part: str) -> None:
         """The memory screen's "To check" tab on one chip (hub/check.py FILTERS, or the inbox)."""

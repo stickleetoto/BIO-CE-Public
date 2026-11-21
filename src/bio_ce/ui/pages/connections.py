@@ -14,7 +14,6 @@ import tkinter as tk
 from bio_ce import codex_options, host_hooks, memory_skill
 from bio_ce.connections import (
     CodeModeResult,
-    ConnectionResult,
     DiagnosticCheck,
     HostStatus,
     MCPConnectionConflict,
@@ -217,8 +216,16 @@ class HostCard(Card):
                                     foreground=c.text_muted)
         self.pill = Pill(header, theme, t("connections.checking"), "info")
         self.pill.pack(side="right", anchor="n")
+        # Design R2 D22-3 (owner 2026-11-21): the summary is the tool, one status line and one button (Connect or
+        # Disconnect); every setting is under "Advanced ▸". The summary never says hook, skill, or MCP.
+        self.status_line = WrapLabel(body, font=theme.font("body"), foreground=c.text_secondary)
+        self.status_line.pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        self.setup_result = None  # the last Connect's result, when it failed (shown in the status line)
+        self.server_records: list[ServerRecord] = []
+        self.details = Disclosure(body, theme, t("connections.details"), hint=t("connections.details.hint_new"))
+        details = self.details.body
 
-        self.access = tk.Frame(body, background=c.surface)
+        self.access = tk.Frame(details, background=c.surface)
         modes = tk.Frame(self.access, background=c.surface)
         modes.pack(fill="x")
         tk.Label(modes, text=t("connections.row.access"), font=theme.font("body_strong"), background=c.surface,
@@ -255,15 +262,18 @@ class HostCard(Card):
         self.connect_button = Button(self.summary_actions, theme, t("connections.action.connect"), icon="connections",
                                      variant="primary", command=lambda: page.connect_host(host))
         self.connect_button.pack(side="left")
+        self.disconnect_button = Button(self.summary_actions, theme, t("connections.action.disconnect"),
+                                        command=lambda: page.disconnect_host(host))
 
-        self.details = Disclosure(body, theme, t("connections.details"), hint=t("connections.details.hint_new"))
         self.details.pack(fill="x", pady=(theme.px(SPACE_M), 0))
-        details = self.details.body
 
-        # Details ------------------------------------------------------------
+        # Advanced -----------------------------------------------------------
         self.description = WrapLabel(details, HOST_DESCRIPTIONS[host], font=theme.font("caption"),
                                      foreground=c.text_muted)
         self.description.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+        # What needs a look but not the summary's words (an outdated or edited skill, Codex's option, limited Auto
+        # memory): said here.
+        self.advanced_note = WrapLabel(details, "", font=theme.font("body_strong"), foreground=c.warning)
         self.message = WrapLabel(details, font=theme.font("body"), foreground=c.text_secondary)
         self.message.pack(fill="x", pady=(theme.px(SPACE_S), 0))
 
@@ -379,8 +389,6 @@ class HostCard(Card):
         actions = tk.Frame(details, background=c.surface)
         actions.pack(fill="x", pady=(theme.px(SPACE_L), 0))
         self.actions = actions
-        self.disconnect_button = Button(actions, theme, t("connections.action.disconnect"),
-                                        command=lambda: page.disconnect_host(host))
         self.diagnose_button = Button(actions, theme, t("connections.action.diagnose"), icon="diagnostics",
                                       command=lambda: page.diagnose_host(host),
                                       tooltip=t("connections.action.diagnose_tip"))
@@ -408,8 +416,8 @@ class HostCard(Card):
 
     @property
     def primary(self) -> Button:
-        """The card's main connection button for its state: Disconnect (in the details) for a connected tool,
-        otherwise Connect or Reconnect (in the summary)."""
+        """The card's one button for its state (D22-3): Disconnect for a connected tool, otherwise Connect or
+        Reconnect."""
         status = self.status
         if status is not None and status.connected and not status.legacy:
             return self.disconnect_button
@@ -419,30 +427,37 @@ class HostCard(Card):
         self.details.set_open(True)
 
     def attention_reasons(self) -> list[str]:
-        """What the user should act on, from the status values the card already shows (POLISH §3.1): a settings
-        conflict, a legacy connection, limited Auto memory, Codex's code-mode option off, an outdated or edited
-        skill, failed diagnostics. Nothing new is worked out here."""
+        """What the user should act on in the summary, from the status values the card already shows (POLISH
+        §3.1): a settings conflict, a legacy connection, failed diagnostics. Nothing new is worked out here."""
         status = self.status
         reasons: list[str] = []
         if status is None:
             return reasons
-        managed = status.connected and not status.legacy and bool(status.connection_id)
         if status.configuration_conflict:
             reasons.append(t("connections.attention.conflict"))
         if status.connected and status.legacy:
             reasons.append(t("connections.attention.legacy"))
-        if status.connected and self.support.level != "available":
-            reasons.append(t("connections.attention.limited") if self.support.level == "limited"
-                           else t("connections.attention.unverified"))
-        if managed and self.host == "codex" and status.code_mode == codex_options.MISSING:
-            reasons.append(t("connections.attention.code_mode"))
-        if managed and self.host != DESKTOP and status.skill == memory_skill.OUTDATED:
-            reasons.append(t("connections.attention.skill_outdated"))
-        if managed and self.host != DESKTOP and status.skill == memory_skill.MODIFIED:
-            reasons.append(t("connections.attention.skill_modified"))
         failed = sum(1 for check in self.checks if check.outcome == "fail")
         if failed:
             reasons.append(t("connections.attention.diagnostics", count=failed))
+        return reasons
+
+    def advanced_reasons(self) -> list[str]:
+        """What needs a look under "Advanced" (D22-3: these name parts the summary doesn't): limited Auto memory,
+        Codex's code-mode option off, an outdated or edited skill."""
+        status = self.status
+        reasons: list[str] = []
+        if status is None or not status.connected or status.legacy or not status.connection_id:
+            return reasons
+        if self.support.level != "available":
+            reasons.append(t("connections.attention.limited") if self.support.level == "limited"
+                           else t("connections.attention.unverified"))
+        if self.host == "codex" and status.code_mode == codex_options.MISSING:
+            reasons.append(t("connections.attention.code_mode"))
+        if self.host != DESKTOP and status.skill == memory_skill.OUTDATED:
+            reasons.append(t("connections.attention.skill_outdated"))
+        if self.host != DESKTOP and status.skill == memory_skill.MODIFIED:
+            reasons.append(t("connections.attention.skill_modified"))
         return reasons
 
     def _show_attention(self) -> None:
@@ -451,18 +466,33 @@ class HostCard(Card):
             self.attention_label.configure(text=t("connections.attention", reasons=" · ".join(reasons)))
         else:
             self.attention_label.configure(text="")
+        more = self.advanced_reasons()
+        self.advanced_note.configure(text=t("connections.attention", reasons=" · ".join(more)) if more else "")
+        if more:
+            self.advanced_note.pack(fill="x", pady=(self.page.theme.px(SPACE_S), 0), after=self.description)
+        else:
+            self.advanced_note.pack_forget()
         self._layout()
+
+    def show_status_line(self) -> str:
+        """The summary's one line (D22-3), said exactly for this tool; returns it."""
+        text = self.page.status_text(self.host, self.status, self.server_records, self.setup_result)
+        self.status_line.configure(text=text)
+        return text
 
     def _layout(self) -> None:
         """Pack the summary's parts that come and go, in order, above the details row."""
         theme, status = self.page.theme, self.status
         managed = status is not None and status.connected and not status.legacy and bool(status.connection_id)
         connected = status is not None and status.connected
+        if managed:
+            self.access.pack(fill="x", pady=(theme.px(SPACE_S), 0), before=self.description)
+        else:
+            self.access.pack_forget()
         parts = (
-            (self.access, bool(managed), SPACE_M),
             (self.attention, bool(self.attention_label.cget("text")), SPACE_M),
             (self.progress, self.busy, SPACE_M),
-            (self.summary_actions, not connected or bool(status and status.legacy), SPACE_M),
+            (self.summary_actions, status is not None and (status.installed or connected), SPACE_M),
         )
         for part, wanted, space in parts:
             if wanted:
@@ -541,16 +571,23 @@ class HostCard(Card):
             self.connect_button.set_text(t("connections.action.connect"))
             self.connect_button.set_enabled(status is not None and status.installed
                                             and not status.configuration_conflict)
+        # One button (D22-3): Disconnect for a connected tool, Connect or Reconnect otherwise.
         if connected and not status.legacy:
-            self.disconnect_button.pack(side="left", padx=(0, self.page.theme.px(SPACE_S)), before=self.diagnose_button)
+            self.connect_button.pack_forget()
+            self.disconnect_button.pack(side="left")
             self.disconnect_button.set_enabled(True)
         else:
             self.disconnect_button.pack_forget()
+            self.connect_button.pack(side="left")
         self.diagnose_button.set_enabled(True)
+        self.show_status_line()
         self._show_attention()
 
     def show_servers(self, records: list[ServerRecord]) -> None:
-        """How many BIO CE servers run for this card's connection, and when the latest request came."""
+        """How many BIO CE servers run for this card's connection, and when the latest request came (the status
+        line says it too: "Connected · last used n min ago", D22-3)."""
+        self.server_records = list(records)
+        self.show_status_line()
         status = self.status
         if status is None or not status.connected or status.legacy or not status.connection_id:
             self.servers_row.pack_forget()
@@ -652,17 +689,17 @@ class ConnectionsPage(Page):
                   background=c.info_bg).pack(fill="x", pady=(theme.px(SPACE_S), 0))
         self._callout_decided = False
 
-        # R2 D18 (owner 2026-11-21): new connections start in Auto memory (Curated); one made before keeps its
-        # settings, and this says once how to switch it.
-        self.curated_notice = Card(body, theme, padding=SPACE_L, background=c.info_bg)
-        notice_row = tk.Frame(self.curated_notice.body, background=c.info_bg)
-        notice_row.pack(fill="x")
-        self.curated_notice_text = WrapLabel(notice_row, "", font=theme.font("body"), foreground=c.text,
-                                             background=c.info_bg)
-        self.curated_notice_text.pack(side="left", fill="x", expand=True)
-        Button(notice_row, theme, t("connections.curated_notice.close"), variant="link",
-               command=self.close_curated_notice).pack(side="right", anchor="n", padx=(theme.px(SPACE_M), 0))
-        self.curated_notice_hosts: tuple[str, ...] = ()
+        # R2 D22-4 (owner 2026-11-21): a tool connected before keeps its settings; while one is not automatic, one
+        # button sets up the rest for all of them.
+        self.switch_card = Card(body, theme, padding=SPACE_L, background=c.info_bg)
+        switch_row = tk.Frame(self.switch_card.body, background=c.info_bg)
+        switch_row.pack(fill="x")
+        self.switch_text = WrapLabel(switch_row, "", font=theme.font("body"), foreground=c.text, background=c.info_bg)
+        self.switch_text.pack(side="left", fill="x", expand=True)
+        self.switch_button = Button(switch_row, theme, t("connections.switch.button"), variant="primary",
+                                    command=self.switch_to_automatic)
+        self.switch_button.pack(side="right", anchor="n", padx=(theme.px(SPACE_M), 0))
+        self.switch_hosts: tuple[str, ...] = ()
 
         self.cards: dict[str, HostCard] = {}
         for host in HOSTS:
@@ -736,40 +773,64 @@ class ConnectionsPage(Page):
             self._callout_decided = True
             if not any(status is not None and status.connected for status in statuses.values()):
                 self.callout_more.set_open(True)
-        self.show_curated_notice(statuses)
+        self.show_switch(statuses)
         self.refresh_activity()
         self.refresh_servers()
         self.refresh_capture()
 
-    CURATED_NOTICE = "d18_curated_default"
-
-    def show_curated_notice(self, statuses) -> tuple[str, ...]:
-        """R2 D18: once, when a tool connected before is not in Auto memory with Curated saving, say that new
-        connections start that way and where to switch this one. Shown once (remembered as soon as it is shown);
-        its settings are never changed for the user. Returns the hosts it names."""
-        control = self.control
-        if self.curated_notice_hosts or control is None:
-            return self.curated_notice_hosts
+    def automatic(self, host: str, status: HostStatus | None) -> bool:
+        manager = self.app.connection_manager
         try:
-            if control.notice_shown(self.CURATED_NOTICE):
-                return ()
-            hosts = tuple(host for host in HOSTS
-                          if (status := statuses.get(host)) is not None and status.connected and not status.legacy
-                          and (status.mode != MODE_AUTO_MEMORY
-                               or (self.connection_settings(host) or {}).get("save_mode") == "collect"))
-            if not hosts:
-                return ()
-            control.mark_notice_shown(self.CURATED_NOTICE)
-        except Exception:  # noqa: BLE001 - an older control file: no notice
+            return bool(manager.is_automatic(host, status)) if hasattr(manager, "is_automatic") else True
+        except Exception:  # noqa: BLE001 - a status read must never break the page
+            return True
+
+    def show_switch(self, statuses) -> tuple[str, ...]:
+        """R2 D22-4: the connected tools (made before) that are not automatic, and one button for them all. Their
+        settings are never changed until the user presses it. Returns the hosts it names."""
+        hosts = tuple(host for host in HOSTS
+                      if (status := statuses.get(host)) is not None and status.connected and not status.legacy
+                      and status.connection_id and not self.automatic(host, status))
+        self.switch_hosts = hosts
+        if not hosts:
+            self.switch_card.pack_forget()
             return ()
-        self.curated_notice_hosts = hosts
-        self.curated_notice_text.configure(text=t("connections.curated_notice.text",
-                                                  names=", ".join(host_name(host) for host in hosts)))
-        self.curated_notice.pack(fill="x", pady=(self.theme.px(SPACE_L), 0), before=self.cards[HOSTS[0]])
+        self.switch_text.configure(text=t("connections.switch.text",
+                                          names=", ".join(host_name(host) for host in hosts)))
+        self.switch_card.pack(fill="x", pady=(self.theme.px(SPACE_L), 0), before=self.cards[HOSTS[0]])
         return hosts
 
-    def close_curated_notice(self) -> None:
-        self.curated_notice.pack_forget()
+    def status_text(self, host: str, status: HostStatus | None, records, failure=None) -> str:
+        """The card's one status line (D22-3), exact for each tool."""
+        from bio_ce.host_setup import RECALL, SUPPORTED
+
+        name = host_name(host)
+        if failure is not None and not failure.ok:
+            return t("connections.line.failed", step=t(f"connections.step.{failure.failed_step}"),
+                     reason=say(failure.reason) or failure.reason)
+        if status is None:
+            return t("connections.line.unchecked")
+        if status.configuration_conflict:
+            return t("connections.line.conflict")
+        if not status.installed:
+            return t("connections.line.not_installed", name=name)
+        if not status.connected:
+            return t("connections.line.not_connected")
+        if status.legacy:
+            return t("connections.line.legacy")
+        parts = []
+        if records:
+            latest = max(record.last_request_at for record in records)
+            parts.append(t("connections.line.used", when=when(latest)) if when(latest) else t("connections.line.on"))
+        else:
+            parts.append(t("connections.line.restart", name=name))
+        if status.mode == MODE_PAUSED:
+            parts.append(t("connections.line.paused"))
+        elif not self.automatic(host, status):
+            parts.append(t("connections.line.not_automatic"))
+        if RECALL not in SUPPORTED.get(host, ()):
+            parts.append(t("connections.line.no_recall"))
+        return " · ".join(parts)
 
     # Capture: finding memory candidates in conversations (design R2 §9.2-§9.3) ---------------------------------
 
@@ -1018,20 +1079,16 @@ class ConnectionsPage(Page):
                 else t("connections.desktop.settings_file_found"),
                 t("connections.desktop.point_backup"),
                 t("connections.desktop.point_read", provider=PROVIDER_EXAMPLES[host]),
-                t("connections.connect.point_auto_on", name=name),  # R2 D18: Auto memory from the start
-                t("connections.auto.point_back"),
+                t("connections.connect.point_auto_on", name=name),  # R2 D22: Auto memory from the start
+                t("connections.setup.point_desktop_parts"),
+                t("connections.setup.point_undo"),
                 t("connections.desktop.point_check"),
                 desktop_restart(),
             ),
             confirm_text=t("connections.action.connect"),
         ):
             return
-        card = self.cards[host]
-        card.set_busy(t("connections.connecting"))
-        card.show_checks(())
-        self.app.run_task(lambda: (manager.connect(host, approved=True), None),
-                          lambda outcome: self._connected(host, *outcome),
-                          lambda error: self._failed(host, error, "connect"))
+        self.setup_hosts([host])
 
     def save_skill_zip(self, host: str = DESKTOP) -> Path | None:
         """Save the memory skill as a ZIP for the user to upload in Claude (BIO CE never uploads it)."""
@@ -1062,84 +1119,103 @@ class ConnectionsPage(Page):
             self.connect_desktop()
             return
         name = host_name(host)
-        manager = self.app.connection_manager
-        skill_path = manager.memory_skill_path(host)
-        options = [("skill", t("connections.skill.connect_option", name=name, path=skill_path), True)]
-        if host == "codex":
-            options.append(("agents", t("connections.skill.agents_option",
-                                        path=str(skill_path.parents[2] / "AGENTS.md")), False))
         code_mode_point = (t("connections.code_mode.connect_point"),) if host == "codex" else ()
-        choices: dict[str, bool] = {key: default for key, _label, default in options}
         if not self.app.confirm(
             title=t("connections.connect.title", name=name),
-            message=t("connections.connect.message", name=name),
+            message=t("connections.setup.message"),
             points=(
                 t("connections.connect.point_read", name=name),
                 t("connections.connect.point_provider", name=name, provider=PROVIDER_EXAMPLES[host]),
-                # R2 D18 (owner 2026-11-21): Auto memory from the start; what the Auto memory dialog said is here.
+                # R2 D22 (owner 2026-11-21): connecting sets up everything; what each part does is said here.
                 *((t("connections.auto.point_support", name=name, detail=say(auto_memory_support(host).detail)),)
                   if auto_memory_support(host).level != "available" else ()),
                 t("connections.connect.point_auto_on", name=name),
+                t("connections.setup.point_recall", name=name),
                 t("connections.auto.point_approval", name=name),
-                t("connections.auto.point_back"),
+                t("connections.setup.point_undo"),
                 t("connections.connect.point_backup"),
                 t("connections.connect.point_check"),
                 *code_mode_point,
             ),
             confirm_text=t("connections.action.connect"),
-            options=options,
-            choices=choices,
             links=((t("connections.skill.preview_link"), lambda dialog: self._show_skill(host, dialog)),),
         ):
             return
-        card = self.cards[host]
-        card.set_busy(t("connections.connecting"))
-        card.show_checks(())
+        self.setup_hosts([host])
+
+    def setup_hosts(self, hosts: list[str]) -> None:
+        """Connect each tool with everything it supports, all or nothing (R2 D22-1, D22-2), one after another on a
+        worker thread. Also used by "Connect all" on first start and by "Switch to automatic"."""
+        manager = self.app.connection_manager
+        for host in hosts:
+            card = self.cards[host]
+            card.setup_result = None
+            card.set_busy(t("connections.connecting"))
+            card.show_checks(())
 
         def work():
-            result = manager.connect(host, approved=True)
-            skill = None
-            if choices.get("skill") or choices.get("agents"):
+            results = []
+            for host in hosts:
                 try:
-                    skill = manager.install_memory_skill(host, approved=True, agents_md=bool(choices.get("agents")))
-                except MCPConnectionError as exc:
-                    skill = exc
-            return result, skill
+                    results.append(manager.connect_all(host, approved=True))
+                except Exception as exc:  # noqa: BLE001 - reported on the card; the others still run
+                    from bio_ce.host_setup import REGISTER, SetupResult
 
-        self.app.run_task(
-            work,
-            lambda outcome: self._connected(host, *outcome),
-            lambda error: self._failed(host, error, "connect"),
-        )
+                    results.append(SetupResult(host, False, (), REGISTER, str(exc)))
+            return results
+
+        self.app.run_task(work, self._set_up, lambda error: [self._failed(host, error, "connect") for host in hosts])
+
+    def _set_up(self, results) -> None:
+        for result in results:
+            self._finish(result.host)
+            card = self.cards[result.host]
+            name = host_name(result.host)
+            if result.ok:
+                card.setup_result = None
+                message = (t("connections.setup.done", name=name) + " "
+                           + settings_summary(self.connection_settings(result.host)) + " "
+                           + (desktop_restart() + " " + desktop_skill_note() if result.host == DESKTOP
+                              else t("connections.line.restart", name=name)) + " " + app_closed_note())
+                self.app.notify("success", message, title=t("connections.connected.title", name=name))
+            else:
+                card.setup_result = result
+                self.app.notify("error", self.status_text(result.host, card.status, (), result),
+                                title=t("connections.setup.failed_title", name=name))
+        self.app.hosts_changed()
+        for result in results:
+            self.cards[result.host].show_status_line()
+
+    def switch_to_automatic(self) -> None:
+        """R2 D22-4: set up the rest for the tools connected before, after the user confirms."""
+        hosts = list(self.switch_hosts)
+        if not hosts:
+            return
+        names = ", ".join(host_name(host) for host in hosts)
+        if not self.app.confirm(title=t("connections.switch.title"), message=t("connections.switch.message"),
+                                points=(t("connections.switch.point_what", names=names),
+                                        t("connections.setup.point_undo"), t("connections.connect.point_backup")),
+                                confirm_text=t("connections.switch.button")):
+            return
+        self.setup_hosts(hosts)
 
     def disconnect_host(self, host: str) -> None:
         name = host_name(host)
-        status = self.cards[host].status
-        skill = (status.skill if status is not None else None) or memory_skill.ABSENT
-        options = []
-        if skill != memory_skill.ABSENT:
-            edited = skill == memory_skill.MODIFIED
-            options.append(("remove_skill", t("connections.disconnect.remove_skill_edited") if edited
-                            else t("connections.disconnect.remove_skill"), not edited))
-        choices: dict[str, bool] = {key: default for key, _label, default in options}
         if not self.app.confirm(
             title=t("connections.disconnect.title", name=name),
             message=t("connections.disconnect.message", name=name),
-            points=(t("connections.disconnect.point_backup"),
+            points=(t("connections.disconnect.point_all"),
+                    t("connections.disconnect.point_backup"),
                     t("connections.disconnect.point_memories")),
             confirm_text=t("connections.action.disconnect"),
-            options=options,
-            choices=choices,
         ):
             return
         card = self.cards[host]
+        card.setup_result = None
         card.set_busy(t("connections.disconnecting"))
         card.show_checks(())
-        remove_skill = bool(choices.get("remove_skill"))
         self.app.run_task(
-            lambda: self.app.connection_manager.disconnect(
-                host, approved=True, remove_skill=remove_skill,
-                remove_modified_skill=remove_skill and skill == memory_skill.MODIFIED),
+            lambda: self.app.connection_manager.disconnect_all(host, approved=True),
             lambda result: self._disconnected(host, result),
             lambda error: self._failed(host, error, "disconnect"),
         )
@@ -1458,43 +1534,23 @@ class ConnectionsPage(Page):
         self.cards[host].set_busy(None)
         self.app.hosts_changed()
 
-    def _connected(self, host: str, result: ConnectionResult, skill=None) -> None:
-        self._finish(host)
-        name = host_name(host)
-        if result.already_configured:
-            message = t("connections.connected.again", name=name)
-        else:
-            message = t("connections.connected.now", name=name)
-            if result.backup_file is not None:
-                message += " " + t("connections.connected.backup")
-            message += " " + t("connections.connected.auto_on" if getattr(result, "auto_memory", False)
-                               else "connections.connected.auto_failed")
-        message += " " + settings_summary(self.connection_settings(host))
-        if result.code_mode is not None:
-            message += " " + say(result.code_mode.detail)
-        if isinstance(skill, BaseException):
-            message += " " + t("connections.connected.skill_failed", error=say(skill))
-        elif skill is not None:
-            message += " " + _skill_message(name, skill[0])
-        if host == DESKTOP:
-            message += " " + desktop_restart() + " " + desktop_skill_note()
-        message += " " + app_closed_note()
-        self.app.notify("success", message, title=t("connections.connected.title", name=name))
 
-    def _disconnected(self, host: str, result: ConnectionResult) -> None:
+    def _disconnected(self, host: str, result) -> None:
+        """After "Disconnect" took everything away (R2 D22-6): say so, and which files only lost our items because
+        another program changed them meanwhile."""
         self._finish(host)
         if host in CAPTURE_HOSTS and self.control is not None:  # R2 §9.2: disconnecting turns its capture off
             from bio_ce.capture.collector import turn_off
 
             turn_off(self.control, CAPTURE_HOSTS[host])
         name = host_name(host)
-        if result.backup_file is not None:
-            self.app.notify("success", t("connections.disconnected.backup", name=name)
-                            + (" " + desktop_restart() if host == DESKTOP else ""),
-                            title=t("connections.disconnected.title", name=name))
-        else:
-            self.app.notify("info", t("connections.disconnected.already", name=name),
-                            title=t("connections.disconnected.title", name=name))
+        message = t("connections.disconnected.all", name=name)
+        changed = getattr(result, "changed_meanwhile", ())
+        if changed:
+            message += " " + t("connections.disconnected.changed", count=len(changed))
+        if host == DESKTOP:
+            message += " " + desktop_restart()
+        self.app.notify("success", message, title=t("connections.disconnected.title", name=name))
 
     def _diagnosed(self, host: str, checks: tuple[DiagnosticCheck, ...]) -> None:
         self._finish(host)

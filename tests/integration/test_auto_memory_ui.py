@@ -95,6 +95,33 @@ class FakeManagedConnections:
         self.calls.append(("disconnect", host, remove_skill))
         return ConnectionResult(host, False, False, None)
 
+    # Design R2 D22: one-step setup (the real one is in bio_ce.host_setup, tested in test_host_setup).
+    def connect_all(self, host: str, *, approved: bool = False):
+        from bio_ce.host_setup import SetupResult, Step
+
+        assert approved is True
+        self.calls.append(("connect_all", host))
+        if host == "codex":
+            self.control.set_mode(self.grant.connection_id, MODE_AUTO_MEMORY)
+            self.control.set_connection_settings(self.grant.connection_id, save_mode="curated")
+            self.hooks, self.skill = True, "current"
+        return SetupResult(host, True, (Step("register", "done"),))
+
+    def disconnect_all(self, host: str, *, approved: bool = False):
+        from bio_ce.host_setup import SetupResult
+
+        assert approved is True
+        self.calls.append(("disconnect_all", host))
+        return SetupResult(host, True, ())
+
+    def is_automatic(self, host: str, status=None) -> bool:
+        status = status or self.status(host)
+        if not status.connected or status.legacy or status.mode != MODE_AUTO_MEMORY:
+            return False
+        settings = self.connection_settings(host) or {}
+        return settings.get("save_mode") == "curated" and (host == "claude_desktop" or (
+            status.hooks_installed and status.skill in ("current", "modified")))
+
     def memory_skill_path(self, host: str) -> Path:
         return Path(f"C:/fake/{host}/skills/bio-ce-memory/SKILL.md")
 
@@ -220,17 +247,13 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         self.assertEqual(codex.skill_label.cget("text"), "Installed")
         self.assertEqual(codex.skill_button.text, "Remove")
 
+        # D22-6 (owner 2026-11-21): Disconnect takes out everything connecting added, so there is no "also remove
+        # the skill" box any more (was: checked for an unedited skill, unchecked for an edited one). A skill the user
+        # edited is still kept (host_setup._remove_ours; test_host_setup).
         with patch.object(app, "confirm", return_value=False) as asked:
             page.disconnect_host("codex")
-        options = {key: default for key, _label, default in asked.call_args.kwargs["options"]}
-        self.assertEqual(options, {"remove_skill": True}, "an unedited skill is removed with the connection by default")
-        self.connections.skill = "modified"
-        app.hosts_changed()
-        self.root.update()
-        with patch.object(app, "confirm", return_value=False) as asked:
-            page.disconnect_host("codex")
-        options = {key: default for key, _label, default in asked.call_args.kwargs["options"]}
-        self.assertEqual(options, {"remove_skill": False}, "a skill the user edited is kept by default")
+        self.assertNotIn("options", asked.call_args.kwargs)
+        self.assertIn("only loses BIO CE's items", " ".join(asked.call_args.kwargs["points"]))
 
     def test_pending_reviews_show_on_dashboard_and_sidebar_and_host_status_is_not_clipped(self):
         app, control = self.app, self.connections.control

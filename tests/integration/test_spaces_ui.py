@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bio_ce.connections import ConnectionResult
+from bio_ce.host_setup import SetupResult
 from bio_ce.control_store import MODE_AUTO_MEMORY
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
@@ -65,16 +65,16 @@ class SpacesUiTests(unittest.TestCase):
         page = self.app.pages["connections"]
         page.refresh()
         self.root.update()
-        result = ConnectionResult("codex", True, False, None)
+        result = [SetupResult("codex", True, ())]  # D22: the one-step setup's message (was the connect handler's)
         with patch.object(self.app, "notify") as told:
-            page._connected("codex", result)
+            page._set_up(result)
         message = told.call_args.args[1]
         self.assertIn("Use all project spaces: on.", message)
         self.assertIn("Saving: Curated.", message)
         self.connections.control.set_connection_settings(self.connections.grant.connection_id, all_projects=False,
                                                          save_mode="collect")
         with patch.object(self.app, "notify") as told:
-            page._connected("codex", result)
+            page._set_up(result)
         message = told.call_args.args[1]
         self.assertIn("Use all project spaces: off (General only).", message)
         self.assertIn("Saving: Collect (to your inbox).", message)

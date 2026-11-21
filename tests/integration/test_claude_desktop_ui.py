@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from bio_ce.connections import ConnectionResult
+from bio_ce.host_setup import SetupResult
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.integration.test_desktop_ui_redesign import new_root
@@ -47,7 +47,8 @@ class ClaudeDesktopUiTests(unittest.TestCase):
         self.assertIn("claude_desktop", self.app.host_statuses(refresh=True))
         self.assertIn("Claude desktop app", [label.cget("text") for label in _labels(self.app.dashboard)])
         with patch.object(self.app, "notify") as told:
-            self.page._connected("claude_desktop", ConnectionResult("claude_desktop", True, False, None))
+            # D22: the message after the one-step setup (was the old connect handler's)
+            self.page._set_up([SetupResult("claude_desktop", True, ())])
         message = told.call_args.args[1]
         self.assertIn("Quit the Claude desktop app completely", message)
         self.assertIn("Customize → Skills", message)
