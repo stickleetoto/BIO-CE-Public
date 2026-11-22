@@ -89,7 +89,16 @@ class StopHookConcurrencyTests(unittest.TestCase):
                          f"a hook call failed under contention: {failures}")
         self.whole()
         timing = json.loads((self.extract / "timing.json").read_text(encoding="utf-8"))
-        self.assertEqual(sum(row["count"] for row in timing.values()), 6 * 40, "a timing write was lost")
+        # D-111 (owner 2026-11-22, a rule change): a hook that gives up waiting for the count lock is counted as
+        # missed (one line in runtime/hooks), not lost. Every call is either a timing or a counted miss.
+        # (A timing write's miss line has no session; a count's miss line has the session's hash.)
+        hooks = self.database.parent / "runtime" / "hooks"
+        lines = [json.loads(line) for path in sorted(hooks.glob("*.jsonl"))
+                 for line in path.read_text(encoding="utf-8").splitlines()] if hooks.is_dir() else []
+        timing_missed = sum(1 for line in lines if line.get("missed") and line.get("event") == STOP
+                            and not line.get("session_hash"))
+        self.assertEqual(sum(row["count"] for row in timing.values()) + timing_missed, 6 * 40,
+                         "a timing write was lost without being counted")
         self.assertEqual(list(self.extract.glob("*.tmp")), [], "no temporary file is left behind")
 
     def test_killed_at_any_moment_the_files_stay_whole_and_the_next_hook_works(self):

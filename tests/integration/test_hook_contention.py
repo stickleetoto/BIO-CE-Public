@@ -148,6 +148,28 @@ class MissedRecallTests(_Fixture):
         self.assertEqual(recalls.missed_recalls(self.database.parent, None, self.grant.connection_id), 0,
                          "the Stop hook is not a recall")
 
+    def test_a_timing_write_that_gives_up_waiting_is_counted_not_raised(self):
+        """dev9 verification under load (200 rounds): the last failure left was the Stop experiment's timing write
+        giving up after its 2-second wait. It passes quietly and is counted like the rest."""
+        folder = self.database.parent / "runtime" / "extract"
+        folder.mkdir(parents=True, exist_ok=True)
+        holding, release = threading.Event(), threading.Event()
+
+        def hold():
+            with host_hooks._extract_lock(folder):
+                holding.set()
+                release.wait(10)
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.addCleanup(holder.join)
+        self.addCleanup(release.set)
+        holding.wait(5)
+        with patch.object(host_hooks, "STOP_LOCK_WAIT", 0.2):
+            self.assertFalse(host_hooks.record_stop_timing(self.database, False, 1.0,
+                                                           connection_id=self.grant.connection_id))
+        self.assertIn({"event": STOP, "missed": "locked"},
+                      [{"event": line["event"], "missed": line.get("missed")} for line in self.lines()])
+
     def test_the_daily_summary_keeps_missed_recalls_per_connection(self):
         yesterday = datetime.now().astimezone() - timedelta(days=1)
         recalls.note_hook(self.database.parent, connection_id=self.grant.connection_id, event=SESSION_START,

@@ -104,7 +104,8 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
             ask = stop_decision(request, payload, env=os.environ)
             if os.environ.get(STOP_EXTRACT_ENV) == "1" and request.host == "claude" \
                     and payload.get("stop_hook_active") is not True:
-                record_stop_timing(request.database, ask, (time.perf_counter() - started) * 1000)
+                record_stop_timing(request.database, ask, (time.perf_counter() - started) * 1000,
+                                   connection_id=request.connection_id)
         except Exception as exc:  # never break the host session because of BIO CE
             if os.environ.get(STOP_EXTRACT_ENV) == "1":  # counted only where the experiment runs (D-111)
                 _note_missed(request, stop_payload, "locked" if _is_lock_wait(exc) else "error")
@@ -285,27 +286,46 @@ def _write_runtime_json(path: Path, data: Mapping[str, Any]) -> None:
             time.sleep(0.01)
 
 
-def record_stop_timing(database: Path, asked: bool, milliseconds: float) -> None:
+def record_stop_timing(database: Path, asked: bool, milliseconds: float, *, connection_id: str = "") -> bool:
     """The spike's cost in time (design R2 §5.6/§5.7): how long the Stop hook took inside BIO CE, apart for the
     stops that asked and those that passed. Counts, totals, and maxima only, in ``runtime/extract/timing.json``;
-    the process start is not included (the comparison tool adds it). Never conversation text."""
+    the process start is not included (the comparison tool adds it). Never conversation text.
+
+    D-111 (dev9 verification under load): when another hook holds the file past ``STOP_LOCK_WAIT`` this write gives
+    up quietly and is counted as missed (returns False) instead of raising."""
     path = database.parent / "runtime" / "extract" / "timing.json"
     key = "asked" if asked else "passed"
-    with _extract_lock(path.parent):
+    try:
+        with _extract_lock(path.parent, STOP_LOCK_WAIT):
+            _write_timing(path, key, milliseconds)
+        return True
+    except LockWaitGivenUp:
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                data = {}
-        except (OSError, ValueError):
+            from bio_ce.recalls import note_hook
+
+            note_hook(database.parent, connection_id=connection_id, event=STOP, session_id="", items=0,
+                      missed="locked")
+        except Exception:  # noqa: BLE001 - a count never fails the hook
+            pass
+        return False
+
+
+def _write_timing(path: Path, key: str, milliseconds: float) -> None:
+    """Add one timing to ``timing.json`` (the caller holds the count lock)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
             data = {}
-        row = data.get(key) if isinstance(data.get(key), dict) else {}
-        try:
-            count, total, most = int(row.get("count", 0)), float(row.get("ms_total", 0.0)), float(row.get("ms_max", 0.0))
-        except (TypeError, ValueError):
-            count, total, most = 0, 0.0, 0.0
-        data[key] = {"count": count + 1, "ms_total": round(total + milliseconds, 3),
-                     "ms_max": round(max(most, milliseconds), 3)}
-        _write_runtime_json(path, data)
+    except (OSError, ValueError):
+        data = {}
+    row = data.get(key) if isinstance(data.get(key), dict) else {}
+    try:
+        count, total, most = int(row.get("count", 0)), float(row.get("ms_total", 0.0)), float(row.get("ms_max", 0.0))
+    except (TypeError, ValueError):
+        count, total, most = 0, 0.0, 0.0
+    data[key] = {"count": count + 1, "ms_total": round(total + milliseconds, 3),
+                 "ms_max": round(max(most, milliseconds), 3)}
+    _write_runtime_json(path, data)
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:

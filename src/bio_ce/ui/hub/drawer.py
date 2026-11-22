@@ -300,14 +300,15 @@ class Drawer(tk.Frame):
             except Exception:  # noqa: BLE001 - the drawer shows the memory without the mark
                 self.flagged = False
         self.wrong_button.set_text(t("hub.wrong.unmark" if self.flagged else "hub.wrong.mark"))
-        parts = [author_words.summary([author for _id, _number, author in self.authors])] if self.authors else []
-        if self.flagged:
-            parts.append(t("hub.wrong.flagged"))
-        if parts:
-            self.author_label.set_text(" · ".join(parts))
+        if self.authors:
+            self.author_label.set_text(author_words.summary([author for _id, _number, author in self.authors]))
             self.author_label.pack(fill="x", pady=(self.theme.px(SPACE_XXS), 0), after=self.meta_label)
         else:
             self.author_label.pack_forget()
+        if self.flagged:  # its own line, which wraps (it was cut off after the authors at 1200 and 860 wide)
+            self.inbox_meta.configure(text=t("hub.wrong.flagged"))
+            anchor = self.author_label if self.author_label.winfo_manager() else self.meta_label
+            self.inbox_meta.pack(fill="x", pady=(self.theme.px(SPACE_XXS), 0), after=anchor)
 
     def _show_sections(self, show: bool) -> None:
         """History and Details, each under a line (POLISH §2.4)."""
