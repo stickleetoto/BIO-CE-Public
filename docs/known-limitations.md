@@ -68,6 +68,12 @@
   not guess their author from old source fields. An AI author is the tool BIO CE made the connection for; another
   program on this PC that has that connection's settings could write under its name, and the client's own name and
   the model's name are only notes. Changes made after going back to v0.4.4 read "author unknown" too.
+- **A memory marked wrong is asked about only where the AI asks.** Claude Code and Codex get the question when a
+  conversation starts; the Claude desktop app has no session hooks, so it comes only if its AI calls
+  `bio_memory_pending`. Until then the memory stays out of every tool's recall. v0.4.4 does not know the mark: after
+  going back, it recalls the memory again.
+- **A recall can be missed while another program holds BIO CE's files.** A session hook waits a short time and then
+  gives up so the AI tool never waits on BIO CE; the Connections card counts such missed recalls for a week.
 - **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by
   v0.4.4 contains the control file whole, so it can contain the text of candidates still waiting; decide or discard
   them before going back if that matters. Backups made by v0.4.5 contain no candidate.

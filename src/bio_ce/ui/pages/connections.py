@@ -830,7 +830,22 @@ class ConnectionsPage(Page):
             parts.append(t("connections.line.not_automatic"))
         if RECALL not in SUPPORTED.get(host, ()):
             parts.append(t("connections.line.no_recall"))
+        missed = self.missed_recalls(status)
+        if missed:  # D-111 (owner 2026-11-22): recalls a hook gave up because another program held a file
+            parts.append(t("connections.line.missed", count=missed))
         return " · ".join(parts)
+
+    def missed_recalls(self, status: HostStatus | None) -> int:
+        """This connection's recalls given up on a lock in the last 7 days (0 when unknown)."""
+        if status is None or not status.connection_id:
+            return 0
+        from bio_ce import recalls
+
+        paths = getattr(self.app, "paths", None)
+        if paths is None:
+            return 0
+        control = getattr(self.app.connection_manager, "control", None)
+        return recalls.missed_recalls(Path(paths.user_database).parent, control, status.connection_id)
 
     # Capture: finding memory candidates in conversations (design R2 §9.2-§9.3) ---------------------------------
 

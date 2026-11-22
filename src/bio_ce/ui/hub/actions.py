@@ -285,6 +285,66 @@ class HubActions:
 
     # Forget completely (D1, v0.4.4 §7.1) ---------------------------------------------------------------------
 
+    # LLM-only stage 1 (owner 2026-11-22): restore, back to a version, the "wrong" flag --------------------------
+
+    def restore(self, item: HubItem) -> bool:
+        """A deleted memory comes back with the text it had before (a new version; history only grows)."""
+        service = self.app.service
+        if not hasattr(service, "restore_retracted"):
+            return False
+        try:
+            with in_space(self.app, item.space):
+                service.restore_retracted(item.item_id)
+        except Exception as exc:  # noqa: BLE001 - told to the user; nothing changed
+            self.app.notify("error", say(exc) or t("hub.restore.failed"), title=t("hub.restore.failed_title"))
+            return False
+        self.hub.close_drawer(force=True)
+        self.app.data_changed()
+        self.app.notify("success", t("hub.restore.done", title=preview(item.title, 50)), title=t("hub.restore.title"))
+        return True
+
+    def back_to_version(self, item: HubItem, current, target) -> bool:
+        """The memory gets an earlier version's text back as a new version (no text typed by the person)."""
+        service = self.app.service
+        if not hasattr(service, "revert_to"):
+            return False
+        if not self.app.confirm(title=t("hub.version.back_title"), message=t("hub.version.back_message",
+                                number=target.revision_number), confirm_text=t("hub.version.back_button")):
+            return False
+        try:
+            with in_space(self.app, item.space):
+                service.revert_to(current.memory_id, expected_revision_id=current.revision_id,
+                                  target_revision_id=target.revision_id)
+        except Exception as exc:  # noqa: BLE001 - told to the user; nothing changed
+            self.app.notify("error", say(exc) or t("hub.version.back_failed"), title=t("hub.version.back_failed_title"))
+            return False
+        self.app.data_changed()
+        self.app.notify("success", t("hub.version.back_done", number=target.revision_number),
+                        title=t("hub.version.back_title"))
+        return True
+
+    def toggle_wrong(self, item: HubItem) -> bool:
+        """Mark a memory wrong (no connection recalls it; the next conversation's AI asks the user), or take the mark
+        off. The memory's text is not touched."""
+        control = self.control
+        service = self.app.service
+        if control is None or not hasattr(service, "flag_wrong"):
+            return False
+        try:
+            with in_space(self.app, item.space):
+                if service.flag_of(control, item.item_id):
+                    service.clear_flag(control, item.item_id)
+                    message = t("hub.wrong.cleared")
+                else:
+                    service.flag_wrong(control, item.item_id)
+                    message = t("hub.wrong.marked")
+        except Exception as exc:  # noqa: BLE001 - told to the user; nothing changed
+            self.app.notify("error", say(exc) or t("hub.wrong.failed"), title=t("hub.wrong.title"))
+            return False
+        self.app.data_changed()
+        self.app.notify("success", message, title=t("hub.wrong.title"))
+        return True
+
     def forget(self, item: HubItem | None, record) -> bool:
         """Forget completely (v0.4.4 §7.1): erase a memory (current or retracted) with every earlier revision, the
         inbox items kept for it, and the reviews about it. No Undo notice; a confirmation that says so instead.

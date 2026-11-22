@@ -20,8 +20,9 @@ Authors (``kind``):
 - ``capture``: taken from a conversation file by a capture rule (the tool's name stays in the source's ``host``).
 - ``revert``: an undo in the app. ``reverted_to`` is the revision whose text it put back (which keeps its own
   author); ``undo_of`` the revision it undid by retracting the memory that revision made.
-- ``multiple``: a text BIO CE put together from several authors' items (an approved suggestion); ``authors`` lists
-  them. A text that is one item's as it was keeps that item's author, and the other items are listed in ``origin``.
+- ``curation``: "BIO CE (cleanup)", a text BIO CE put together from items (an approved suggestion); the items are
+  listed in ``origin`` with their own authors. A text that is one item's as it was keeps that item's author, and the
+  other items are listed in ``origin``. (dev8 wrote ``multiple`` with an ``authors`` list here; it is still read.)
 - ``unknown``: no author recorded. Every revision written before this change reads so; the old source fields are
   never turned into an author (an old "user-entered" source is not "user (app)", an old ``host`` is not an AI
   author). An item without an author that is moved or approved passes ``unknown`` on.
@@ -43,9 +44,10 @@ USER_APP = "user_app"
 IMPORT = "import"
 CAPTURE = "capture"
 REVERT = "revert"
-MULTIPLE = "multiple"  # owner A2 (2026-11-22): a text BIO CE put together from several authors' items
+CURATION = "curation"  # owner 2026-11-22 (A2 detail): BIO CE ("BIO CE (cleanup)") put the text together
+MULTIPLE = "multiple"  # dev8 only: the earlier word for a text put together; read, no longer written
 UNKNOWN = "unknown"
-KINDS = (AI, USER_APP, IMPORT, CAPTURE, REVERT, MULTIPLE, UNKNOWN)
+KINDS = (AI, USER_APP, IMPORT, CAPTURE, REVERT, CURATION, MULTIPLE, UNKNOWN)
 ORIGIN_LIMIT = 10  # entries kept in an origin list (metadata stays well under its 4,096 characters)
 
 # The AI tools BIO CE connects, by the key it gives the connection (connections.HOSTS), and the words a matching MCP
@@ -101,6 +103,10 @@ def import_author() -> dict[str, Any]:
 
 def capture_author() -> dict[str, Any]:
     return {"kind": CAPTURE}
+
+
+def curation_author() -> dict[str, Any]:
+    return {"kind": CURATION}
 
 
 def revert_author(reverted_to: str | None = None, *, undo_of: str | None = None) -> dict[str, Any]:
@@ -253,7 +259,7 @@ def author_of(record: Any) -> dict[str, Any]:
                 return unknown_author()  # never nested
             authors.append(author_of({AUTHOR: entry}))
         return {"kind": MULTIPLE, "authors": authors}
-    if kind in (USER_APP, IMPORT, CAPTURE, UNKNOWN):
+    if kind in (USER_APP, IMPORT, CAPTURE, CURATION, UNKNOWN):
         return {"kind": kind}
     return unknown_author()
 
@@ -294,9 +300,10 @@ def _clip(value: Any, limit: int) -> str:
 
 
 __all__ = [
-    "AI", "AI_HOSTS", "AUTHOR", "CAPTURE", "CLIENT_WORDS", "HANDLED_BY", "IMPORT", "KINDS", "MULTIPLE", "ORIGIN",
-    "ORIGIN_LIMIT", "REVERT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW", "VIA_SUGGESTION",
-    "ai_author", "author_name", "author_of", "capture_author", "carried", "client_matches", "handled",
+    "AI", "AI_HOSTS", "AUTHOR", "CAPTURE", "CLIENT_WORDS", "CURATION", "HANDLED_BY", "IMPORT", "KINDS", "MULTIPLE",
+    "ORIGIN", "ORIGIN_LIMIT", "REVERT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW",
+    "VIA_SUGGESTION", "ai_author", "author_name", "author_of", "capture_author", "carried", "client_matches",
+    "curation_author", "handled",
     "handled_by_of", "import_author", "multiple_author", "normalized_client_name", "origin_list", "origin_of",
     "revert_author", "same_text", "unknown_author", "user_author", "with_author", "without_authorship",
 ]

@@ -47,9 +47,13 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
   Claude app), you in the app, an import, conversation capture, or an undo (which names the version it put back).
   The memory drawer says "Saved by Codex · changed by you in the app", and History names each version's author.
   A text you rewrote is yours, and the tool that wrote it first stays on record; a suggestion BIO CE put together
-  from several items says "several authors". Every Undo in the app is recorded as an undo. Memories from earlier
+  from several items says "BIO CE (cleanup)", with the items it used kept as its origin. Every Undo in the app is recorded as an undo. Memories from earlier
   versions say the author is unknown; BIO CE doesn't guess. AI tools see the author in `bio_memory_read` and
   `bio_memory_history` (search results name the author only), and may pass their model's name (kept as a note).
+- **Bring back, back to a version, mark wrong.** A deleted memory has "Bring back" (it returns with the text it had,
+  as a new version). Each earlier version in History has "Back to this version". "Mark wrong" keeps the text as it is,
+  stops every AI tool from recalling the memory, and the next conversation's AI asks you what is right (one such
+  question per conversation). New tools for AI tools: `bio_memory_pending`, `bio_memory_resolve_flag`.
 
 ## Changed
 
@@ -59,6 +63,8 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 
 ## Fixed
 
+- Session hooks no longer take the connection file's write lock to read it: with many AI tool sessions at once, a
+  hook could wait 5 seconds and then add nothing. A recall a hook still gives up on is counted on the Connections card.
 - An item an AI tool saved to the inbox and you then kept as a memory was recorded as typed by you; it now keeps
   the AI tool as its author, and you as who moved it.
 - A memory moved to another space no longer leaves its kept inbox item behind when it is deleted or forgotten (V4).

@@ -365,6 +365,58 @@ class SQLiteMemoryStore:
             ).fetchone()
         return _row_to_revision(row, scope)
 
+    def restore_retracted(
+        self,
+        scope: MemoryScope,
+        memory_id: str,
+        *,
+        expected_revision_id: str,
+        target_revision_id: str,
+        source: SourceProvenance,
+    ) -> MemoryRevision:
+        """Bring a retracted memory back (LLM-only stage 1, owner 2026-11-22): a new revision with the title and text
+        of ``target_revision_id``, one of its earlier revisions. Only when the current revision is the retraction
+        ``expected_revision_id``; nothing is rewritten, the history only grows (append-only, schema unchanged)."""
+        memory_id = validate_memory_id(memory_id)
+        expected_revision_id = validate_revision_id(expected_revision_id)
+        target_revision_id = validate_revision_id(target_revision_id)
+        if not isinstance(scope, MemoryScope) or not isinstance(source, SourceProvenance):
+            raise ValidationError("scope and source must use BIO CE model types")
+        recorded = utc_now()
+        with self._write_transaction():
+            current = self._current_row(scope, memory_id)
+            if str(current["revision_id"]) != expected_revision_id:
+                raise RevisionConflictError("expected revision is stale")
+            if current["kind"] != RevisionKind.RETRACTION.value:
+                raise MemoryNotFoundError("memory is not retracted")
+            target = self._connection.execute(
+                "SELECT * FROM revisions WHERE memory_id = ? AND revision_id = ?", (memory_id, target_revision_id)
+            ).fetchone()
+            if target is None or target["kind"] == RevisionKind.RETRACTION.value or target["content"] is None:
+                raise MemoryNotFoundError("that revision is not one this memory can come back to")
+            values = {
+                "memory_id": memory_id,
+                "revision_number": int(current["revision_number"]) + 1,
+                "kind": RevisionKind.REVISION.value,
+                "title": str(target["title"]),
+                "content": str(target["content"]),
+                "source_type": source.source_type,
+                "source_ref": source.source_ref,
+                "source_metadata_json": source.to_json(),
+                "recorded_at": recorded,
+                "valid_from": None,
+                "valid_until": None,
+                "previous_revision_id": expected_revision_id,
+            }
+            revision_id = _revision_id(values)
+            self._insert_revision(values, scope, revision_id)
+            self._connection.execute(
+                "UPDATE memories SET current_revision_id = ?, updated_at = ? WHERE memory_id = ?",
+                (revision_id, recorded, memory_id),
+            )
+            row = self._connection.execute("SELECT * FROM revisions WHERE revision_id = ?", (revision_id,)).fetchone()
+        return _row_to_revision(row, scope)
+
     def read(
         self,
         scope: MemoryScope,

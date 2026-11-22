@@ -131,10 +131,16 @@ class AuthorsRollbackTests(unittest.TestCase):
         moved = service.move_inbox(control, to_undo.memory_id, title=to_undo.title, content=to_undo.content or "",
                                    update=changed)
         reverted = service.undo_move_inbox(control, to_undo.memory_id, moved)
+        # LLM-only stage 1 (owner 2026-11-22): a memory deleted and brought back, and one marked wrong.
+        phone = service.add(title="Phone", content="The phone number was 555-0100.", source_ref="test")
+        service.retract(phone)
+        service.restore_retracted(phone.memory_id)
+        service.flag_wrong(control, legacy.memory_id, note="indent changed")
         service.close()
         control.close()
         return {"legacy": legacy.memory_id, "saved": saved["memory_id"], "review": int(queued["review_id"]),
-                "inbox": for_rc4.memory_id, "changed": changed.revision_id, "reverted": reverted.revision_id}
+                "inbox": for_rc4.memory_id, "changed": changed.revision_id, "reverted": reverted.revision_id,
+                "phone": phone.memory_id}
 
     def test_rollback_to_rc4_and_upgrade_again_keep_texts_sources_authors_and_reverts(self):
         old_src = self.export_tag_src()
@@ -142,8 +148,8 @@ class AuthorsRollbackTests(unittest.TestCase):
         before = rows(self.database)
         authors_before = {revision_id: author_of(json.loads(row[8])) for revision_id, row in before.items()}
         self.assertEqual(authors_before[made["reverted"]], {"kind": "revert", "reverted_to": made["changed"]})
-        plan = {"memories": [made["legacy"], made["saved"]], "edit": made["legacy"], "review": made["review"],
-                "inbox": made["inbox"]}
+        plan = {"memories": [made["legacy"], made["saved"], made["phone"]], "edit": made["legacy"],
+                "review": made["review"], "inbox": made["inbox"]}
         done = subprocess.run([sys.executable, "-c", RC4_SCRIPT, str(old_src), str(self.database), json.dumps(plan)],
                               capture_output=True, text=True, timeout=180, cwd=self.root)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -152,6 +158,8 @@ class AuthorsRollbackTests(unittest.TestCase):
         self.assertTrue(Path(old["module"]).resolve().is_relative_to(old_src.resolve()), old["module"])
         self.assertEqual([entry[0] for entry in old["histories"][made["saved"]]], [1, 2, 3, 4],
                          "rc4 reads every revision written with authors")
+        self.assertEqual(old["histories"][made["phone"]][-1][2], "The phone number was 555-0100.",
+                         "rc4 reads a memory brought back after it was deleted")
 
         # This version again.
         after = rows(self.database)

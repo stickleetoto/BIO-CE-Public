@@ -149,6 +149,12 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("the engine does not support this operation", "svc.ext.unsupported"),
     ("the engine returned an invalid memory", "svc.ext.bad_memory"),
     ("the engine returned an invalid search result", "svc.ext.bad_search"),
+    # control_store.py, storage/sqlite_store.py: D-111 and LLM-only stage 1 (owner 2026-11-22)
+    ("This BIO CE control connection is read-only.", "svc.control.read_only"),
+    ("BIO CE control database does not exist.", "svc.control.missing"),
+    ("BIO CE control database is not at this version yet.", "svc.control.old_version"),
+    ("status must be cleared or kept", "svc.flag.bad_status"),
+    ("that revision is not one this memory can come back to", "svc.restore.bad_revision"),
     # storage/backup.py
     ("The selected database file does not exist.", "svc.backup.missing"),
     ("The selected file is corrupt or has an unsupported BIO CE schema.", "svc.backup.corrupt"),

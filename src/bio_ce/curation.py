@@ -29,8 +29,8 @@ from typing import Any, Iterable
 from bio_ce.authorship import (
     VIA_SUGGESTION,
     author_of,
+    curation_author,
     handled,
-    multiple_author,
     origin_list,
     revert_author,
     same_text,
@@ -620,14 +620,14 @@ def result_authorship(parts: list[Any], title: str, content: str, draft_title: s
 
     - The user changed BIO CE's draft: the user (app); every item is in the origin.
     - The text is one item's as it was (the one that survives): that item's author; the other items are the origin.
-    - BIO CE put the text together from several items: "several authors" (one author when all have the same one);
-      every item is in the origin."""
+    - BIO CE put the text together from items: "BIO CE (cleanup)" (owner 2026-11-22, A2 detail); every item is in
+      the origin with its own author."""
     if (title.strip(), content.strip()) != (" ".join(draft_title.split()), draft_content.strip()):
         return user_author(), origin_list(parts)
     for part in parts:
         if same_text(part, title, content):
             return author_of(part), origin_list([other for other in parts if other is not part])
-    return multiple_author([author_of(part) for part in parts]), origin_list(parts)
+    return curation_author(), origin_list(parts)
 
 
 def _keywords(text: str, limit: int = 8) -> str:

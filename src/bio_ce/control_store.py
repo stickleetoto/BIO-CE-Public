@@ -255,6 +255,26 @@ CREATE TABLE IF NOT EXISTS capture_repeats (
     length INTEGER NOT NULL, PRIMARY KEY (signature, host, session_id)
 );
 """
+# LLM-only stage 1 (owner 2026-11-22): the person's "wrong" flag on a memory, added only (user_version stays 2; an
+# older BIO CE never reads it). A flag is in force while it is open and the memory's current revision is the one
+# flagged: any later revision ends it. ``asked_*``: when and by which connection an AI last asked the user about it.
+_SCHEMA_FLAGS = """
+CREATE TABLE IF NOT EXISTS memory_flags (
+    flag_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    memory_id TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'cleared', 'kept')),
+    created_at TEXT NOT NULL,
+    closed_at TEXT,
+    asked_at TEXT,
+    asked_by TEXT
+);
+CREATE INDEX IF NOT EXISTS memory_flags_open ON memory_flags(status, memory_id);
+"""
+FLAG_NOTE_LIMIT = 300
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
 CAPTURE_SHOWN_KEY = "capture.shown"  # app_settings row: "YYYY-MM-DD:n", candidates come up that day (D6)
@@ -401,11 +421,30 @@ def _now() -> str:
 class ControlStore:
     """Small SQLite store shared by the desktop app, MCP servers, and hooks."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path).expanduser().resolve()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.read_only = read_only
         self._lock = threading.RLock()
         self._held = 0
+        if read_only:
+            # D-111 (owner 2026-11-22): a reader (a session hook) takes no write lock. Every open used to run the
+            # schema statements in a write transaction, so under load a hook waited out busy_timeout behind
+            # another writer and failed. Only a file already at this version is opened so; see for_reading().
+            if not self.path.is_file():
+                raise ControlStoreError("BIO CE control database does not exist.")
+            self._connection = sqlite3.connect(
+                f"file:{quote(self.path.as_posix(), safe='/:')}?mode=ro", uri=True, timeout=5.0,
+                isolation_level=None, check_same_thread=False)
+            self._connection.row_factory = sqlite3.Row
+            self._connection.execute("PRAGMA busy_timeout = 5000")
+            version = int(self._connection.execute("PRAGMA user_version").fetchone()[0])
+            tables = {row[0] for row in self._connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if version != _SCHEMA_VERSION or not {"connection_settings", "memory_flags"} <= tables:
+                self._connection.close()
+                raise ControlStoreError("BIO CE control database is not at this version yet.")
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(
             str(self.path), timeout=5.0, isolation_level=None, check_same_thread=False
         )
@@ -424,6 +463,7 @@ class ControlStore:
         self._connection.executescript(_SCHEMA_V042)
         self._connection.executescript(_SCHEMA_V043)
         self._connection.executescript(_SCHEMA_V045)
+        self._connection.executescript(_SCHEMA_FLAGS)
         with self._write():
             self._connection.execute(
                 "INSERT OR IGNORE INTO spaces (space_id, kind, project, display_name, created_at) "
@@ -484,6 +524,15 @@ class ControlStore:
             row = self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         return row is not None and int(row[0]) == 0
 
+    @classmethod
+    def for_reading(cls, path: str | Path) -> "ControlStore":
+        """A reader's connection (D-111): read-only when the file is at this version; otherwise (an older file right
+        after an upgrade, before the app or a server opened it) the usual open, which brings it up to date."""
+        try:
+            return cls(path, read_only=True)
+        except (ControlStoreError, sqlite3.Error):
+            return cls(path)
+
     def __enter__(self) -> "ControlStore":
         return self
 
@@ -508,6 +557,8 @@ class ControlStore:
 
     @contextmanager
     def _write(self) -> Iterator[None]:
+        if getattr(self, "read_only", False):
+            raise ControlStoreError("This BIO CE control connection is read-only.")
         with self._lock:
             if getattr(self, "_held", 0):
                 yield  # part of an outer held_write(): it commits or rolls back
@@ -1427,6 +1478,45 @@ class ControlStore:
             ).fetchall()
         return tuple({**dict(row), "memory_ids": json.loads(row["memory_ids_json"])} for row in rows)
 
+    # The "wrong" flag (LLM-only stage 1) ------------------------------------------------------------------------
+
+    def flag_wrong(self, memory_id: str, revision_id: str, *, project: str, namespace: str, note: str = "") -> int:
+        """The person marks the memory's current revision wrong (its text is not touched). An open flag on the same
+        memory is replaced; returns the flag's id."""
+        note = " ".join(str(note or "").split())[:FLAG_NOTE_LIMIT]
+        now = _now()
+        with self._write():
+            self._connection.execute(
+                "UPDATE memory_flags SET status = 'cleared', closed_at = ? WHERE memory_id = ? AND status = 'open'",
+                (now, memory_id))
+            cursor = self._connection.execute(
+                "INSERT INTO memory_flags (memory_id, revision_id, project, namespace, note, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)", (memory_id, revision_id, project, namespace, note, now))
+            return int(cursor.lastrowid)
+
+    def close_flag(self, memory_id: str, status: str) -> bool:
+        """``cleared`` (the person took the flag off) or ``kept`` (an AI recorded that the user said the memory is
+        right). The note's text goes; the row stays as the record. False when no flag was open."""
+        if status not in ("cleared", "kept"):
+            raise ValueError("status must be cleared or kept")
+        with self._write():
+            return bool(self._connection.execute(
+                "UPDATE memory_flags SET status = ?, closed_at = ?, note = '' WHERE memory_id = ? AND status = 'open'",
+                (status, _now(), memory_id)).rowcount)
+
+    def open_flags(self) -> tuple[dict[str, Any], ...]:
+        """Open flags, oldest first. Whether one is still in force (its revision still the current one) is for the
+        caller to check against the memories file."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM memory_flags WHERE status = 'open' ORDER BY created_at, flag_id").fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def mark_flag_asked(self, flag_id: int, connection_id: str | None) -> None:
+        with self._write():
+            self._connection.execute("UPDATE memory_flags SET asked_at = ?, asked_by = ? WHERE flag_id = ?",
+                                     (_now(), connection_id, int(flag_id)))
+
     def forget_memories(self, memory_ids: list[str] | tuple[str, ...]) -> None:
         """Drop every text this file keeps about discarded inbox items (and forgotten memories): audit titles and
         details, usage rows, suggestion drafts.
@@ -1442,6 +1532,8 @@ class ControlStore:
                 f"UPDATE audit_log SET title = NULL, detail_json = '{{\"discarded\": true}}' "
                 f"WHERE memory_id IN ({marks})", ids)
             self._connection.execute(f"DELETE FROM inbox_usage WHERE memory_id IN ({marks})", ids)
+            # A "wrong" flag's note may quote the memory (LLM-only stage 1): it goes with the memory.
+            self._connection.execute(f"DELETE FROM memory_flags WHERE memory_id IN ({marks})", ids)
             # A suggestion's draft repeats its items' text (found 2026-11-16: it outlived a discard). An undo needs
             # only the ids, so the text goes; the row stays as the record of what was decided.
             for memory_id in ids:

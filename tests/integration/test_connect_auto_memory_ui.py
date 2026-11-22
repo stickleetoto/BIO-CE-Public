@@ -109,6 +109,21 @@ class ConnectSetupUiTests(_ScreenCase):
         self.assertIs(card.primary, card.disconnect_button)
         self.assertFalse(card.access.winfo_viewable(), "Auto memory, saving and the rest are under Advanced")
 
+    def test_a_card_counts_recalls_missed_while_files_were_busy(self):
+        """D-111 (owner 2026-11-22): a recall a hook gave up on (another program held the files) is counted on its
+        card for a week; none, no words."""
+        from bio_ce import recalls
+
+        self.connections.control.set_mode(self.connections.grant.connection_id, "auto_memory")
+        self.show()
+        self.assertNotIn("놓침", self.page.cards["codex"].status_line.cget("text"))
+        for _ in range(2):
+            recalls.note_hook(self.app.paths.user_database.parent, connection_id=self.connections.grant.connection_id,
+                              event="user-prompt", session_id="s1", items=0, missed="locked")
+        self.page.refresh()
+        self.root.update()
+        self.assertIn("회상 2번 놓침(7일)", self.page.cards["codex"].status_line.cget("text"))
+
     def test_an_earlier_connection_keeps_its_settings_until_switched(self):
         self.show()
         self.assertEqual(self.connections.grant.mode, "read_only", "never changed for the user")

@@ -21,7 +21,7 @@ def _key(author: Mapping[str, Any]) -> str:
     if kind == AI:
         host = author.get("host")
         return host if host in AI_HOSTS else "ai"
-    return kind if kind in ("user_app", "import", "capture", "revert", "multiple") else "unknown"
+    return kind if kind in ("user_app", "import", "capture", "revert", "curation", "multiple") else "unknown"
 
 
 def who(author: Mapping[str, Any]) -> str:

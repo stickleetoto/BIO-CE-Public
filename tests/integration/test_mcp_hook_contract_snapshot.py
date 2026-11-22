@@ -63,8 +63,10 @@ class ContractSnapshotTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_mcp_tool_names_are_unchanged(self):
+        # LLM-only stage 1 (owner 2026-11-22, a contract change): two tools added after the earlier six.
         self.assertEqual(TOOL_NAMES, ("bio_memory_search", "bio_memory_read", "bio_memory_history",
-                                      "bio_memory_create", "bio_memory_update", "bio_memory_retract"))
+                                      "bio_memory_create", "bio_memory_update", "bio_memory_retract",
+                                      "bio_memory_pending", "bio_memory_resolve_flag"))
 
     def test_read_and_history_fields_are_pinned(self):
         payload = _revision_dict(self.revision)

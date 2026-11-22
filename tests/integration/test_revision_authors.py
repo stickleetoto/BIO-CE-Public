@@ -258,23 +258,28 @@ class SuggestionResultTests(unittest.TestCase):
         self.assertEqual([entry["memory_id"] for entry in origin["from"]], [first.memory_id])
         self.assertEqual(author_of(origin["from"][0]), self.CODEX)
 
-    def test_a_text_put_together_from_several_is_several_authors(self):
+    def test_a_text_put_together_by_bio_ce_is_written_by_bio_ce_cleanup(self):
+        """Owner 2026-11-22 (A2 detail, replaces "several authors"): BIO CE is the author of a text it put together;
+        every item it used is in the origin, with its own author."""
         from bio_ce.curation import result_authorship
         parts = [self.part(1, "The user deploys on Fridays.", self.CODEX),
                  self.part(2, "Never on Mondays.", self.CLAUDE), self.part(3, "Release notes go out first.", None)]
         author, origin = result_authorship(parts, "Deploys", "The user deploys on Fridays. Never on Mondays. "
                                            "Release notes go out first.", "Deploys",
                                            "The user deploys on Fridays. Never on Mondays. Release notes go out first.")
-        self.assertEqual(author, {"kind": "multiple", "authors": [self.CODEX, self.CLAUDE, {"kind": UNKNOWN}]})
-        self.assertNotEqual(author_of({"author": author}), {"kind": UNKNOWN})
-        self.assertEqual(len(origin["from"]), 3)
+        self.assertEqual(author, {"kind": "curation"})
+        self.assertEqual([author_of(entry) for entry in origin["from"]], [self.CODEX, self.CLAUDE, {"kind": UNKNOWN}])
 
-    def test_a_text_put_together_from_one_authors_items_keeps_that_author(self):
+    def test_a_text_put_together_from_one_authors_items_is_still_bio_ces(self):
         from bio_ce.curation import result_authorship
         parts = [self.part(1, "The user deploys on Fridays.", self.CODEX), self.part(2, "Never on Mondays.", self.CODEX)]
         author, _origin = result_authorship(parts, "Deploys", "The user deploys on Fridays. Never on Mondays.",
                                             "Deploys", "The user deploys on Fridays. Never on Mondays.")
-        self.assertEqual(author, self.CODEX)
+        self.assertEqual(author, {"kind": "curation"})
+
+    def test_a_several_authors_value_from_dev8_still_reads(self):
+        value = {"kind": "multiple", "authors": [self.CODEX, self.CLAUDE]}
+        self.assertEqual(author_of({"author": value}), value)
 
     def test_a_draft_the_user_rewrote_is_theirs_with_every_item_in_the_origin(self):
         from bio_ce.curation import result_authorship

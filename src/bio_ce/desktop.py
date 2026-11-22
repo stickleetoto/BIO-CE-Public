@@ -369,6 +369,35 @@ class DesktopMemoryService:
         return self._store.revise(self.scope, memory_id, expected_revision_id=expected_revision_id,
                                   title=target.title, content=target.content, source=source)
 
+    def restore_retracted(self, memory_id: str) -> MemoryRevision:
+        """Bring a deleted memory back (LLM-only stage 1): a new revision with the text it had right before it was
+        deleted; the author is an undo naming that revision. Raises MemoryNotFoundError unless it is deleted."""
+        history = self._store.retracted_history(self.scope, memory_id)
+        target = next((revision for revision in reversed(history[:-1]) if revision.content is not None), None)
+        if target is None:
+            raise MemoryNotFoundError("memory is unavailable in the requested scope")
+        source = with_author(SourceProvenance("user-undo", "bio-ce-desktop", {"undo_of": history[-1].revision_id}),
+                             revert_author(target.revision_id))
+        return self._store.restore_retracted(self.scope, memory_id, expected_revision_id=history[-1].revision_id,
+                                             target_revision_id=target.revision_id, source=source)
+
+    def flag_wrong(self, control: ControlStore, memory_id: str, *, note: str = "") -> int:
+        """The person marks a memory wrong (LLM-only stage 1). Its text is not touched; no connection recalls it until
+        a new revision or the flag is cleared."""
+        current = self._store.read(self.scope, memory_id)
+        return control.flag_wrong(memory_id, current.revision_id, project=self.scope.project,
+                                  namespace=self.scope.namespace, note=note)
+
+    def clear_flag(self, control: ControlStore, memory_id: str) -> bool:
+        return control.close_flag(memory_id, "cleared")
+
+    def flag_of(self, control: ControlStore, memory_id: str) -> dict | None:
+        """The flag in force on this memory, or None."""
+        from bio_ce.flags import in_force
+
+        flags = [flag for flag in control.open_flags() if flag["memory_id"] == memory_id]
+        return in_force(control, self._store, flags).get(memory_id) if flags else None
+
     def undo_by_retracting(self, memory_id: str, *, expected_revision_id: str) -> MemoryRevision:
         """An undo that retracts the memory a step made (owner A3: the Undo after approving a new memory); the
         author is a revert naming the revision it undid. For a memory an approval made: it keeps no inbox items, so

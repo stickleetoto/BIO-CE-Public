@@ -23,7 +23,7 @@ connected before keeps its settings until **Switch to automatic**. It can be tur
 | `bio_memory_create` / `bio_memory_update` input | As above | New optional `model` (up to 128 characters): the model's own name, kept as a note. Calls without it work as before |
 | `bio_memory_read` output | The revision's fields | Added: `author` (this revision) and `created_by` (the first revision). Every earlier field stays |
 | `bio_memory_history` output | Each revision's fields | Added: `author` on each revision |
-| `bio_memory_search` output | The revision's fields | Added: `author`, the author's name only (`codex`, `claude`, `claude_desktop`, `user_app`, `import`, `capture`, `revert`, `multiple`, `unknown`). Each result's `source.metadata` leaves out `author`, `handled_by`, and `origin`: clientInfo, the model's name, and the rest are in read and history only |
+| `bio_memory_search` output | The revision's fields | Added: `author`, the author's name only (`codex`, `claude`, `claude_desktop`, `user_app`, `import`, `capture`, `revert`, `curation`, `unknown`). Each result's `source.metadata` leaves out `author`, `handled_by`, and `origin`: clientInfo, the model's name, and the rest are in read and history only |
 
 ### Revision authors (v0.4.5)
 
@@ -37,14 +37,14 @@ the source fields earlier versions wrote (nothing in the schema changes; v0.4.4 
 | `import` | Read from an export file; the file's origin stays in `import_source` |
 | `capture` | Found in a conversation file by a capture rule; the tool stays in `host` |
 | `revert` | An undo in the app: `reverted_to` names the revision whose text it put back (which keeps its own author), `undo_of` the revision it undid by retracting the memory that revision made |
-| `multiple` | A text BIO CE put together from several authors' items (an approved suggestion); `authors` lists them |
+| `curation` | "BIO CE (cleanup)": a text BIO CE put together from items (an approved suggestion); the items are in `origin.from` with their own authors. (dev8 wrote `multiple` with an `authors` list; still read) |
 | `unknown` | No author recorded: every revision written before this version, and an item without an author that is moved or approved |
 
 - A text that goes through the inbox, the review queue, a suggestion, or a capture card keeps its author; who moved
   or approved it is `handled_by`, and where it came from is `origin` (with that item's own `author`). A text the
   user rewrote on the way is `user_app`, and the one who wrote it before stays in `origin`.
 - An approved suggestion: the text that survives keeps its author and the other items are listed in `origin.from`;
-  only a text BIO CE put together is `multiple` (one author when all the items have the same one).
+  a text BIO CE put together is `curation`.
 - Old revisions are never rewritten. An old `user-entered` source is not turned into `user_app`, and an old `host`
   is not turned into an AI author: both read as `unknown`.
 - clientInfo is compared with the connection's tool without case, spaces, hyphens, underscores, or other punctuation
@@ -104,6 +104,17 @@ flowchart LR
 | `bio_memory_create` | Auto memory | `title`, `content`, `category`, `confidence`, `evidence`, `reason`; optional `model` (v0.4.5) |
 | `bio_memory_update` | Auto memory | Revision-checked (`expected_revision_id`); `change_type` = `correction`, `refinement`, or `conflict`; optional `model` (v0.4.5) |
 | `bio_memory_retract` | Auto memory | Only files a request for the user; retraction is still not secure erasure |
+| `bio_memory_pending` | Read only or Auto memory | v0.4.5: at most one item per conversation (the current `topic` first): a memory the user marked wrong, to ask the user about once |
+| `bio_memory_resolve_flag` | Auto memory | v0.4.5: `outcome` `kept` records that the user said a memory marked wrong is right after all; a fix goes through `bio_memory_update` (a new revision ends the mark by itself) |
+
+### The "wrong" mark (v0.4.5)
+
+The user can mark a memory wrong in the app. Its text is not touched. From that moment no connection recalls it:
+search and the session hooks leave it out; `bio_memory_read` still returns it, with `flags: ["wrong"]` and the
+user's note. The next conversation's AI is given one question about it (`bio_memory_pending`, or the session-start
+hook for Claude Code and Codex) and fixes it with `bio_memory_update`. Any new revision ends the mark; so do the user
+taking it off and `bio_memory_resolve_flag` with `kept`. At most one such question per conversation. The Claude
+desktop app has no hooks: the question comes only when its AI calls `bio_memory_pending`.
 
 Categories: `preference`, `decision`, `project_goal`, `work_context`, `correction`, `recurring_fact`.
 Evidence: `user_stated`, `user_confirmed`, `inferred`, `external_content`, `tool_output`.

@@ -39,6 +39,7 @@ from pydantic import Field
 
 from bio_ce import display_version
 from bio_ce.authorship import author_name, author_of, without_authorship
+from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration
@@ -98,6 +99,8 @@ TOOL_NAMES = (
     "bio_memory_create",
     "bio_memory_update",
     "bio_memory_retract",
+    "bio_memory_pending",  # LLM-only stage 1 (owner 2026-11-22)
+    "bio_memory_resolve_flag",
 )
 _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
@@ -372,6 +375,8 @@ def create_mcp_server(
             "call; if you pass them they must match exactly. Search before answering questions that may "
             "depend on the user's earlier preferences, decisions, or project context. "
             f"{mode_note} Writes work only when the user turned on Auto memory for this host.{saving_note}{spaces_note}"
+            " At the start of a conversation, call bio_memory_pending once: it may give one memory the user marked "
+            "wrong, to ask the user about once."
             f"\n\n{POLICY_TEXT}"
         ),
     )
@@ -452,11 +457,16 @@ def create_mcp_server(
         """Search the user's current memories by keywords. Use before creating a memory to avoid duplicates.
 
         Each result names its author ("codex", "claude", "claude_desktop", "user_app", "import", "capture", "revert",
-        "multiple", or "unknown"); bio_memory_read and bio_memory_history give the details."""
+        "curation" for a text BIO CE put together, or "unknown"); bio_memory_read and bio_memory_history give the
+        details."""
         called("bio_memory_search")
         resolution = guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
-        hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit))
+        # LLM-only stage 1: a memory the person marked wrong is recalled by no connection until it is fixed.
+        flagged = flagged_ids(access.control, store)
+        hits = guarded_read("bio_memory_search", lambda: store.search(target, query,
+                                                                      limit=min(50, limit + len(flagged))))
+        hits = [hit for hit in hits if hit.memory_id not in flagged][:limit]
         mark = {"personal": True} if resolution.space.is_personal else {}
         results = [{**_search_hit_dict(hit), "stage": "curated", **mark} for hit in hits]
         if include_inbox and resolution.space.space_id != "bound" and len(results) < limit:
@@ -497,8 +507,10 @@ def create_mcp_server(
             first = history[0] if history else revision
         if stage == "inbox":
             touch([memory_id])
+        flag = _flag_in_force(access.control, store, memory_id) if revision_id is None else None
+        flagged = {"flags": ["wrong"], "flag_note": str(flag.get("note") or "")} if flag else {"flags": []}
         return {**_revision_dict(revision), **_space_fields(resolution, access), **_stage(stage, access),
-                "author": author_of(revision), "created_by": author_of(first)}
+                "author": author_of(revision), "created_by": author_of(first), **flagged}
 
     @server.tool()
     def bio_memory_history(
@@ -594,6 +606,71 @@ def create_mcp_server(
         return guarded_write("bio_memory_retract", lambda writer: writer.request_retract(
             memory_id=memory_id, expected_revision_id=expected_revision_id, reason=reason,
         ), space=space, project=project, namespace=namespace)
+
+    asked: list[int] = []  # this server's one question (one server is about one conversation)
+
+    @server.tool()
+    def bio_memory_pending(
+        topic: Annotated[str | None, Field(max_length=2000, description=(
+            "Optional. What the conversation is about now (a few words or the user's message), so the most "
+            "related question comes first."))] = None,
+        project: OptionalProject = None,
+        namespace: OptionalNamespace = None,
+    ) -> dict[str, Any]:
+        """Something BIO CE needs the user's answer to (LLM-only stage 1): for now, a memory the user marked wrong.
+
+        Call once at the start of a conversation. At most one item comes back per conversation; ask the user about
+        it once, when it fits the conversation, then fix the memory with bio_memory_update or, if the user says it is
+        right after all, call bio_memory_resolve_flag with outcome 'kept'. A flagged memory is left out of search.
+        """
+        def find() -> dict[str, Any]:
+            access.require_read()
+            _require_exact_scope(scope, project, namespace)  # the bound scope only, as every tool
+            control_store = access.control
+            if asked or control_store is None:
+                return {"items": [], "asked_already": bool(asked)}
+            found = in_force(control_store, store)
+            chosen = pick(found, topic or "")
+            if chosen is None:
+                return {"items": []}
+            asked.append(int(chosen["flag_id"]))
+            try:
+                control_store.mark_flag_asked(int(chosen["flag_id"]), connection_id)
+            except (ControlStoreError, sqlite3.Error):
+                pass  # the question still goes out; only the note of it is missing
+            return {"items": [flag_item(chosen)], "rule": "Ask at most one BIO CE question per conversation."}
+        return guarded_read("bio_memory_pending", find)
+
+    @server.tool()
+    def bio_memory_resolve_flag(
+        memory_id: str,
+        outcome: Annotated[str, Field(description="'kept': the user said the memory is right as it is")],
+        project: OptionalProject = None,
+        namespace: OptionalNamespace = None,
+    ) -> dict[str, Any]:
+        """Record that the user, asked about a memory they marked wrong, said it is right after all (Auto memory
+        mode only). To change the memory instead, use bio_memory_update: a new revision ends the flag by itself."""
+        with request_activity():
+            control_store = access.control
+            if control_store is None:
+                raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
+            if outcome != "kept":
+                raise ToolError("The request is invalid: outcome must be 'kept'.")
+            _require_exact_scope(scope, project, namespace)
+            try:
+                grant = control_store.grant(connection_id)
+                if not grant.can_write:
+                    raise ToolError("Auto memory is off for this connection. The user can turn it on in BIO CE → "
+                                    "Connections.")
+                if memory_id not in in_force(control_store, store):
+                    return {"status": "no_flag", "memory_id": memory_id}
+                control_store.close_flag(memory_id, "kept")
+                control_store.record(host=grant.host, connection_id=connection_id, action="flag", outcome="kept",
+                                     memory_id=memory_id)
+            except (ControlStoreError, sqlite3.Error, AccessDenied):
+                _logger.error("bio_memory_resolve_flag storage error")
+                raise ToolError("Memory storage is unavailable; nothing was changed.") from None
+            return {"status": "kept", "memory_id": memory_id}
 
     def close() -> None:
         connections.close()
@@ -697,6 +774,17 @@ def _readable(access: "_Access") -> bool:
         return control.grant(access.connection_id).can_read
     except (ControlStoreError, sqlite3.Error):
         return False
+
+
+def _flag_in_force(control: ControlStore | None, store, memory_id: str) -> dict[str, Any] | None:
+    """The person's "wrong" flag on this memory, while in force (LLM-only stage 1); None otherwise or on any error."""
+    if control is None:
+        return None
+    try:
+        flags = [flag for flag in control.open_flags() if flag["memory_id"] == memory_id]
+        return in_force(control, store, flags).get(memory_id) if flags else None
+    except Exception:  # noqa: BLE001 - a read never fails because of the flag
+        return None
 
 
 def _client_info(ctx: Context | None) -> dict[str, Any] | None:

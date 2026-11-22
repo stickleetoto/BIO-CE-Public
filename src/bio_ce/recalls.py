@@ -27,7 +27,7 @@ files it summed; today's are left for the next day, so each day is summed once, 
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import hashlib
 import json
 import os
@@ -37,6 +37,8 @@ import time
 from bio_ce.server_registry import COUNTED_TOOLS, ended_records, running
 
 HOOKS_FOLDER = ("runtime", "hooks")
+RECALL_EVENTS = ("session-start", "user-prompt")  # the hooks that recall (host_hooks.HOOK_EVENTS)
+MISSED_PREFIX = "recall.missed."  # + connection id: recalls given up on a lock that day (D-111)
 LOCK_WAIT = 0.5  # seconds a hook waits for another hook's line; then its line is left out
 KEYS = ("sessions", "mcp_calls", "hook_items")
 
@@ -53,17 +55,20 @@ def session_hash(session_id: str) -> str:
 
 
 def note_hook(data_folder: str | Path, *, connection_id: str, event: str, session_id: str, items: int,
-              now: datetime | None = None) -> bool:
+              now: datetime | None = None, missed: str | None = None) -> bool:
     """Append one line for one hook call; False when it could not be written. Never raises, and never makes the
-    data folder: only ``runtime/hooks`` inside an existing one."""
+    data folder: only ``runtime/hooks`` inside an existing one. ``missed`` (D-111): the hook gave up ("locked":
+    another program held a file; "error") and added nothing."""
     try:
         data = Path(data_folder)
         if not data.is_dir():
             return False
         moment = (now or datetime.now()).astimezone()
-        line = json.dumps({"at": moment.astimezone().isoformat(timespec="seconds"), "connection_id": connection_id,
-                           "event": event, "session_hash": session_hash(session_id), "items": int(items)},
-                          sort_keys=True) + "\n"
+        record = {"at": moment.astimezone().isoformat(timespec="seconds"), "connection_id": connection_id,
+                  "event": event, "session_hash": session_hash(session_id), "items": int(items)}
+        if missed:
+            record["missed"] = str(missed)[:16]
+        line = json.dumps(record, sort_keys=True) + "\n"
         folder = hooks_folder(data)
         folder.mkdir(parents=True, exist_ok=True)
         from bio_ce.host_hooks import _extract_lock  # the hooks' one-byte lock (several hooks may run at once)
@@ -94,6 +99,7 @@ def collect(data_folder: str | Path, control, *, today: date | None = None) -> d
     running(data)  # records of servers found gone move to ``ended`` with their counts
     sessions: dict[tuple[date, str], set[str]] = defaultdict(set)
     servers: dict[tuple[date, str], int] = defaultdict(int)
+    missed: dict[tuple[date, str], int] = defaultdict(int)
     days: dict[date, dict[str, int]] = defaultdict(lambda: {key: 0 for key in KEYS})
     summed: list[Path] = []
     hooks = hooks_folder(data)
@@ -115,6 +121,10 @@ def collect(data_folder: str | Path, control, *, today: date | None = None) -> d
                 connection = str(line["connection_id"])
                 session = str(line.get("session_hash") or "")
             except (ValueError, KeyError, TypeError):
+                continue
+            if line.get("missed"):  # D-111: a hook that gave up; kept per connection, not a recall
+                if line.get("missed") == "locked" and line.get("event") in RECALL_EVENTS:
+                    missed[(day, connection)] += 1
                 continue
             days[day]["hook_items"] += max(0, items)
             if session:
@@ -141,9 +151,44 @@ def collect(data_folder: str | Path, control, *, today: date | None = None) -> d
             if values[key]:
                 control.bump_metric(f"recall.{key}", values[key], day=day.isoformat())
                 totals[key] += values[key]
+    for (day, connection), count in sorted(missed.items()):
+        control.bump_metric(f"{MISSED_PREFIX}{connection}", count, day=day.isoformat())
     for path in summed:
         _remove(path)
     return totals
+
+
+def missed_recalls(data_folder: str | Path, control, connection_id: str, *, days: int = 7,
+                   today: date | None = None) -> int:
+    """Recalls this connection's hooks gave up on a lock in the last ``days`` days, today included (D-111): the
+    daily sums (``control`` may be None: today's lines only) and the lines not summed yet. Never raises."""
+    today = today or datetime.now().astimezone().date()
+    since = today - timedelta(days=days - 1)
+    total = 0
+    try:
+        if control is not None:
+            key = f"{MISSED_PREFIX}{connection_id}"[:120]
+            total += sum(value for day, name, value in control.metrics(since.isoformat())
+                         if name == key and day <= today.isoformat())
+        folder = hooks_folder(data_folder)
+        for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else ():
+            try:
+                day = date.fromisoformat(path.stem)
+            except ValueError:
+                continue
+            if not since <= day <= today:
+                continue
+            for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    line = json.loads(raw)
+                except ValueError:
+                    continue
+                if line.get("missed") == "locked" and line.get("event") in RECALL_EVENTS and \
+                        line.get("connection_id") == connection_id:
+                    total += 1
+    except Exception:  # noqa: BLE001 - a count never breaks the screen
+        return total
+    return total
 
 
 def _remove(path: Path) -> None:
@@ -162,4 +207,5 @@ def _remove(path: Path) -> None:
             time.sleep(0.02)
 
 
-__all__ = ["HOOKS_FOLDER", "KEYS", "collect", "hooks_folder", "note_hook", "session_hash"]
+__all__ = ["HOOKS_FOLDER", "KEYS", "MISSED_PREFIX", "RECALL_EVENTS", "collect", "hooks_folder", "missed_recalls",
+           "note_hook", "session_hash"]

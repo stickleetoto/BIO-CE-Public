@@ -15,7 +15,7 @@ from bio_ce.core.models import MemoryNotFoundError
 from bio_ce.engine.contract import MemoryView
 from bio_ce.ui import authors as author_words
 from bio_ce.ui.format import body_without_title, format_timestamp, middle_ellipsis, preview, revision_kind_label
-from bio_ce.ui.hub.common import READING_WIDTH, AutoText, in_space, space_label, when
+from bio_ce.ui.hub.common import READING_WIDTH, AutoText, control_of, in_space, space_label, when
 from bio_ce.ui.hub.data import INBOX, MEMORIES, RETRACTED, HubItem
 from bio_ce.ui.hub.editor import DrawerEditor
 from bio_ce.ui.hub.filters import source_text
@@ -120,6 +120,16 @@ class Drawer(tk.Frame):
                                                         variant="danger_subtle",
                                                         command=lambda: self.item is not None
                                                         and hub.forget_item(self.item)))
+        # LLM-only stage 1 (owner 2026-11-22): bring a deleted memory back; mark a memory wrong (or take it off).
+        self.restore_button = self.action_row.add(Button(self.action_row, theme, t("hub.restore.button"),
+                                                         variant="primary", command=lambda: self.item is not None
+                                                         and hub.do.restore(self.item),
+                                                         tooltip=t("hub.restore.tip")))
+        self.wrong_button = self.action_row.add(Button(self.action_row, theme, t("hub.wrong.mark"),
+                                                       variant="subtle", command=lambda: self.item is not None
+                                                       and hub.do.toggle_wrong(self.item),
+                                                       tooltip=t("hub.wrong.tip")))
+        self.flagged = False
         self.app.gate(self.forget_action, "retract")
         self.app.gate(self.edit_button, "edit")
         self.app.gate(self.move_button, "edit")
@@ -210,7 +220,8 @@ class Drawer(tk.Frame):
     def _show_actions(self, keys: set[str]) -> None:
         buttons = {"edit": self.edit_button, "to_memories": self.to_memories_button, "move": self.move_button,
                    "history": self.history_button, "delete": self.delete_button, "undo_merge": self.undo_merge_button,
-                   "forget": self.forget_action, "copy": self.copy_button}
+                   "forget": self.forget_action, "copy": self.copy_button, "restore": self.restore_button,
+                   "wrong": self.wrong_button}
         for key, button in buttons.items():
             self.action_row.set_visible(button, key in keys)
 
@@ -238,7 +249,8 @@ class Drawer(tk.Frame):
         self.mode, self.item, self.record, self.revisions = MEMORIES, item, record, ()
         self._merge_proposal = None
         # History has its own row below (and Ctrl+H, right-click); it is no longer a button here too (§3.2).
-        self._show_actions({"edit", "move", "copy", "delete"})
+        wrong = {"wrong"} if hasattr(self.app.service, "flag_wrong") else set()
+        self._show_actions({"edit", "move", "copy", "delete"} | wrong)
         self.delete_button.set_text(t("hub.card.delete"))
         self.delete_button.set_enabled(self.app.allowed("retract").enabled)
         self.title_label.set_text(record.title)
@@ -279,8 +291,20 @@ class Drawer(tk.Frame):
                     self.authors = tuple(reader(item.item_id))
             except Exception:  # noqa: BLE001 - the drawer shows the memory without the line
                 self.authors = ()
-        if self.authors:
-            self.author_label.set_text(author_words.summary([author for _id, _number, author in self.authors]))
+        self.flagged = False
+        control = control_of(self.app)
+        if control is not None and hasattr(self.app.service, "flag_of"):
+            try:
+                with in_space(self.app, item.space):
+                    self.flagged = bool(self.app.service.flag_of(control, item.item_id))
+            except Exception:  # noqa: BLE001 - the drawer shows the memory without the mark
+                self.flagged = False
+        self.wrong_button.set_text(t("hub.wrong.unmark" if self.flagged else "hub.wrong.mark"))
+        parts = [author_words.summary([author for _id, _number, author in self.authors])] if self.authors else []
+        if self.flagged:
+            parts.append(t("hub.wrong.flagged"))
+        if parts:
+            self.author_label.set_text(" · ".join(parts))
             self.author_label.pack(fill="x", pady=(self.theme.px(SPACE_XXS), 0), after=self.meta_label)
         else:
             self.author_label.pack_forget()
@@ -343,7 +367,8 @@ class Drawer(tk.Frame):
         """A retracted memory: what it said last and when it was retracted; it can only be forgotten completely."""
         self.mode, self.item, self.record, self.revisions = RETRACTED, item, item.record.last, ()
         self._merge_proposal = None
-        self._show_actions({"forget"})
+        restore = {"restore"} if hasattr(self.app.service, "restore_retracted") else set()
+        self._show_actions({"forget"} | restore)
         self.title_label.set_text(item.title)
         self.meta_label.set_text(" · ".join((space_label(item.space),
                                              t("hub.retracted.when", when=format_timestamp(item.when)))))
@@ -413,6 +438,11 @@ class Drawer(tk.Frame):
             if revision.revision_id in numbers:  # work A-6: who wrote this revision, on its own line (it wraps)
                 WrapLabel(row, author_words.revision_text(numbers[revision.revision_id][1], numbers),
                           font=theme.font("caption"), foreground=c.text_muted).pack(fill="x")
+            if index > 0 and revision.content is not None and hasattr(self.app.service, "revert_to"):
+                # LLM-only stage 1: an earlier version's text back as a new version (nothing typed by the person)
+                Button(row, theme, t("hub.version.back_link"), variant="link",
+                       command=lambda target=revision: self.item is not None and self.record is not None
+                       and self.hub.do.back_to_version(self.item, self.record, target)).pack(anchor="w")
             WrapLabel(row, preview(f"{revision.title} — {revision.content or ''}", 240), font=theme.font("caption"),
                       foreground=c.text_secondary).pack(fill="x")
         buttons = FlowFrame(self.history.body, gap=theme.px(SPACE_S), background=c.surface)
