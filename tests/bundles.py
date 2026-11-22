@@ -59,6 +59,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # rewritten, and a rollback to rc4 and back keeps every revision byte for byte
     "tests/integration/test_revision_authors.py": ("rows_stay", "never_rewritten"),
     "tests/integration/test_authors_rc4_roundtrip.py": None,
+    # D-114 c (owner 2026-11-22): leftover -wal/-shm beside a live database; D-127 is an expected failure
+    "tests/integration/test_stale_sidecars.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     "tests/integration/test_stabilization_paths_and_reviews.py": ("backup_and_restore",),

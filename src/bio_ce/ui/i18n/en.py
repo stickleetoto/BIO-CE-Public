@@ -1762,7 +1762,7 @@ STRINGS: dict[str, object] = {
     "svc.control.read_only": "This BIO CE control connection is read-only.",
     "svc.control.missing": "BIO CE control database does not exist.",
     "svc.control.old_version": "BIO CE control database is not at this version yet.",
-    "svc.flag.bad_status": "status must be cleared or kept",
+    "svc.flag.bad_status": "status must be cleared, kept, fixed, or retracted",
     "svc.restore.bad_revision": "that revision is not one this memory can come back to",
     "svc.backup.same_as_active": "The backup destination must differ from the active database.",
     "svc.backup.exists": "The backup destination already exists; choose a new filename.",

@@ -35,6 +35,8 @@ import threading
 from typing import Any, Iterator, Mapping
 from urllib.parse import quote
 
+from bio_ce.db_diagnostics import watched
+
 from bio_ce.spaces import (
     GENERAL_SPACE_ID,
     PERSONAL_SPACE,
@@ -255,9 +257,12 @@ CREATE TABLE IF NOT EXISTS capture_repeats (
     length INTEGER NOT NULL, PRIMARY KEY (signature, host, session_id)
 );
 """
-# LLM-only stage 1 (owner 2026-11-22): the person's "wrong" flag on a memory, added only (user_version stays 2; an
-# older BIO CE never reads it). A flag is in force while it is open and the memory's current revision is the one
-# flagged: any later revision ends it. ``asked_*``: when and by which connection an AI last asked the user about it.
+# LLM-only stage 1 (owner 2026-11-22): the person's "wrong" mark on a memory, added only (user_version stays 2; an
+# older BIO CE never reads it). Owner, dev9 review: a mark stays in force until it is resolved — a new revision does
+# not end it — and the row says how and by whom: ``cleared`` (the person took it off), ``kept`` (an AI recorded that
+# the user said it is right), ``fixed`` (an AI replaced it with ``closed_revision_id``), ``retracted``. No note
+# (owner: no note field). ``revision_id``: the revision marked. ``asked_*``: when and by which connection an AI asked.
+# (dev9's shape of this table, never installed anywhere, is not carried over.)
 _SCHEMA_FLAGS = """
 CREATE TABLE IF NOT EXISTS memory_flags (
     flag_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -265,16 +270,18 @@ CREATE TABLE IF NOT EXISTS memory_flags (
     revision_id TEXT NOT NULL,
     project TEXT NOT NULL,
     namespace TEXT NOT NULL,
-    note TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'cleared', 'kept')),
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'cleared', 'kept', 'fixed', 'retracted')),
     created_at TEXT NOT NULL,
     closed_at TEXT,
+    closed_by TEXT,
+    closed_revision_id TEXT,
     asked_at TEXT,
     asked_by TEXT
 );
 CREATE INDEX IF NOT EXISTS memory_flags_open ON memory_flags(status, memory_id);
 """
-FLAG_NOTE_LIMIT = 300
+FLAG_CLOSINGS = ("cleared", "kept", "fixed", "retracted")
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
 CAPTURE_SHOWN_KEY = "capture.shown"  # app_settings row: "YYYY-MM-DD:n", candidates come up that day (D6)
@@ -559,7 +566,7 @@ class ControlStore:
     def _write(self) -> Iterator[None]:
         if getattr(self, "read_only", False):
             raise ControlStoreError("This BIO CE control connection is read-only.")
-        with self._lock:
+        with watched(self.path, "control.write"), self._lock:  # D-114 a: serious SQLite errors are recorded
             if getattr(self, "_held", 0):
                 yield  # part of an outer held_write(): it commits or rolls back
                 return
@@ -1480,29 +1487,29 @@ class ControlStore:
 
     # The "wrong" flag (LLM-only stage 1) ------------------------------------------------------------------------
 
-    def flag_wrong(self, memory_id: str, revision_id: str, *, project: str, namespace: str, note: str = "") -> int:
-        """The person marks the memory's current revision wrong (its text is not touched). An open flag on the same
-        memory is replaced; returns the flag's id."""
-        note = " ".join(str(note or "").split())[:FLAG_NOTE_LIMIT]
-        now = _now()
+    def flag_wrong(self, memory_id: str, revision_id: str, *, project: str, namespace: str) -> int:
+        """The person marks the memory wrong (its text is not touched). A mark already open on it stays; returns the
+        open mark's id."""
         with self._write():
-            self._connection.execute(
-                "UPDATE memory_flags SET status = 'cleared', closed_at = ? WHERE memory_id = ? AND status = 'open'",
-                (now, memory_id))
+            row = self._connection.execute(
+                "SELECT flag_id FROM memory_flags WHERE memory_id = ? AND status = 'open'", (memory_id,)).fetchone()
+            if row is not None:
+                return int(row["flag_id"])
             cursor = self._connection.execute(
-                "INSERT INTO memory_flags (memory_id, revision_id, project, namespace, note, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)", (memory_id, revision_id, project, namespace, note, now))
+                "INSERT INTO memory_flags (memory_id, revision_id, project, namespace, created_at) "
+                "VALUES (?, ?, ?, ?, ?)", (memory_id, revision_id, project, namespace, _now()))
             return int(cursor.lastrowid)
 
-    def close_flag(self, memory_id: str, status: str) -> bool:
-        """``cleared`` (the person took the flag off) or ``kept`` (an AI recorded that the user said the memory is
-        right). The note's text goes; the row stays as the record. False when no flag was open."""
-        if status not in ("cleared", "kept"):
-            raise ValueError("status must be cleared or kept")
+    def close_flag(self, memory_id: str, status: str, *, closed_by: str, closed_revision_id: str | None = None) -> bool:
+        """Resolve the open mark (owner, dev9 review): ``cleared`` by the person, ``kept`` / ``fixed`` by an AI that
+        asked the user, ``retracted``. ``closed_by``: a connection id, or ``user_app``. False when none was open."""
+        if status not in FLAG_CLOSINGS:
+            raise ValueError("status must be cleared, kept, fixed, or retracted")
         with self._write():
             return bool(self._connection.execute(
-                "UPDATE memory_flags SET status = ?, closed_at = ?, note = '' WHERE memory_id = ? AND status = 'open'",
-                (status, _now(), memory_id)).rowcount)
+                "UPDATE memory_flags SET status = ?, closed_at = ?, closed_by = ?, closed_revision_id = ? "
+                "WHERE memory_id = ? AND status = 'open'",
+                (status, _now(), str(closed_by)[:80], closed_revision_id, memory_id)).rowcount)
 
     def open_flags(self) -> tuple[dict[str, Any], ...]:
         """Open flags, oldest first. Whether one is still in force (its revision still the current one) is for the

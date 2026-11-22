@@ -135,7 +135,7 @@ class AuthorsRollbackTests(unittest.TestCase):
         phone = service.add(title="Phone", content="The phone number was 555-0100.", source_ref="test")
         service.retract(phone)
         service.restore_retracted(phone.memory_id)
-        service.flag_wrong(control, legacy.memory_id, note="indent changed")
+        service.flag_wrong(control, legacy.memory_id)
         service.close()
         control.close()
         return {"legacy": legacy.memory_id, "saved": saved["memory_id"], "review": int(queued["review_id"]),

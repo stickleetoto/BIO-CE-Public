@@ -68,10 +68,16 @@
   not guess their author from old source fields. An AI author is the tool BIO CE made the connection for; another
   program on this PC that has that connection's settings could write under its name, and the client's own name and
   the model's name are only notes. Changes made after going back to v0.4.4 read "author unknown" too.
+- **A memory marked wrong stays out of recall until it is resolved.** A backup has the marks; a restore keeps the
+  marks in use and does not bring back the backup's.
 - **A memory marked wrong is asked about only where the AI asks.** Claude Code and Codex get the question when a
   conversation starts; the Claude desktop app has no session hooks, so it comes only if its AI calls
   `bio_memory_pending`. Until then the memory stays out of every tool's recall. v0.4.4 does not know the mark: after
   going back, it recalls the memory again.
+- **Don't copy memories.sqlite3 by hand, and don't let a sync tool manage the data folder.** SQLite applies a
+  `memories.sqlite3-wal` file it finds beside the database to that database; one left from another copy of the file
+  can be laid over your memories. BIO CE's own restore refuses while such a file remains, but when it then opens the
+  database again the file is applied (found 2026-11-22, not fixed yet). Restore through Settings → Backup only.
 - **A recall can be missed while another program holds BIO CE's files.** A session hook waits a short time and then
   gives up so the AI tool never waits on BIO CE; the Connections card counts such missed recalls for a week.
 - **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by

@@ -28,6 +28,7 @@ from bio_ce.authorship import (
     user_author,
     with_author,
 )
+from bio_ce.flags import REFUSED, is_marked
 from bio_ce.control_store import (
     AccessDenied,
     ControlStore,
@@ -172,7 +173,10 @@ class AutoMemoryWriter:
         evidence: str,
         reason: str = "",
         model: str | None = None,
+        resolving: bool = False,
     ) -> dict[str, Any]:
+        """``resolving``: the fix the user gave for a memory they marked wrong (bio_memory_resolve_flag); any other
+        update of a marked memory is refused until the user was asked (owner, dev9 review)."""
         self.model = model
         host = self._authorize_write()
         # DAY 2026-11-19 item G: a malformed id is an invalid request, not "the memory changed since it was read".
@@ -191,6 +195,10 @@ class AutoMemoryWriter:
         store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
+            if not resolving and is_marked(self.control, store, memory_id):
+                self.control.record(host=host, connection_id=self.connection_id, action="update",
+                                    outcome="rejected", memory_id=memory_id, detail={"reason": "marked wrong"})
+                return {"status": "rejected", "memory_id": memory_id, "reasons": [REFUSED]}
             if current.revision_id != expected_revision_id:
                 self.control.record(host=host, connection_id=self.connection_id, action="update",
                                     outcome="conflict", memory_id=memory_id, title=current.title,
@@ -621,6 +629,8 @@ class ReviewService:
                 self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
                                     outcome="failed", memory_id=item.memory_id, title=item.title)
             else:
+                if item.kind == "retract" and not as_new:  # a marked memory retracted with the user's approval
+                    self.control.close_flag(item.memory_id, "retracted", closed_by="user_app")
                 self.control.resolve_review(review_id, REVIEW_APPROVED, "approved by the user as a new memory"
                                             if as_new else "approved by the user")
                 self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",

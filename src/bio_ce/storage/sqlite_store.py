@@ -34,6 +34,7 @@ from bio_ce.core.models import (
     validate_memory_text,
     validate_revision_id,
 )
+from bio_ce.db_diagnostics import watched
 from bio_ce.retrieval.fts5 import FTS5Retriever
 
 
@@ -898,7 +899,8 @@ class SQLiteMemoryStore:
 
     @contextmanager
     def _write_transaction(self) -> Iterator[None]:
-        with self._lock:
+        # D-114 a: a serious SQLite error here is recorded (error code, the files' sizes and times; no text).
+        with watched(self.path, "memories.write"), self._lock:
             self._ensure_open()
             if self.read_only:
                 raise PermissionError("memory store was opened read-only")
@@ -916,7 +918,7 @@ class SQLiteMemoryStore:
 
     @contextmanager
     def _read_transaction(self) -> Iterator[None]:
-        with self._lock:
+        with watched(self.path, "memories.read"), self._lock:
             self._ensure_open()
             if getattr(self, "_together", 0):
                 yield  # reads inside together() see its own uncommitted changes

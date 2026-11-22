@@ -508,7 +508,7 @@ def create_mcp_server(
         if stage == "inbox":
             touch([memory_id])
         flag = _flag_in_force(access.control, store, memory_id) if revision_id is None else None
-        flagged = {"flags": ["wrong"], "flag_note": str(flag.get("note") or "")} if flag else {"flags": []}
+        flagged = {"flags": ["wrong"]} if flag else {"flags": []}
         return {**_revision_dict(revision), **_space_fields(resolution, access), **_stage(stage, access),
                 "author": author_of(revision), "created_by": author_of(first), **flagged}
 
@@ -644,33 +644,68 @@ def create_mcp_server(
     @server.tool()
     def bio_memory_resolve_flag(
         memory_id: str,
-        outcome: Annotated[str, Field(description="'kept': the user said the memory is right as it is")],
+        outcome: Annotated[str, Field(description=(
+            "'kept': the user said the memory is right as it is; 'fixed': replace it with the user's correction "
+            "(give expected_revision_id, title, content, confidence, evidence); 'retract': the user wants it gone "
+            "(give expected_revision_id; the user approves the retraction in BIO CE)"))],
+        expected_revision_id: Annotated[str | None, Field(description="revision_id from the latest read")] = None,
+        title: Annotated[str | None, Field(max_length=512)] = None,
+        content: Annotated[str | None, Field(max_length=4000)] = None,
+        confidence: Annotated[str | None, Field(description="high, medium, or low")] = None,
+        evidence: Annotated[str | None, Field(description="One of: " + ", ".join(EVIDENCE))] = None,
+        reason: Annotated[str, Field(max_length=500)] = "",
+        model: OptionalModel = None,
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
+        ctx: Context | None = None,
     ) -> dict[str, Any]:
-        """Record that the user, asked about a memory they marked wrong, said it is right after all (Auto memory
-        mode only). To change the memory instead, use bio_memory_update: a new revision ends the flag by itself."""
-        with request_activity():
-            control_store = access.control
-            if control_store is None:
-                raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
-            if outcome != "kept":
-                raise ToolError("The request is invalid: outcome must be 'kept'.")
-            _require_exact_scope(scope, project, namespace)
-            try:
-                grant = control_store.grant(connection_id)
-                if not grant.can_write:
-                    raise ToolError("Auto memory is off for this connection. The user can turn it on in BIO CE → "
-                                    "Connections.")
-                if memory_id not in in_force(control_store, store):
-                    return {"status": "no_flag", "memory_id": memory_id}
-                control_store.close_flag(memory_id, "kept")
+        """Resolve a memory the user marked wrong, after asking the user (Auto memory mode only).
+
+        The mark stays (and the memory stays out of search) until this is called, or the user clears it in BIO CE;
+        bio_memory_update refuses a marked memory. 'fixed' saves the correction through the normal policy (a new
+        revision; earlier ones stay in its history); 'kept' records that the user said it is right; 'retract' asks
+        the user to retract it. Who resolved it is recorded.
+        """
+        if outcome not in ("kept", "fixed", "retract"):
+            raise ToolError("The request is invalid: outcome must be 'kept', 'fixed', or 'retract'.")
+        if outcome in ("fixed", "retract") and not expected_revision_id:
+            raise ToolError("The request is invalid: give expected_revision_id.")
+        if outcome == "fixed" and not (title and content and confidence and evidence):
+            raise ToolError("The request is invalid: 'fixed' needs title, content, confidence, and evidence.")
+
+        def resolve_it(writer: AutoMemoryWriter) -> dict[str, Any]:
+            control_store = writer.control
+            if memory_id not in in_force(control_store, store):
+                return {"status": "no_flag", "memory_id": memory_id}
+            grant = control_store.grant(connection_id)
+            if outcome == "kept":
+                writer._authorize_write()
+                control_store.close_flag(memory_id, "kept", closed_by=str(connection_id))
                 control_store.record(host=grant.host, connection_id=connection_id, action="flag", outcome="kept",
                                      memory_id=memory_id)
-            except (ControlStoreError, sqlite3.Error, AccessDenied):
-                _logger.error("bio_memory_resolve_flag storage error")
-                raise ToolError("Memory storage is unavailable; nothing was changed.") from None
-            return {"status": "kept", "memory_id": memory_id}
+                return {"status": "kept", "memory_id": memory_id}
+            if outcome == "fixed":
+                result = writer.update(memory_id=memory_id, expected_revision_id=str(expected_revision_id),
+                                       title=str(title), content=str(content), change_type="correction",
+                                       confidence=str(confidence), evidence=str(evidence), reason=reason,
+                                       model=model, resolving=True)
+                if result.get("status") != "updated":
+                    return result  # refused or waiting for review: the mark stays
+                control_store.close_flag(memory_id, "fixed", closed_by=str(connection_id),
+                                         closed_revision_id=str(result["revision_id"]))
+                return {**result, "status": "fixed"}
+            result = writer.request_retract(memory_id=memory_id, expected_revision_id=str(expected_revision_id),
+                                            reason=reason)
+            if result.get("status") == "queued_for_review":
+                return {**result, "status": "retract_requested"}
+            return result
+        _require_exact_scope(scope, project, namespace)
+        flag = _flag_in_force(access.control, store, memory_id)
+        if flag is None:
+            return {"status": "no_flag", "memory_id": memory_id}
+        # The mark's own space: the write goes through that space's access check like any other.
+        return guarded_write("bio_memory_resolve_flag", resolve_it, space=None, project=str(flag["project"]),
+                             namespace=str(flag["namespace"]), ctx=ctx)
 
     def close() -> None:
         connections.close()

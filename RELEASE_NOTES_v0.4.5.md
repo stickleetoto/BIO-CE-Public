@@ -53,7 +53,10 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 - **Bring back, back to a version, mark wrong.** A deleted memory has "Bring back" (it returns with the text it had,
   as a new version). Each earlier version in History has "Back to this version". "Mark wrong" keeps the text as it is,
   stops every AI tool from recalling the memory, and the next conversation's AI asks you what is right (one such
-  question per conversation). New tools for AI tools: `bio_memory_pending`, `bio_memory_resolve_flag`.
+  question per conversation); the mark stays until the AI records your answer (right after all, fixed, or retract)
+  or you take it off. New tools for AI tools: `bio_memory_pending`, `bio_memory_resolve_flag`.
+- **Database errors are recorded** (error code, the database files' sizes and times; no memory text) in
+  `runtime/diagnostics` in the data folder, to tell later what went wrong.
 
 ## Changed
 

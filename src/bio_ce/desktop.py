@@ -82,6 +82,24 @@ DATABASE_IN_USE = (
     "The database is in use by another program, such as another BIO CE window or a connected AI host. "
     "Close it and try again."
 )
+USER_APP_CLOSER = "user_app"  # who closed a "wrong" mark in the app (owner, dev9 review)
+
+
+def _close_mark(control: ControlStore | None, database: Path, memory_id: str) -> None:
+    """A deleted memory's open "wrong" mark is resolved as retracted, by the person. Never fails the delete."""
+    owned = None
+    try:
+        if control is None:
+            path = control_database_for(database)
+            if not path.is_file():
+                return
+            control = owned = ControlStore(path)
+        control.close_flag(memory_id, "retracted", closed_by=USER_APP_CLOSER)
+    except Exception:  # noqa: BLE001 - the memory is deleted either way; the mark only stays open
+        _LOG.warning("a deleted memory's mark could not be closed", exc_info=True)
+    finally:
+        if owned is not None:
+            owned.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +239,7 @@ class DesktopMemoryService:
             expected_revision_id=current.revision_id,
             source=with_author(SourceProvenance("user-requested-retraction", "bio-ce-desktop"), user_author()),
         )
+        _close_mark(control, self.database, current.memory_id)  # a deleted memory's "wrong" mark is resolved
         if kept:
             owned = control is None
             control = control or ControlStore(control_database_for(self.database))
@@ -381,15 +400,15 @@ class DesktopMemoryService:
         return self._store.restore_retracted(self.scope, memory_id, expected_revision_id=history[-1].revision_id,
                                              target_revision_id=target.revision_id, source=source)
 
-    def flag_wrong(self, control: ControlStore, memory_id: str, *, note: str = "") -> int:
+    def flag_wrong(self, control: ControlStore, memory_id: str) -> int:
         """The person marks a memory wrong (LLM-only stage 1). Its text is not touched; no connection recalls it until
-        a new revision or the flag is cleared."""
+        an AI resolves it with the user (kept, fixed, retracted) or the person clears it."""
         current = self._store.read(self.scope, memory_id)
         return control.flag_wrong(memory_id, current.revision_id, project=self.scope.project,
-                                  namespace=self.scope.namespace, note=note)
+                                  namespace=self.scope.namespace)
 
     def clear_flag(self, control: ControlStore, memory_id: str) -> bool:
-        return control.close_flag(memory_id, "cleared")
+        return control.close_flag(memory_id, "cleared", closed_by=USER_APP_CLOSER)
 
     def flag_of(self, control: ControlStore, memory_id: str) -> dict | None:
         """The flag in force on this memory, or None."""

@@ -1670,7 +1670,7 @@ STRINGS: dict[str, object] = {
     "svc.control.read_only": "이 BIO CE 연결 파일 연결은 읽기 전용입니다.",
     "svc.control.missing": "BIO CE 연결 파일이 없습니다.",
     "svc.control.old_version": "BIO CE 연결 파일이 아직 이 버전이 아닙니다.",
-    "svc.flag.bad_status": "표시 상태가 올바르지 않습니다.",
+    "svc.flag.bad_status": "표시 상태는 해제·맞음·고침·철회 중 하나여야 합니다.",
     "svc.restore.bad_revision": "그 버전으로는 이 기억을 되살릴 수 없습니다.",
     "svc.backup.same_as_active": "백업 위치는 지금 쓰는 데이터베이스와 달라야 합니다.",
     "svc.backup.exists": "백업 위치에 같은 파일이 이미 있습니다. 새 파일 이름을 고르세요.",

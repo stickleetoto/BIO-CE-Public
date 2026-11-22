@@ -402,9 +402,8 @@ def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any
     question = flag_item(chosen)
     lines = [context] if context else []
     lines.append("One BIO CE memory the user marked wrong (ask the user about it once, when it fits):")
-    note = f" The user's note: {question['note']}" if question["note"] else ""
     lines.append(f"- {question['title']}: {_limit(' '.join((question['content'] or '').split()), 220)} "
-                 f"[{question['memory_id']}]{note}")
+                 f"[{question['memory_id']}]")
     lines.append(question["question"])
     asked[session] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:

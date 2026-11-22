@@ -153,7 +153,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("This BIO CE control connection is read-only.", "svc.control.read_only"),
     ("BIO CE control database does not exist.", "svc.control.missing"),
     ("BIO CE control database is not at this version yet.", "svc.control.old_version"),
-    ("status must be cleared or kept", "svc.flag.bad_status"),
+    ("status must be cleared, kept, fixed, or retracted", "svc.flag.bad_status"),
     ("that revision is not one this memory can come back to", "svc.restore.bad_revision"),
     # storage/backup.py
     ("The selected database file does not exist.", "svc.backup.missing"),
