@@ -194,6 +194,11 @@ def install() -> Path:
     # The user's own temporary folder is short (…\AppData\Local\Temp); the runner's sandbox is not (2026-11-17: a
     # Claude-Data settings path inside it reached 274 characters and failed).
     base = REAL["LOCALAPPDATA"] / "Temp" if "LOCALAPPDATA" in REAL else None
+    # 2026-11-22: C: ran out of space (WinError 112 in the commit wrapper); BIO_CE_TEST_SANDBOX_BASE puts the sandbox
+    # in another short folder (for example on a drive with room). It must exist; otherwise the default above is used.
+    override = os.environ.get("BIO_CE_TEST_SANDBOX_BASE", "").strip()
+    if override and Path(override).is_dir():
+        base = Path(override)
     ROOT = Path(tempfile.mkdtemp(prefix=SANDBOX_PREFIX, dir=base if base and base.is_dir() else None)).resolve()
     for key, folder in (("LOCALAPPDATA", "l"), ("APPDATA", "r"), ("USERPROFILE", "h"), ("HOME", "h"), ("TEMP", "t"),
                         ("TMP", "t"), ("CODEX_HOME", "x"), ("CLAUDE_CONFIG_DIR", "c")):
