@@ -13,7 +13,8 @@ Checks (each reported as PASS, FAIL, or NOT RUN in the JSON report):
   when a hash list is supplied, no identifier whose SHA-256 is on that list (private names are
   passed only as hashes, so this public script never contains them);
 * licenses: every runtime distribution pinned in requirements-mcp.lock.txt has a notice section,
-  plus the CPython, Tcl/Tk, PyInstaller bootloader, and Inno Setup notices.
+  plus the CPython, Tcl/Tk, PyInstaller bootloader, and Inno Setup notices; LICENSE, NOTICE, and
+  THIRD_PARTY_NOTICES are beside the app; the report names any weak-copyleft module found in the executables.
 
 Usage:
   python verify_release.py --repo REPO --build-root BUILD --dist-root DIST --report OUT.json
@@ -43,6 +44,11 @@ CREDENTIALS = {
     "Slack token": rb"\bxox[abprs]-[A-Za-z0-9-]{10,}",
 }
 IDENTIFIER = re.compile(rb"[A-Za-z_][A-Za-z0-9_]{3,63}")
+# Beside the app: the license, its notice, and the third-party notices (owner's license decision, 2026-11-22).
+LEGAL_FILES = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES")
+# Bundled code under a weak-copyleft license (THIRD_PARTY_NOTICES.md, first table): recorded, not failed, so the
+# report says whether the executables contain it.
+COPYLEFT_MODULES = ("autocommand", "setuptools._vendor.autocommand", "setuptools.config._validate_pyproject")
 TEXT_SUFFIXES = {".py", ".txt", ".md", ".json", ".toml", ".cfg", ".ini", ".tcl", ".tm", ".html", ".xml", ""}
 
 
@@ -165,7 +171,12 @@ def verify(repo: Path, build: Path, dist: Path, private: set[str] | None) -> dic
             code_leaks.update(scan_bytes(blob, patterns, private))
         check(f"{exe.name} bundled code", not test_modules and not absolute and not code_leaks,
               bio_ce_modules=sum(1 for n in pyz.toc if n.startswith("bio_ce")), test_modules=test_modules[:5],
-              absolute_paths=absolute[:5], leaks=sorted(code_leaks))
+              absolute_paths=absolute[:5], leaks=sorted(code_leaks),
+              copyleft_modules=sorted(n for n in pyz.toc if any(n == m or n.startswith(m + ".")
+                                                               for m in COPYLEFT_MODULES)))
+
+    absent = [name for name in LEGAL_FILES if not (payload / name).is_file()]
+    check("license files beside the app", not absent, missing=absent)
 
     notices = (payload / "THIRD_PARTY_NOTICES").read_text(encoding="utf-8") if (payload / "THIRD_PARTY_NOTICES").is_file() else ""
     def canonical(name: str) -> str:  # PEP 503: "typing_extensions" and "typing-extensions" are one distribution

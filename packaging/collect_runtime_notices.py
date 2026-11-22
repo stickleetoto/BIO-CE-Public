@@ -57,9 +57,50 @@ def _license_files(distribution: metadata.Distribution) -> list[tuple[str, bytes
     return result
 
 
+def _declared_license(distribution: metadata.Distribution) -> str:
+    return (
+        distribution.metadata.get("License-Expression")
+        or distribution.metadata.get("License")
+        or "See included license text"
+    ).splitlines()[0].strip()
+
+
+def summary_lines(lock_path: Path, *, inno_version: str = "6") -> list[str]:
+    """The table at the top (owner, 2026-11-22): every bundled component with its version and license, read from
+    the installed distributions; THIRD_PARTY_NOTICES.md in the repository holds the same list."""
+    rows: list[tuple[str, str, str]] = []
+    for name in _locked_names(lock_path):
+        try:
+            distribution = metadata.distribution(name)
+        except metadata.PackageNotFoundError:
+            continue  # collect() reports it as missing
+        rows.append((name, distribution.version, _declared_license(distribution)))
+    runtime = sys.version.split()[0]
+    try:
+        bootloader = metadata.distribution("pyinstaller").version
+    except metadata.PackageNotFoundError:
+        bootloader = "(not installed)"
+    rows += [
+        ("CPython", runtime, "PSF-2.0 and the Windows-build conditions below"),
+        ("Tcl/Tk", "8.6", "TCL (BSD-style)"),
+        ("Microsoft Visual C++ runtime", f"from CPython {runtime}", "Microsoft Distributable Code terms"),
+        ("PyInstaller bootloader", bootloader, "GPL-2.0-or-later WITH Bootloader-exception"),
+        ("Inno Setup", inno_version, "Inno Setup License"),
+    ]
+    width = max(len(row[0]) for row in rows) + 2
+    version_width = max(len(row[1]) for row in rows) + 2
+    return ["Component".ljust(width) + "Version".ljust(version_width) + "License",
+            *(name.ljust(width) + found.ljust(version_width) + license_name for name, found, license_name in rows)]
+
+
 def collect(lock_path: Path, output: Path, *, version: str, installer_license: Path | None = None) -> None:
     sections = [
         f"BIO CE {version} - third-party runtime notices",
+        "",
+        "BIO CE is licensed under the Apache License 2.0 (see LICENSE and NOTICE in this folder).",
+        "Bundled components, their versions and licenses:",
+        "",
+        *summary_lines(lock_path),
         "",
         "The following license texts are copied from exact installed distributions resolved by requirements-mcp.lock.txt.",
         "Each upstream component remains under its own license. BIO CE does not relicense these components.",

@@ -143,6 +143,7 @@ $mcpRoot = Join-Path $payloadRoot 'MCP'
 $null = New-Item -ItemType Directory -Force -Path $mcpRoot
 Get-ChildItem -Force -LiteralPath $mcpApp | Copy-Item -Destination $mcpRoot -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $payloadRoot -Force
+Copy-Item -LiteralPath (Join-Path $repo 'NOTICE') -Destination $payloadRoot -Force
 Copy-Item -LiteralPath (Join-Path $repo 'docs\desktop-installation.md') -Destination $payloadRoot -Force
 Copy-Item -LiteralPath (Join-Path $repo 'docs\desktop-security.md') -Destination $payloadRoot -Force
 & $Python -I (Join-Path $repo 'packaging\collect_runtime_notices.py') --output (Join-Path $payloadRoot 'THIRD_PARTY_NOTICES') --version $displayVersion --installer-license (Join-Path (Split-Path -Parent $InnoCompiler) 'license.txt')

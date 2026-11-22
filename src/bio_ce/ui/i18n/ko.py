@@ -961,6 +961,8 @@ STRINGS: dict[str, object] = {
                                 "서명되지 않았으며 어떠한 보증도 없이 제공됩니다.",
     "settings.about.view_license": "라이선스 보기",
     "settings.about.license_name": "Apache License 2.0",
+    "settings.about.view_notice": "저작권 고지 보기",
+    "settings.about.notice_name": "NOTICE",
     "settings.about.notices": "타사 고지",
     "settings.about.file_failed": "BIO CE가 {name}을(를) 열지 못했습니다. BIO CE를 다시 설치하면 복원됩니다.",
     "settings.about.file_failed_title": "파일을 열 수 없음",

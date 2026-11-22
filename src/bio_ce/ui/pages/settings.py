@@ -202,10 +202,16 @@ class SettingsPage(Page):
                                      command=lambda: self.view_file(t("settings.about.license_name"),
                                                                     self.license_path))
         self.license_button.pack(side="left")
+        # The owner's license decision (2026-11-22): NOTICE is installed beside LICENSE and opens from here too.
+        self.notice_path = resource_path("NOTICE", "NOTICE")
+        self.notice_button = Button(about_row, theme, t("settings.about.view_notice"),
+                                    command=lambda: self.view_file(t("settings.about.notice_name"), self.notice_path))
+        self.notice_button.pack(side="left", padx=(theme.px(SPACE_S), 0))
         self.notices_button = Button(about_row, theme, t("settings.about.notices"),
                                      command=lambda: self.view_file(t("settings.about.notices"), self.notices_path))
         self.notices_button.pack(side="left", padx=(theme.px(SPACE_S), 0))
         self.license_button.set_enabled(self.license_path.is_file())
+        self.notice_button.set_enabled(self.notice_path.is_file())
         self.notices_button.set_enabled(self.notices_path.is_file())
         tk.Frame(body, height=theme.px(SPACE_S), background=c.bg).pack()
 

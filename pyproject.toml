@@ -12,7 +12,7 @@ description = "A CPU-first local memory manager with a read-only MCP interface"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 classifiers = ["Operating System :: Microsoft :: Windows"]
 dependencies = []
 

@@ -1,4 +1,5 @@
 # Files whose exact bytes are checked (license text, pinned notice hash): never convert line endings.
 LICENSE -text
+NOTICE -text
 packaging/notices/*.rst -text
 tests/fixtures/released_v041/*.py -text

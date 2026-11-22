@@ -183,4 +183,11 @@ More detail: [Security Boundaries](docs/security-boundaries.md), [Temporal and R
 
 ## License
 
-BIO CE source files are licensed under [Apache-2.0](LICENSE). The installed `THIRD_PARTY_NOTICES` file (also under **Settings → Third-party notices**) contains the license texts of the bundled Python packages, CPython 3.12.10 and the libraries built into it (OpenSSL, expat, libffi, zlib, libmpdec, bzip2, Tcl/Tk), the Microsoft Visual C++ runtime conditions, the PyInstaller bootloader exception, and Inno Setup. See the [Third-Party License Inventory](docs/THIRD_PARTY_LICENSES.md).
+The code is licensed under Apache-2.0; the license does not grant permission to use the "BIO CE" name or logo.
+
+- License text: [LICENSE](LICENSE) (the Apache License 2.0, unchanged). Copyright notice: [NOTICE](NOTICE). Both are
+  installed beside the app and open from **Settings → About BIO CE**.
+- Contributions are provided under the same license: [Contributing](CONTRIBUTING.md).
+- Every component bundled in the installer, with its version and license: [third-party notices](THIRD_PARTY_NOTICES.md).
+
+The installed `THIRD_PARTY_NOTICES` file (also under **Settings → Third-party notices**) starts with the same table and contains the license texts of the bundled Python packages, CPython 3.12.10 and the libraries built into it (OpenSSL, expat, libffi, zlib, libmpdec, bzip2, Tcl/Tk), the Microsoft Visual C++ runtime conditions, the PyInstaller bootloader exception, and Inno Setup. See the [Third-Party License Inventory](docs/THIRD_PARTY_LICENSES.md).

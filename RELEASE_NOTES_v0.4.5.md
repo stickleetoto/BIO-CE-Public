@@ -55,6 +55,10 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
   stops every AI tool from recalling the memory, and the next conversation's AI asks you what is right (one such
   question per conversation); the mark stays until the AI records your answer (right after all, fixed, or retract)
   or you take it off. New tools for AI tools: `bio_memory_pending`, `bio_memory_resolve_flag`.
+- **License files.** BIO CE is licensed under the Apache License 2.0 (unchanged). The installed app now also
+  carries `NOTICE`, and **Settings → About BIO CE** opens it beside the license. The third-party notices start with
+  a table of every bundled component, its version and license (also `THIRD_PARTY_NOTICES.md` in the source).
+  The license does not grant permission to use the "BIO CE" name or logo.
 - **Database errors are recorded** (error code, the database files' sizes and times; no memory text) in
   `runtime/diagnostics` in the data folder, to tell later what went wrong.
 

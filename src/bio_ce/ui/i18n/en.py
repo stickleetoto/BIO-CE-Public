@@ -1022,6 +1022,8 @@ STRINGS: dict[str, object] = {
                                 "unsigned and provided without warranty.",
     "settings.about.view_license": "View license",
     "settings.about.license_name": "Apache License 2.0",
+    "settings.about.view_notice": "View notice",
+    "settings.about.notice_name": "NOTICE",
     "settings.about.notices": "Third-party notices",
     "settings.about.file_failed": "BIO CE couldn't open {name}. Reinstall BIO CE to restore it.",
     "settings.about.file_failed_title": "File unavailable",
