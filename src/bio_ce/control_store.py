@@ -36,6 +36,8 @@ from typing import Any, Iterator, Mapping
 from urllib.parse import quote
 
 from bio_ce.db_diagnostics import watched
+from bio_ce.storage import sidecars
+from bio_ce.storage.sidecars import fold_in
 
 from bio_ce.spaces import (
     GENERAL_SPACE_ID,
@@ -433,6 +435,8 @@ class ControlStore:
         self.read_only = read_only
         self._lock = threading.RLock()
         self._held = 0
+        # D-127 (owner 2026-11-22): the same check as the memories file, for readers and writers alike.
+        self._session = sidecars.check(self.path, writable=not read_only)
         if read_only:
             # D-111 (owner 2026-11-22): a reader (a session hook) takes no write lock. Every open used to run the
             # schema statements in a write transaction, so under load a hook waited out busy_timeout behind
@@ -484,10 +488,17 @@ class ControlStore:
                 if column not in existing:
                     self._connection.execute(f"ALTER TABLE connections ADD COLUMN {column} {definition}")
             self._connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        if self._session is not None:
+            self._session.opened(self._connection)
 
     def close(self) -> None:
         with self._lock:
+            session, self._session = getattr(self, "_session", None), None
+            if session is not None:
+                fold_in(self._connection)  # D-127 a: a normal close leaves no -wal behind
             self._connection.close()
+            if session is not None:
+                session.end()
 
     def _snapshot_before_upgrade(self) -> None:
         """Copy an existing pre-0.4.2 control file once, before the v0.4.2 tables are added."""
@@ -578,6 +589,8 @@ class ControlStore:
                 raise
             else:
                 self._connection.commit()
+                if getattr(self, "_session", None) is not None:
+                    self._session.note_wal()
 
     # Grants ---------------------------------------------------------------
 

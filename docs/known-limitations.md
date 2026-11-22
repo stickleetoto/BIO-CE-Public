@@ -76,8 +76,13 @@
   going back, it recalls the memory again.
 - **Don't copy memories.sqlite3 by hand, and don't let a sync tool manage the data folder.** SQLite applies a
   `memories.sqlite3-wal` file it finds beside the database to that database; one left from another copy of the file
-  can be laid over your memories. BIO CE's own restore refuses while such a file remains, but when it then opens the
-  database again the file is applied (found 2026-11-22, not fixed yet). Restore through Settings → Backup only.
+  can be laid over your memories. v0.4.4 and earlier applied it whenever anything opened the file (the app, an MCP
+  server, a session hook). From v0.4.5, BIO CE opens a data file only over a -wal it wrote for that very file; any
+  other -wal stops it with nothing changed (the app says which files to move aside, an AI tool gets an error, recall
+  pauses). What it still can't tell: an older copy of the same file copied over it while its own -wal from a crash
+  is beside it, and, after going back to v0.4.4 and up again, a -wal v0.4.4 left in a crash (it stops then; moving
+  the files aside loses that -wal's last changes, which stay in the moved file). Restore through Settings → Backup
+  only.
 - **A recall can be missed while another program holds BIO CE's files.** A session hook waits a short time and then
   gives up so the AI tool never waits on BIO CE; the Connections card counts such missed recalls for a week.
 - **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by

@@ -235,15 +235,18 @@ class SumTests(unittest.TestCase):
         self.assertEqual(self.values(), {(day, "recall.sessions"): 2 + 2, (day, "recall.mcp_calls"): 3 + 1 + 2,
                                          (day, "recall.hook_items"): 6})
         self.assertEqual(totals, {"sessions": 4, "mcp_calls": 6, "hook_items": 6})
+        # Rule change (D-127 fix, 2026-11-22): runtime/db-sessions holds the open control file's session record,
+        # which is not the recall summary's to sum or delete.
         left = sorted(path.name for path in (self.data / "runtime").rglob("*") if path.is_file()
-                      and path.name != "lock")  # the hooks' lock file stays
+                      and path.name != "lock" and "db-sessions" not in path.parts)  # the hooks' lock file stays
         self.assertEqual(left, ["104-x.json", f"{self.today.isoformat()}.jsonl"], "only today's are kept")
         self.assertEqual(recalls.collect(self.data, self.control, today=self.today),
                          {"sessions": 0, "mcp_calls": 0, "hook_items": 0}, "summed once")
         recalls.collect(self.data, self.control, today=self.today + timedelta(days=1))
         self.assertEqual(self.values()[(self.today.isoformat(), "recall.hook_items")], 5, "the next day")
         self.assertEqual(self.values()[(self.today.isoformat(), "recall.mcp_calls")], 14)
-        self.assertEqual(list((self.data / "runtime").rglob("*.json*")), [])
+        self.assertEqual([path for path in (self.data / "runtime").rglob("*.json*")
+                          if "db-sessions" not in path.parts], [])  # rule change: see above
 
     def test_a_broken_line_or_file_is_skipped(self):
         self.hook_line(self.yesterday, "A", "s1", 2)
@@ -258,7 +261,11 @@ class SumTests(unittest.TestCase):
     def test_no_runtime_folder_is_fine_and_nothing_is_made(self):
         self.assertEqual(recalls.collect(self.data, self.control, today=self.today),
                          {"sessions": 0, "mcp_calls": 0, "hook_items": 0})
-        self.assertFalse((self.data / "runtime").exists())
+        # Rule change (D-127 fix, 2026-11-22): the open control file keeps its session record in runtime/db-sessions;
+        # the summary itself still makes nothing there.
+        made = [path for path in (self.data / "runtime").rglob("*") if "db-sessions" not in path.parts] \
+            if (self.data / "runtime").exists() else []
+        self.assertEqual(made, [])
 
 
 class RealServerCountsTests(MCPScopeBindingTests):

@@ -67,9 +67,11 @@ from bio_ce.inbox import (
     run_expiry,
 )
 from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
+from bio_ce.storage.sidecars import LeftoverSidecarsError
 from bio_ce.storage.sqlite_store import RetractedMemory, SQLiteMemoryStore
 from bio_ce.ui.app import BIOCEDesktop
-from bio_ce.ui.dialogs import ask_privacy_consent
+from bio_ce.ui.dialogs import ask_privacy_consent, explain_leftover_sidecars
+from bio_ce.ui.i18n import resolve, set_language
 from bio_ce.ui.theme import Theme, app_icon, apply_window_chrome, enable_windows_dpi_awareness
 
 
@@ -562,6 +564,7 @@ class DesktopMemoryService:
 
     def create_backup(self, destination: str | Path) -> Path:
         """Memory snapshot X.sqlite3 plus the connection records X.control.sqlite3 beside it."""
+        self._store.checkpoint(wait=False)  # D-127 a: the -wal folded in first (a busy file is left as it is)
         return create_backup(self.database, destination, control=control_database_for(self.database),
                              app_version=__version__)
 
@@ -613,6 +616,8 @@ class DesktopMemoryService:
             closed = False
         except Exception:
             if closed:
+                # D-127: opening the live file again goes through the same check; a -wal BIO CE did not write for
+                # it raises LeftoverSidecarsError (chained to the refusal) and nothing is opened or changed.
                 self._store = SQLiteMemoryStore(self.database)
             raise
         finally:
@@ -713,8 +718,17 @@ def run_desktop(argv: list[str] | None = None) -> int:
             root.destroy()
             return 2
 
+    def refused(exc: LeftoverSidecarsError) -> int:
+        # D-127 (owner 2026-11-22): a -wal BIO CE did not write for a data file; nothing was opened or changed.
+        set_language(resolve(None))  # the control file may be the one refused: Setup's or Windows' language
+        explain_leftover_sidecars(root, exc)
+        root.destroy()
+        return 2
+
     try:
         service = DesktopMemoryService(paths.user_database)
+    except LeftoverSidecarsError as exc:
+        return refused(exc)
     except Exception:
         messagebox.showerror(
             "BIO CE cannot start",
@@ -723,7 +737,11 @@ def run_desktop(argv: list[str] | None = None) -> int:
         )
         root.destroy()
         return 2
-    app = BIOCEDesktop(root, service, paths, theme=theme)
+    try:
+        app = BIOCEDesktop(root, service, paths, theme=theme)
+    except LeftoverSidecarsError as exc:  # the control file's check, when the app opens it
+        service.close()
+        return refused(exc)
     root.deiconify()
     # Design R2 D22-3: the first start with AI tools found offers to connect them all (asked once).
     root.after(600, app.offer_first_setup)

@@ -1481,6 +1481,17 @@ STRINGS: dict[str, object] = {
     "app.restore.button": "기억 바꾸기",
     "app.restore.unchanged": "지금 기억은 바뀌지 않았습니다.",
     "app.restore.failed": "복원하지 못함",
+    # D-127 (owner 2026-11-22): a -wal beside a data file that BIO CE did not write for it; nothing was opened.
+    "app.sidecars.title": "BIO CE가 데이터 파일을 열지 않았습니다",
+    "app.sidecars.body": "{name} 옆의 {name}-wal 파일은 BIO CE가 이 파일에 쓴 기록이 아닙니다. 그대로 열면 다른 "
+                         "파일의 내용이 기억 위에 덮일 수 있어서, 열지 않았고 어떤 파일도 바꾸거나 지우지 "
+                         "않았습니다.\n\n폴더: {folder}\n\n{name}-wal과 {name}-shm을 다른 폴더로 옮긴 뒤(지우지 말고 "
+                         "보관하세요) BIO CE를 다시 시작하세요. 파일 복사나 동기화 프로그램(예: OneDrive)이 남긴 "
+                         "파일일 수 있습니다.",
+    "app.sidecars.changed": "{name}은(는) BIO CE가 마지막으로 연 파일이 아닌데, 그 파일의 기록({name}-wal)이 옆에 "
+                            "남아 있습니다. 그대로 열면 그 기록이 다른 파일 위에 덮일 수 있어서, 열지 않았고 어떤 "
+                            "파일도 바꾸거나 지우지 않았습니다.\n\n폴더: {folder}\n\n{name}-wal과 {name}-shm을 다른 "
+                            "폴더로 옮긴 뒤(지우지 말고 보관하세요) BIO CE를 다시 시작하세요.",
     "app.restore.replace_failed": "데이터베이스를 바꾸지 못했습니다. 지금 기억과 백업 파일은 그대로 있습니다.",
     "app.restore.done": "이제 이 백업이 사용 중인 기억 데이터베이스입니다.",
     "app.restore.memories_only": "기억만 복원했습니다. 백업 옆의 연결 기록 파일이 없거나 이 백업의 것이 아니었습니다.",

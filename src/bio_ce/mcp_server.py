@@ -66,6 +66,7 @@ from bio_ce.spaces import (
     is_personal_request,
     resolve_space,
 )
+from bio_ce.storage import sidecars
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
 
@@ -124,13 +125,19 @@ class _Connections:
     def store(self) -> SQLiteMemoryStore:
         with self._lock:
             if self._store is None:
-                self._store = SQLiteMemoryStore(self.database, read_only=True)
+                try:
+                    self._store = SQLiteMemoryStore(self.database, read_only=True)
+                except sidecars.LeftoverSidecarsError as exc:  # D-127: a tool error, nothing opened or changed
+                    raise ToolError(str(exc)) from None
             return self._store
 
     def control(self) -> ControlStore | None:
         with self._lock:
             if self.managed and self._control is None:
-                self._control = ControlStore(control_database_for(self.database))
+                try:
+                    self._control = ControlStore(control_database_for(self.database))
+                except sidecars.LeftoverSidecarsError as exc:
+                    raise ToolError(str(exc)) from None
             return self._control
 
     def release(self) -> None:
@@ -154,7 +161,10 @@ def _checkpoint(path: Path) -> None:
     if not path.with_name(path.name + "-wal").exists():
         return
     try:
+        sidecars.check(path, writable=False)  # D-127: never fold in a -wal BIO CE did not write for this file
         connection = sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True, timeout=1)
+    except sidecars.LeftoverSidecarsError:
+        return
     except sqlite3.Error:
         return
     try:
@@ -266,7 +276,10 @@ def create_mcp_server(
         release_hook.append(connections.release)
     access = _Access(connections, connection_id, scope)
     store = _StoreProxy(connections)
-    connections.store()  # fail at startup, not on the first call, if the database cannot be opened
+    try:
+        connections.store()  # fail at startup, not on the first call, if the database cannot be opened
+    except ToolError:
+        pass  # D-127: a -wal BIO CE did not write for the file: every call says so (a tool error), nothing opened
     legacy_space = Space("bound", "general", scope.project, f"{scope.project}/{scope.namespace}")
 
     def resolve(space: str | None, project: str | None, namespace: str | None, *, write: bool) -> Resolution:
@@ -713,6 +726,23 @@ def create_mcp_server(
     return server, close
 
 
+def _refusing_server(message: str) -> MCPServer:
+    """The same tool names, each answering with ``message`` as its error (D-127); no file is opened."""
+    server = MCPServer("BIO CE Memory", version=display_version(),
+                       instructions=f"BIO CE memory is unavailable right now. {message}")
+
+    def refusal(name: str) -> Callable[..., dict[str, Any]]:
+        def refuse(query: str = "", memory_id: str = "") -> dict[str, Any]:
+            raise ToolError(message)
+        refuse.__name__ = name
+        refuse.__doc__ = f"Unavailable: {message}"
+        return refuse
+
+    for name in TOOL_NAMES:
+        server.tool()(refusal(name))
+    return server
+
+
 def run_mcp_stdio(
     database: str | Path,
     *,
@@ -760,6 +790,11 @@ def run_mcp_stdio(
     except ValueError as exc:
         _logger.error("%s", exc)
         return 2
+    except sidecars.LeftoverSidecarsError as exc:
+        # D-127: the control file has a -wal BIO CE did not write for it, so the connection can't be checked. The
+        # server still starts, so the AI tool sees why: every tool gives this as its error; nothing is opened.
+        _logger.error("%s", exc)
+        server, close = _refusing_server(str(exc)), (lambda: None)
     registration.append(ServerRegistration(Path(database).expanduser().resolve().parent,
                                            connection_id=connection_id, parent_pid=parent_process_id()))
     lifetime.start()

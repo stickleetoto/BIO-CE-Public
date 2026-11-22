@@ -15,6 +15,8 @@ import tempfile
 import time
 from urllib.parse import quote
 
+from bio_ce.storage import sidecars
+
 
 _SCHEMA_VERSION = 1
 _REQUIRED_TABLES = {"memories", "revisions", "memory_fts"}
@@ -92,6 +94,9 @@ def create_backup(source: str | Path, destination: str | Path, *, control: str |
     pair = pair_path(destination_path) if control_path is not None else None
     if pair is not None and pair in (source_path, control_path):
         raise BackupConflictError("The backup destination must differ from the active database.")
+    for live in (source_path, control_path):
+        if live is not None:
+            sidecars.check(live, writable=False)  # D-127: a backup never reads through a -wal not written for it
     validate_database(source_path)
     if destination_path.exists() or (pair is not None and pair.exists()):
         raise BackupConflictError("The backup destination already exists; choose a new filename.")
@@ -101,6 +106,8 @@ def create_backup(source: str | Path, destination: str | Path, *, control: str |
     placed: Path | None = None
     try:
         _copy_snapshot(source_path, temporary)
+        # D-127: the backup's own token in the header, so a backup copied over the live file is told apart from it.
+        sidecars.new_token(temporary)
         validate_database(temporary)
         if temporary_pair is not None:
             _copy_control_snapshot(control_path, temporary_pair, memory_sha256=file_sha256(temporary),

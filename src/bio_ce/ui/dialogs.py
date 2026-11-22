@@ -712,6 +712,22 @@ class ChoiceDialog(Dialog):
         return self.result  # type: ignore[return-value]
 
 
+def leftover_sidecars_text(error) -> tuple[str, str]:
+    """(title, text) that explain a refused data file (D-127): which file, why, where, and what to do."""
+    from bio_ce.storage.sidecars import FILE_CHANGED
+
+    key = "app.sidecars.changed" if error.reason == FILE_CHANGED else "app.sidecars.body"
+    return t("app.sidecars.title"), t(key, name=error.database.name, folder=str(error.database.parent))
+
+
+def explain_leftover_sidecars(parent: tk.Misc, error) -> None:
+    """The app's screen for a refused data file (D-127): it says why and what to do; nothing was changed."""
+    from tkinter import messagebox
+
+    title, text = leftover_sidecars_text(error)
+    messagebox.showerror(title, text, parent=parent)
+
+
 def ask_privacy_consent(root: tk.Tk, theme: Theme) -> bool:
     """Show the first-run data notice inside the main window; True to continue."""
     c = theme.colors

@@ -15,6 +15,7 @@ SQLite doing so; its integrity check still says "ok"). The restore therefore ref
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 import shutil
 import sqlite3
@@ -22,8 +23,7 @@ import tempfile
 import unittest
 
 from bio_ce.core.models import MemoryScope, SourceProvenance
-from bio_ce.desktop import AppDataPaths, DesktopMemoryService
-from bio_ce.storage.backup import BackupConflictError
+from bio_ce.storage.sidecars import LeftoverSidecarsError
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 SCOPE = MemoryScope("bio-ce-personal", "default")
@@ -60,32 +60,14 @@ class StaleSidecarTests(unittest.TestCase):
         self.assertEqual(len(store.list_current(SCOPE, limit=100)), 1)
         self.assertEqual(store._connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
-    @unittest.expectedFailure  # D-127 (2026-11-22): a reproduced data-loss candidate, not fixed (report top)
-    def test_a_refused_restore_never_lays_another_files_wal_over_the_memories(self):
-        """D-127: the restore refuses while a -wal is left (right), but then opens the live file again with that
-        -wal beside it; when the -wal belongs to another database file (no BIO CE path makes one; a hand copy or a
-        sync tool could), SQLite lays its pages over the memories and the memory in use is gone. Expected failure
-        until the owner decides; an unexpected pass fails the run."""
-        paths = AppDataPaths.under(str(self.root))
-        service = DesktopMemoryService(paths.user_database)
-        self.addCleanup(service.close)
-        kept = service.add(title="Live", content="The memory in use now.", source_ref="t")
-        backup = self.root / "backup.sqlite3"
-        service.create_backup(backup)
-        leave_sidecars(self.root / "other" / "memories.sqlite3", self.root / "saved")
-        original_close = service._store.close
-
-        def close_then_a_wal_is_left():  # another program's -wal beside the file once BIO CE closed its own
-            original_close()
-            shutil.copy2(self.root / "saved" / "left-wal", f"{paths.user_database}-wal")
-        service._store.close = close_then_a_wal_is_left
-        with self.assertRaises(BackupConflictError):
-            service.restore_backup(backup)
-        self.assertEqual(service.read(kept.memory_id).content, "The memory in use now.")
-        self.assertEqual(service.count(), 1, "nothing replaced, nothing laid over it")
+    # D-127's expected failure (a refused restore laid another file's -wal over the memories) moved to
+    # tests/integration/test_foreign_sidecars.py when the owner approved the fix (2026-11-22): a rule change, the
+    # reopen now refuses and changes nothing.
 
     def test_canary_sqlite_lays_a_leftover_wal_over_a_replaced_file(self):
-        """Why the restore refuses: SQLite applies an earlier database's -wal to a file put in its place."""
+        """Why BIO CE checks every open: SQLite itself applies an earlier database's -wal to a file put in its place.
+        Rule change (D-127 fix, 2026-11-22): this canary uses a plain SQLite connection, because BIO CE's own open
+        now refuses that -wal (tests/integration/test_foreign_sidecars.py)."""
         path = self.root / "data" / "memories.sqlite3"
         leave_sidecars(path, self.root / "saved")
         path.unlink()
@@ -95,9 +77,11 @@ class StaleSidecarTests(unittest.TestCase):
         shutil.copy2(other, path)
         for suffix in ("-wal", "-shm"):
             shutil.copy2(self.root / "saved" / f"left{suffix}", f"{path}{suffix}")
-        store = SQLiteMemoryStore(path)
-        self.addCleanup(store.close)
-        self.assertEqual(len(store.list_current(SCOPE, limit=100)), 30, "the earlier pages came back over it")
+        with self.assertRaises(LeftoverSidecarsError):
+            SQLiteMemoryStore(path)
+        with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as raw:
+            self.assertEqual(raw.execute("SELECT COUNT(*) FROM memories").fetchone()[0], 30,
+                             "the earlier pages came back over it")
 
 
 if __name__ == "__main__":

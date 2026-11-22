@@ -29,9 +29,11 @@ from bio_ce.engine.external import ExternalEngineAdapter
 from bio_ce.engine.presentation import ActionState, EngineBanner, action_states, banner, engine_name
 from bio_ce.engine.switching import DEFAULT_SELECTION, EngineSelection, SwitchPhase
 from bio_ce.storage.backup import PAIR_MATCHED, BackupError, pair_path
+from bio_ce.storage.sidecars import LeftoverSidecarsError
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.exporter import UNENCRYPTED_NOTICE, ExportOptions, ExportRefused, write_export
-from bio_ce.ui.dialogs import ChoiceDialog, ConfirmDialog, ExportDialog, NameDialog, ReviewEditDialog, export_sources
+from bio_ce.ui.dialogs import (ChoiceDialog, ConfirmDialog, ExportDialog, NameDialog, ReviewEditDialog,
+                               explain_leftover_sidecars, export_sources)
 from bio_ce.ui.format import HOSTS, host_name
 from bio_ce.ui.i18n import resolve, set_language, t
 from bio_ce.ui.pending import PendingDeletes
@@ -1153,6 +1155,13 @@ class BIOCEDesktop:
         self.root.update_idletasks()
         try:
             report = self.service.restore_backup(source, control=getattr(self.connection_manager, "control", None))
+        except LeftoverSidecarsError as exc:
+            # D-127: the restore was refused and the memories file can't be opened again safely (a -wal BIO CE did
+            # not write for it is beside it). Nothing was changed; the app says why and closes.
+            self.root.configure(cursor="")
+            explain_leftover_sidecars(self.root, exc)
+            self.root.after_idle(self.close)
+            return False
         except BackupError as exc:
             self.notify("error", f"{say(exc)} " + t("app.restore.unchanged"), title=t("app.restore.failed"))
             return False

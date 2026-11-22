@@ -1565,6 +1565,18 @@ STRINGS: dict[str, object] = {
     "app.restore.button": "Replace memories",
     "app.restore.unchanged": "Your current memories were not changed.",
     "app.restore.failed": "Restore failed",
+    # D-127 (owner 2026-11-22): a -wal beside a data file that BIO CE did not write for it; nothing was opened.
+    "app.sidecars.title": "BIO CE did not open its data file",
+    "app.sidecars.body": "The {name}-wal file beside {name} was not written by BIO CE for this file. Opening it "
+                         "could lay another file's contents over your memories, so BIO CE did not open it and did "
+                         "not change or delete any file.\n\nFolder: {folder}\n\nMove {name}-wal and {name}-shm to "
+                         "another folder (keep them; don't delete them), then start BIO CE again. A file copy or a "
+                         "sync program (OneDrive, for example) may have left them.",
+    "app.sidecars.changed": "{name} is not the file BIO CE had open last, but that file's {name}-wal is still "
+                            "beside it. Opening it could lay that record over a different file, so BIO CE did not "
+                            "open it and did not change or delete any file.\n\nFolder: {folder}\n\nMove {name}-wal "
+                            "and {name}-shm to another folder (keep them; don't delete them), then start BIO CE "
+                            "again.",
     "app.restore.replace_failed": "BIO CE couldn't replace the database. Your current memories and the backup file were kept.",
     "app.restore.done": "The backup is now your active memory database.",
     "app.restore.memories_only": "Only memories were restored: the connection records file next to the backup was missing or didn't belong to it.",

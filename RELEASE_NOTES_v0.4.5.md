@@ -70,6 +70,13 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 
 ## Fixed
 
+- **Another file's write-ahead log could replace your memories (also in v0.4.4).** SQLite applies the
+  `memories.sqlite3-wal` beside the database whatever file wrote it, so one left by a hand copy or a sync tool was
+  laid over the memories as soon as the app, an MCP server or a session hook opened the file; the app's next close
+  made it permanent. BIO CE now opens its data files only over a -wal it wrote for that very file. Otherwise it opens
+  nothing and changes nothing: the app explains which files to move aside, an AI tool gets an error, a hook gives no
+  recall. Its own -wal after a crash opens as before. A normal close and every backup fold the -wal into the file
+  first, so none is left behind, and a backup gets its own mark so that one copied over the live file is told apart.
 - Session hooks no longer take the connection file's write lock to read it: with many AI tool sessions at once, a
   hook could wait 5 seconds and then add nothing. A recall a hook still gives up on is counted on the Connections card.
 - An item an AI tool saved to the inbox and you then kept as a memory was recorded as typed by you; it now keeps

@@ -36,6 +36,8 @@ from bio_ce.core.models import (
 )
 from bio_ce.db_diagnostics import watched
 from bio_ce.retrieval.fts5 import FTS5Retriever
+from bio_ce.storage import sidecars
+from bio_ce.storage.sidecars import fold_in
 
 
 _SCHEMA_VERSION = 1
@@ -82,6 +84,9 @@ class SQLiteMemoryStore:
         self._lock = threading.RLock()
         self._together = 0
         self._closed = False
+        # D-127 (owner 2026-11-22): a -wal left beside the file that BIO CE did not write for it is never applied;
+        # LeftoverSidecarsError and nothing is opened or changed. A writable connection records its session first.
+        self._session = sidecars.check(self.path, writable=not read_only) if self.path != ":memory:" else None
         self._connection = sqlite3.connect(
             database_uri,
             timeout=5.0,
@@ -101,6 +106,8 @@ class SQLiteMemoryStore:
         if self.path != ":memory:" and not read_only:
             self._connection.execute("PRAGMA journal_mode = WAL")
         self._initialize_schema()
+        if self._session is not None:
+            self._session.opened(self._connection)
 
     def _initialize_schema(self) -> None:
         with self._lock:
@@ -661,12 +668,15 @@ class SQLiteMemoryStore:
                 moved += 1
         return moved
 
-    def checkpoint(self) -> bool:
-        """TRUNCATE checkpoint; False while another connection still reads an older snapshot."""
+    def checkpoint(self, *, wait: bool = True) -> bool:
+        """TRUNCATE checkpoint; False while another connection still reads an older snapshot. ``wait=False``
+        (before a backup) does not wait for the readers: a busy file is just left as it is."""
         self._ensure_open()
         if self.read_only or self.path == ":memory:":
             return True
         with self._lock:
+            if not wait:
+                return fold_in(self._connection)
             result = self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         return result is not None and int(result[0]) == 0
 
@@ -873,8 +883,12 @@ class SQLiteMemoryStore:
     def close(self) -> None:
         with self._lock:
             if not self._closed:
+                if self._session is not None:
+                    fold_in(self._connection)  # D-127 a: a normal close leaves no -wal behind
                 self._connection.close()
                 self._closed = True
+                if self._session is not None:
+                    self._session.end()
 
     def __enter__(self) -> "SQLiteMemoryStore":
         self._ensure_open()
@@ -915,6 +929,8 @@ class SQLiteMemoryStore:
                 raise
             else:
                 self._connection.commit()
+                if self._session is not None:
+                    self._session.note_wal()
 
     @contextmanager
     def _read_transaction(self) -> Iterator[None]:
