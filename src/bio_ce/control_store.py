@@ -37,7 +37,6 @@ from urllib.parse import quote
 
 from bio_ce.db_diagnostics import watched
 from bio_ce.storage import sidecars
-from bio_ce.storage.sidecars import fold_in
 
 from bio_ce.spaces import (
     GENERAL_SPACE_ID,
@@ -494,8 +493,8 @@ class ControlStore:
     def close(self) -> None:
         with self._lock:
             session, self._session = getattr(self, "_session", None), None
-            if session is not None:
-                fold_in(self._connection)  # D-127 a: a normal close leaves no -wal behind
+            if session is not None:  # D-127 a: a normal close leaves no -wal behind (recorded)
+                session.checkpoint(self._connection, "TRUNCATE", wait=False)
             self._connection.close()
             if session is not None:
                 session.end()
@@ -539,6 +538,8 @@ class ControlStore:
     def checkpoint(self) -> bool:
         """Fold the write-ahead log into the file and empty it; False while another process holds a snapshot."""
         with self._lock:
+            if getattr(self, "_session", None) is not None:  # D-127: every change to the file is recorded
+                return self._session.checkpoint(self._connection, "TRUNCATE")
             row = self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         return row is not None and int(row[0]) == 0
 
@@ -590,7 +591,7 @@ class ControlStore:
             else:
                 self._connection.commit()
                 if getattr(self, "_session", None) is not None:
-                    self._session.note_wal()
+                    self._session.after_commit(self._connection)
 
     # Grants ---------------------------------------------------------------
 

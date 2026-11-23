@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Callable, Sequence
 import tkinter as tk
@@ -712,20 +713,61 @@ class ChoiceDialog(Dialog):
         return self.result  # type: ignore[return-value]
 
 
-def leftover_sidecars_text(error) -> tuple[str, str]:
-    """(title, text) that explain a refused data file (D-127): which file, why, where, and what to do."""
+def leftover_sidecars_text(error) -> tuple[str, list[tuple[str, str]]]:
+    """(title, [(kind, text)]) that explain a refused data file (D-127; owner 2026-11-24): why, the step that always
+    comes first (copy the whole data folder), then each choice with what it leads to. Kinds: why, first, then,
+    choice, result, folder."""
     from bio_ce.storage.sidecars import FILE_CHANGED
 
-    key = "app.sidecars.changed" if error.reason == FILE_CHANGED else "app.sidecars.body"
-    return t("app.sidecars.title"), t(key, name=error.database.name, folder=str(error.database.parent))
+    values = {"name": error.database.name, "folder": str(error.database.parent)}
+    why = "app.sidecars.why_changed" if error.reason == FILE_CHANGED else "app.sidecars.why_foreign"
+    parts = [("why", t(why, **values)), ("first", t("app.sidecars.first", **values)), ("then", t("app.sidecars.then"))]
+    for choice in ("move", "putback", "leave"):
+        parts += [("choice", t(f"app.sidecars.{choice}", **values)),
+                  ("result", t(f"app.sidecars.{choice}_result", **values))]
+    parts.append(("folder", t("app.sidecars.folder", **values)))
+    return t("app.sidecars.title"), parts
 
 
-def explain_leftover_sidecars(parent: tk.Misc, error) -> None:
-    """The app's screen for a refused data file (D-127): it says why and what to do; nothing was changed."""
-    from tkinter import messagebox
+class LeftoverSidecarsDialog(Dialog):
+    """The app's screen for a refused data file (D-127): why, what to do first, the choices; nothing was changed."""
 
-    title, text = leftover_sidecars_text(error)
-    messagebox.showerror(title, text, parent=parent)
+    def __init__(self, parent: tk.Misc, theme: Theme, error) -> None:
+        title, parts = leftover_sidecars_text(error)
+        super().__init__(parent, theme, title)
+        c = theme.colors
+        self.folder = error.database.parent
+        if not self.parent_window.winfo_viewable():  # at start the main window isn't shown yet
+            self.transient("")
+        tk.Label(self.content, text=title, font=theme.font("title"), background=c.surface, foreground=c.text,
+                 anchor="w").pack(fill="x", pady=(0, theme.px(SPACE_M)))
+        width = theme.px(620)
+        tk.Frame(self.content, width=width, height=0, background=c.surface).pack()  # the same width in every language
+        self.labels = []
+        for kind, text in parts:
+            font = "body_strong" if kind in ("first", "choice") else ("caption" if kind == "folder" else "body")
+            label = WrapLabel(self.content, text, font=theme.font(font), max_width=width,
+                              foreground=c.text_secondary if kind in ("result", "folder") else c.text)
+            pad = theme.px(SPACE_M) if kind in ("first", "then", "choice", "folder") else theme.px(SPACE_XXS)
+            label.pack(fill="x", pady=(pad, 0), padx=(theme.px(SPACE_L) if kind == "result" else 0, 0))
+            self.labels.append((kind, label))
+        self.folder_button = self.add_button(t("app.sidecars.open_folder"), self.open_folder)
+        self.close_button = self.add_button(t("common.close"), self.cancel, variant="primary")
+
+    def open_folder(self) -> None:
+        try:
+            os.startfile(str(self.folder))  # type: ignore[attr-defined]  # Explorer; nothing in it is touched
+        except OSError:
+            pass
+
+    def show(self, *, modal: bool = True) -> "LeftoverSidecarsDialog":
+        self.present(focus=self.close_button, modal=modal)
+        return self
+
+
+def explain_leftover_sidecars(parent: tk.Misc, error, theme: Theme | None = None) -> None:
+    """Show the screen for a refused data file and wait until it is closed (D-127)."""
+    LeftoverSidecarsDialog(parent, theme or Theme(parent.winfo_toplevel()), error).show()
 
 
 def ask_privacy_consent(root: tk.Tk, theme: Theme) -> bool:

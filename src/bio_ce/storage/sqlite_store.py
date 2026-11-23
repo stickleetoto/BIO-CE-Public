@@ -580,8 +580,12 @@ class SQLiteMemoryStore:
         if self.read_only:
             raise PermissionError("a read-only store cannot prepare a database replacement")
         with self._lock:
-            result = self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
-        if result is None or int(result[0]) != 0:
+            if self._session is not None:
+                done = self._session.checkpoint(self._connection, "TRUNCATE")
+            else:
+                result = self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                done = result is not None and int(result[0]) == 0
+        if not done:
             raise RuntimeError("database is in use; close connected readers and retry")
 
     def purge(self, scope: MemoryScope, memory_ids: list[str] | tuple[str, ...]) -> PurgeResult:
@@ -675,6 +679,8 @@ class SQLiteMemoryStore:
         if self.read_only or self.path == ":memory:":
             return True
         with self._lock:
+            if self._session is not None:  # D-127: every change to the file is recorded
+                return self._session.checkpoint(self._connection, "TRUNCATE", wait=wait)
             if not wait:
                 return fold_in(self._connection)
             result = self._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
@@ -883,8 +889,8 @@ class SQLiteMemoryStore:
     def close(self) -> None:
         with self._lock:
             if not self._closed:
-                if self._session is not None:
-                    fold_in(self._connection)  # D-127 a: a normal close leaves no -wal behind
+                if self._session is not None:  # D-127 a: a normal close leaves no -wal behind (recorded)
+                    self._session.checkpoint(self._connection, "TRUNCATE", wait=False)
                 self._connection.close()
                 self._closed = True
                 if self._session is not None:
@@ -930,7 +936,7 @@ class SQLiteMemoryStore:
             else:
                 self._connection.commit()
                 if self._session is not None:
-                    self._session.note_wal()
+                    self._session.after_commit(self._connection)
 
     @contextmanager
     def _read_transaction(self) -> Iterator[None]:

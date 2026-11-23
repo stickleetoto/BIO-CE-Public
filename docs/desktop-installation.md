@@ -62,6 +62,12 @@ lasting fact under BIO CE's rules.
 The database is not encrypted. Retraction hides a memory from BIO CE and from AI hosts but keeps earlier
 revisions inside the SQLite file; it is not secure deletion.
 
+**Don't copy or replace the files in `data` by hand, and don't keep the folder in a cloud sync folder (OneDrive,
+Dropbox, Google Drive).** SQLite applies the `memories.sqlite3-wal` beside the database whatever file it came from;
+one left by a copy or a sync program can be laid over your memories. Use **Settings → Create backup…** and
+**Restore** instead. BIO CE refuses to open a data file over a `-wal` it didn't write for that file and explains what
+to do; the first step is always to copy the whole data folder somewhere else.
+
 ## Update
 
 Run a newer BIO CE installer. Setup finds the existing installation, offers to close BIO CE (and any
@@ -73,6 +79,14 @@ connections valid because the MCP server path does not change.
 AI hosts are running (it asks first; a silent install closes them and records it in its log). Codex does not
 start BIO CE again inside a conversation that was open during the update, so memory tools fail there; a new
 conversation works. To avoid this, close Codex and Claude Code before you update.
+
+### Going back to an earlier version, and up again
+
+Install the earlier version's installer the same way; your data stays. **Before you install the newer version
+again, close the earlier one normally**: quit the BIO CE app and end the Codex and Claude Code sessions that use BIO
+CE. Setup closes a BIO CE server that is still running by force, and if v0.4.4 is stopped while it has unsaved
+changes in `memories.sqlite3-wal`, the newer version can't tell that file is BIO CE's own (v0.4.4 doesn't record it)
+and refuses it; moving it aside, as the app then explains, loses those last changes.
 
 ## Uninstall
 

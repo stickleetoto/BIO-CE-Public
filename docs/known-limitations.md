@@ -83,11 +83,18 @@
   is beside it, and, after going back to v0.4.4 and up again, a -wal v0.4.4 left in a crash (it stops then; moving
   the files aside loses that -wal's last changes, which stay in the moved file). Restore through Settings → Backup
   only.
+- **A crash while the drive is full can leave BIO CE refusing its own `-wal`.** BIO CE records each connection
+  before it writes; when the drive is full that record fails, but SQLite can still write into the `-wal` it has. If
+  BIO CE then stops unexpectedly, the next start (once there is room) refuses that `-wal` as not its own (found
+  2026-11-24, not fixed yet). Keep some free space on the drive with the data folder.
 - **A recall can be missed while another program holds BIO CE's files.** A session hook waits a short time and then
   gives up so the AI tool never waits on BIO CE; the Connections card counts such missed recalls for a week.
 - **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by
   v0.4.4 contains the control file whole, so it can contain the text of candidates still waiting; decide or discard
-  them before going back if that matters. Backups made by v0.4.5 contain no candidate.
+  them before going back if that matters. Backups made by v0.4.5 contain no candidate. **Before installing v0.4.5
+  again, close v0.4.4 normally**: quit the app and end the AI tool sessions that use BIO CE (their BIO CE servers
+  stop with them). A `-wal` file v0.4.4 leaves behind when it is stopped unexpectedly is refused by v0.4.5 (v0.4.4
+  doesn't record that the file is its own), and the app then asks you to move it aside, which loses its last changes.
 
 ## v0.4.4-rc4 (pre-release)
 

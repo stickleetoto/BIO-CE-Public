@@ -4,7 +4,8 @@ SQLite applies whatever ``<file>-wal`` lies beside a database when it opens it. 
 copy, a sync tool) made any open (the app, an MCP server, a hook) show the other file's memories, and the next
 writable close folded them into the file: the memories were gone. So, before any connection to a live database:
 
-- a -wal without frames, or one a running BIO CE process holds open (its live log), is fine;
+- a -wal without frames, or one a running BIO CE writer has open (its live log: a session record whose process still
+  runs; a file merely in use proves nothing, a scanner or a sync program holds files too), is fine;
 - a -wal with frames that nobody holds open is a leftover. It is opened only when a BIO CE session of this database
   left it (a crash; or a writer closed while a reader still had the file, so neither could fold it in) and the file
   is the one that session had open, and its header follows the last one BIO CE saw; else ``LeftoverSidecarsError``
@@ -28,6 +29,7 @@ its file number and creation time, so the token tells the copied file apart; a b
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,6 +37,7 @@ import secrets
 import sqlite3
 import struct
 import sys
+import threading
 import time
 
 NOT_WRITTEN_HERE = "not-written-here"
@@ -55,8 +58,10 @@ class LeftoverSidecarsError(RuntimeError):
         why = ("was not written by BIO CE for this file" if reason == NOT_WRITTEN_HERE
                else "was written for another file that had this name before")
         super().__init__(f"BIO CE did not open {name}: the {name}-wal file beside it {why}, and SQLite would lay it "
-                         f"over the memories. Nothing was changed. Move {name}-wal and {name}-shm out of the folder "
-                         "(keep them), then start BIO CE again.")
+                         "over the memories. Nothing was changed. Tell the user to open the BIO CE app, which "
+                         "explains it. First, copy the whole data folder to another place; then either move "
+                         f"{name}-wal and {name}-shm out of it (if that -wal was BIO CE's own, its last changes are "
+                         f"lost and stay only in the copy) or put back the {name} it belongs to.")
 
 
 @dataclass(frozen=True)
@@ -180,12 +185,16 @@ def _alive(record: dict) -> bool:
     return started is not None and (started == 0 or not record.get("started") or started == record["started"])
 
 
-def _write_json(path: Path, data: dict) -> None:
+def _write_json(path: Path, data: dict, *, durable: bool = True) -> None:
+    """``durable``: flushed to the drive before it replaces the old one, so a power cut right after still finds it.
+    A record a power cut may lose (the -wal header, the state after a checkpoint) skips that: the next start then
+    reads the one before, which still matches (a header one restart behind; "pending" until the state after)."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     with open(temporary, "w", encoding="utf-8") as stream:
         json.dump(data, stream)
-        stream.flush()
-        os.fsync(stream.fileno())  # a crash right after must still find it
+        if durable:
+            stream.flush()
+            os.fsync(stream.fileno())
     os.replace(temporary, path)
 
 
@@ -217,15 +226,24 @@ def _same_file(record: dict, current: Identity) -> bool:
         current.token in record.get("tokens", [known.get("token")])
 
 
+_THREADS = threading.Lock()  # this process's threads, one at a time (the byte lock is per open file)
+
+
 class _Lock:
-    """Serialises updates of ``<name>.wal.json`` between processes (a byte lock on ``<name>.lock``)."""
+    """Serialises the checkpoints and their records between processes (a byte lock on ``<name>.lock``, opened each
+    time so the data folder never stays held) and between this process's threads."""
 
     def __init__(self, folder: Path, name: str) -> None:
         self.path = folder / f"{name}.lock"
         self.stream = None
 
     def __enter__(self) -> "_Lock":
-        self.stream = open(self.path, "a+b")
+        _THREADS.acquire()
+        try:
+            self.stream = open(self.path, "a+b")
+        except OSError:
+            _THREADS.release()
+            raise
         if sys.platform == "win32":
             import msvcrt
 
@@ -248,6 +266,7 @@ class _Lock:
             except OSError:
                 pass
         self.stream.close()
+        _THREADS.release()
 
 
 def _record(header: WalHeader) -> dict:
@@ -261,9 +280,20 @@ def check(database: str | Path, *, writable: bool) -> "Session | None":
     header = None
     if path.is_file() and has_frames(path):
         header = wal_header(path)
-        if header is not None and not wal_in_use(path):
+        # Owner 2026-11-24: "a BIO CE process is writing it" is a live session record (its process still runs),
+        # never the file being in use: an antivirus scanner or a sync program holds files open too.
+        if header is not None and not _live_writer(path):
             _verdict(path, header)
     return Session(path, header) if writable else None
+
+
+def _live_writer(path: Path) -> bool:
+    """A BIO CE writable connection to this file is open now: its session record is not closed and its process
+    still runs (the same process id and start time)."""
+    folder = sessions_folder(path)
+    if not folder.is_dir():
+        return False
+    return any(not record.get("closed") and _alive(record) for _path, record in _sessions(folder, path.name))
 
 
 def _verdict(path: Path, header: WalHeader) -> None:
@@ -281,9 +311,44 @@ def _verdict(path: Path, header: WalHeader) -> None:
         try:
             last = WalHeader(int(seen["checkpoint"]), int(seen["salt1"]), int(seen["salt2"]))
         except (KeyError, TypeError, ValueError):
-            return
-        if not follows(last, header):
+            last = None
+        if last is not None and not follows(last, header):
             raise LeftoverSidecarsError(path, NOT_WRITTEN_HERE)
+    if not _matches_base(path, current):
+        raise LeftoverSidecarsError(path, FILE_CHANGED)
+
+
+# The file as the -wal's frames expect it (owner 2026-11-24 item 3): its state after the last checkpoint BIO CE made,
+# or when a session started with no frames. BIO CE's writable connections checkpoint only themselves
+# (``wal_autocheckpoint`` 0), each time under the lock: "pending" first, the new state after. So while frames are
+# left, the file is that state, or a checkpoint was cut off (pending: the file may be either).
+_AFTER_CHECKPOINT = None  # tests: called between a checkpoint and its record
+AUTO_CHECKPOINT_PAGES = 1000  # SQLite's own default, kept: the -wal is folded in once it grew this many pages
+CHECKPOINT_COMMITS = 100  # or after this many commits of one session (each BIO CE write is a few pages)
+
+
+def _state(path: Path) -> dict:
+    status = os.stat(path)
+    with open(path, "rb") as stream:
+        head = stream.read(100)
+        size = int.from_bytes(head[16:18], "big") if len(head) >= 18 else 0
+        page = 65536 if size == 1 else (size or 4096)
+        stream.seek(0)
+        first = stream.read(page)
+    return {"identity": identity(path).__dict__, "size": status.st_size, "mtime_ns": status.st_mtime_ns,
+            "page1": hashlib.sha256(first).hexdigest()}
+
+
+def _matches_base(path: Path, current: Identity) -> bool:
+    base = _read_json(sessions_folder(path) / f"{path.name}.base.json")
+    if not base or base.get("state", {}).get("identity") != current.__dict__:
+        return True  # nothing recorded for this very file (a new one, or before this check): as before
+    now = _state(path)
+    if now == base["state"]:
+        return True
+    if base.get("pending"):  # cut off in a checkpoint: the file changed after "since", or not at all
+        return now["mtime_ns"] >= int(base.get("since", 0)) or now == base.get("before")
+    return False
 
 
 class Session:
@@ -297,6 +362,8 @@ class Session:
         self.path = self.folder / f"{self.name}.{os.getpid()}.{secrets.token_hex(4)}{_SESSION_SUFFIX}"
         self._seen: WalHeader | None = None
         self._at_start = header  # the -wal's header before connecting (None: no frames)
+        self._commits = 0  # since this session's last checkpoint
+        self._wal_size = 0  # the -wal's size then
         self._data = {"db": self.name, "pid": os.getpid(), "started": _THIS_STARTED, "closed": False,
                       "identity": None, "tokens": []}
         if database.is_file():
@@ -308,9 +375,7 @@ class Session:
             if header is None and not has_frames(database):
                 # No frames: the next log may start afresh (new salts), and a crash before its first record must
                 # still find it is its own; the header record restarts with it.
-                with _Lock(self.folder, self.name):
-                    if not has_frames(database):
-                        (self.folder / f"{self.name}.wal.json").unlink(missing_ok=True)
+                (self.folder / f"{self.name}.wal.json").unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -323,14 +388,89 @@ class Session:
                 self._data["tokens"] = [0, token]  # a crash between the two writes still matches either
                 _write_json(self.path, self._data)
                 connection.execute(f"PRAGMA application_id = {token}")
-            current = identity(self.database)
+            status = os.stat(self.database)  # the token from SQLite: no second open of the file
+            current = Identity(int(status.st_ino), int(getattr(status, "st_birthtime_ns", None)
+                                                       or status.st_ctime_ns), token)
             if (self._data["identity"], self._data["tokens"]) != (current.__dict__, [current.token]):
                 self._data.update(identity=current.__dict__, tokens=[current.token])
                 _write_json(self.path, self._data)
         except (OSError, sqlite3.Error):
             pass
+        try:
+            connection.execute("PRAGMA wal_autocheckpoint = 0")  # checkpoints go through checkpoint() (recorded)
+        except sqlite3.Error:
+            pass
         if self._at_start is not None:
             self.note_wal(self._at_start)  # the log it opened over (a live one, or its own after a crash)
+        elif not has_frames(self.database):
+            self._record_base(quick=True)  # the file the frames of this session will be written for
+
+    def _record_base(self, *, pending: bool = False, before: dict | None = None, quick: bool = False) -> None:
+        """Write the file's state now (``pending``: a checkpoint is about to change it). Under the lock. ``quick``:
+        a recorded state with the same identity, size and modified time is taken as it is (a stat, no read)."""
+        target = self.folder / f"{self.name}.base.json"
+        try:
+            if quick:
+                known = _read_json(target)
+                status = os.stat(self.database)
+                state = (known or {}).get("state", {})
+                if known and not known.get("pending") and state.get("size") == status.st_size and \
+                        state.get("mtime_ns") == status.st_mtime_ns and state.get("identity") == self._data["identity"]:
+                    return
+                with _Lock(self.folder, self.name):
+                    if not has_frames(self.database):  # still none: another session didn't start writing meanwhile
+                        _write_json(target, {"pending": False, "state": _state(self.database)}, durable=False)
+                return
+            if pending:
+                _write_json(target, {"pending": True, "since": time.time_ns(), "before": before,
+                                     "state": before})
+                return
+            _write_json(target, {"pending": False, "state": _state(self.database)}, durable=False)
+        except OSError:
+            pass
+
+    def checkpoint(self, connection: sqlite3.Connection, mode: str = "PASSIVE", *, wait: bool = True) -> bool:
+        """A checkpoint BIO CE records: the state before ("pending"), then the state after. ``wait=False`` doesn't
+        wait for readers (a busy file is just left as it is). True when every frame was folded in."""
+        self._commits = 0
+        if not has_frames(self.database):
+            return True  # nothing to fold in: the file doesn't change
+        try:
+            with _Lock(self.folder, self.name):
+                known = _read_json(self.folder / f"{self.name}.base.json") or {}
+                self._record_base(pending=True, before=known.get("state") or _state(self.database))
+                previous = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+                if not wait:
+                    connection.execute("PRAGMA busy_timeout = 0")
+                try:
+                    row = connection.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+                finally:
+                    if not wait:
+                        connection.execute(f"PRAGMA busy_timeout = {previous}")
+                if _AFTER_CHECKPOINT is not None:
+                    _AFTER_CHECKPOINT()
+                self._record_base()
+            return row is not None and int(row[0]) == 0
+        except (OSError, sqlite3.Error):
+            return False
+
+    def after_commit(self, connection: sqlite3.Connection) -> None:
+        """After a write: note the -wal, and fold it in now and then (what SQLite's own checkpoint did): after
+        ``CHECKPOINT_COMMITS`` commits of this session, or once the -wal grew ``AUTO_CHECKPOINT_PAGES`` pages past its
+        size at this session's last checkpoint. (A checkpoint doesn't shrink the file, so its size alone can't say.)"""
+        self.note_wal()
+        self._commits += 1
+        try:
+            size = os.stat(f"{self.database}-wal").st_size
+        except OSError:
+            return
+        grown = (size - self._wal_size) // max(1, _page_size(connection))
+        if self._commits >= CHECKPOINT_COMMITS or grown >= AUTO_CHECKPOINT_PAGES:
+            self.checkpoint(connection, "PASSIVE", wait=False)
+            try:
+                self._wal_size = os.stat(f"{self.database}-wal").st_size
+            except OSError:
+                self._wal_size = 0
 
     def note_wal(self, header: WalHeader | None = None) -> None:
         """After a write: when the -wal's header changed, record it for every BIO CE process. Two processes may
@@ -338,9 +478,8 @@ class Session:
         header = header or wal_header(self.database)
         if header is None or header == self._seen:
             return
-        try:
-            with _Lock(self.folder, self.name):
-                _write_json(self.folder / f"{self.name}.wal.json", _record(header))
+        try:  # no lock: two writers in either order leave a header that still matches (``follows``)
+            _write_json(self.folder / f"{self.name}.wal.json", _record(header), durable=False)
             self._seen = header
         except OSError:
             pass
@@ -363,6 +502,24 @@ class Session:
                     path.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _page_size(connection: sqlite3.Connection) -> int:
+    try:
+        return int(connection.execute("PRAGMA page_size").fetchone()[0])
+    except sqlite3.Error:
+        return 4096
+
+
+def recorded_checkpoint(database: str | Path, connection: sqlite3.Connection) -> bool:
+    """A TRUNCATE checkpoint by a connection that has no session (the MCP server's idle release), recorded the same
+    way; it doesn't wait for readers."""
+    path = Path(database)
+    session = Session.__new__(Session)
+    session.database, session.folder, session.name = path, sessions_folder(path), path.name
+    if not session.folder.is_dir():
+        return fold_in(connection)
+    return session.checkpoint(connection, "TRUNCATE", wait=False)
 
 
 def fold_in(connection: sqlite3.Connection) -> bool:

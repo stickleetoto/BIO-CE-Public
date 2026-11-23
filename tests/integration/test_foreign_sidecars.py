@@ -57,6 +57,20 @@ for number in range(int(sys.argv[3])):
 os._exit(9)  # killed: no close, the -wal and the session record stay
 """
 
+KILLED_IN_CHECKPOINT = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from bio_ce.core.models import MemoryScope, SourceProvenance
+from bio_ce.storage import sidecars
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+scope, source = MemoryScope('bio-ce-personal', 'default'), SourceProvenance('user-entered', 't')
+store = SQLiteMemoryStore(sys.argv[2])
+for number in range(3):
+    store.add(scope, title=f'Before the checkpoint {number}', content='A memory before the checkpoint.', source=source)
+sidecars._AFTER_CHECKPOINT = lambda: os._exit(9)  # killed after the file changed, before the change is recorded
+store._session.checkpoint(store._connection, 'PASSIVE')
+"""
+
 
 def titles(database: Path) -> list[str]:
     store = SQLiteMemoryStore(database)
@@ -146,6 +160,25 @@ class AppStartTests(_Fixture):
         self.assertIn("-wal", str(error))
         self.assert_live_after_moving_the_wal_aside()
 
+    def test_another_files_wal_held_open_by_another_program_is_still_refused(self):
+        """Owner 2026-11-24 item 2: "a BIO CE process is writing it" rests on a live session record, not on the file
+        being in use. An antivirus scanner or a sync program holds the -wal open (here: a plain handle that shares
+        everything, as they do); Windows then refuses an exclusive open, which alone used to pass for a live log."""
+        self.place(self.other_wal())
+        holder = open(f"{self.database}-wal", "rb")  # noqa: SIM115 - held for the test, like a scanner
+        self.addCleanup(holder.close)
+        self.assertTrue(sidecars.wal_in_use(self.database), "the file is in use, by someone else")
+        self.assert_refused_untouched(lambda: DesktopMemoryService(self.database))
+        self.assert_refused_untouched(lambda: SQLiteMemoryStore(self.database, read_only=True))
+
+    def test_a_wal_a_live_bio_ce_writer_has_open_is_opened(self):
+        writer = SQLiteMemoryStore(self.database)
+        self.addCleanup(writer.close)
+        writer.add(SCOPE, title="Live writer", content="Written by a store still open.", source=SOURCE)
+        reader = SQLiteMemoryStore(self.database, read_only=True)
+        self.addCleanup(reader.close)
+        self.assertEqual(sorted(r.title for r in reader.list_current(SCOPE, limit=10)), ["Live", "Live writer"])
+
     def test_an_old_wal_of_this_file_is_refused(self):
         self.place(self.old_wal())
         self.assert_refused_untouched(lambda: DesktopMemoryService(self.database))
@@ -201,6 +234,48 @@ class AppStartTests(_Fixture):
         shutil.copyfile(other, self.database)  # same NTFS file and creation time; another database inside
         error = self.assert_refused_untouched(lambda: DesktopMemoryService(self.database))
         self.assertEqual(error.reason, sidecars.FILE_CHANGED)
+
+    def test_an_older_copy_of_this_file_copied_over_its_own_crash_wal_is_refused(self):
+        """Owner 2026-11-24 item 3: an older copy of the same file has its file number, creation time and token, so
+        only the file's state at the last checkpoint (size, modified time, first page) tells it apart."""
+        old = self.root / "older-copy.sqlite3"
+        shutil.copy2(self.database, old)
+        store = SQLiteMemoryStore(self.database)
+        store.add(SCOPE, title="Later", content="Written after the older copy was taken.", source=SOURCE)
+        store.close()
+        for copy in (shutil.copyfile, shutil.copy2):  # a new modified time, and the copy's own
+            with self.subTest(copy=copy.__name__):
+                self.killed_writer()
+                kept = self.root / f"kept-{copy.__name__}"
+                kept.mkdir()
+                shutil.copy2(self.database, kept / "memories.sqlite3")
+                copy(old, self.database)  # in place over the live file
+                error = self.assert_refused_untouched(lambda: DesktopMemoryService(self.database))
+                self.assertEqual(error.reason, sidecars.FILE_CHANGED)
+                # The person puts the right file back, keeping its modified time (as Explorer's copy does).
+                shutil.copy2(kept / "memories.sqlite3", self.database)
+                self.assertIn("Later", titles(self.database), "and its own -wal opens over it again")
+
+    def test_its_own_wal_after_a_crash_in_the_middle_of_a_checkpoint_opens(self):
+        completed = subprocess.run([sys.executable, "-c", KILLED_IN_CHECKPOINT, str(SRC), str(self.database)],
+                                   capture_output=True, text=True, timeout=120)
+        self.assertEqual(completed.returncode, 9, completed.stderr)
+        self.assertGreater(Path(f"{self.database}-wal").stat().st_size, 0)
+        self.assertEqual(titles(self.database), ["Before the checkpoint 0", "Before the checkpoint 1",
+                                                 "Before the checkpoint 2", "Live"])
+
+    def test_a_long_session_folds_its_wal_in_itself_and_records_the_file(self):
+        store = SQLiteMemoryStore(self.database)
+        self.addCleanup(store.close)
+        for number in range(600):
+            store.add(SCOPE, title=f"Many {number}", content=f"One of many memories {number}. " * 20, source=SOURCE)
+        self.assertEqual(int(store._connection.execute("PRAGMA wal_autocheckpoint").fetchone()[0]), 0,
+                         "BIO CE checkpoints itself, so each change to the file is recorded")
+        base = json.loads((sidecars.sessions_folder(self.database) / "memories.sqlite3.base.json").read_text())
+        self.assertFalse(base["pending"])
+        self.assertEqual(base["state"]["size"], self.database.stat().st_size)
+        self.assertLess(Path(f"{self.database}-wal").stat().st_size // 4096, 5 * sidecars.AUTO_CHECKPOINT_PAGES,
+                        "the -wal was folded in along the way")
 
     def test_a_version_before_this_one_left_its_wal_after_a_crash_opens(self):
         """The first start after an upgrade from v0.4.4-rc4 (Setup closes a running MCP server by force)."""
@@ -375,19 +450,37 @@ class ExplanationTextTests(unittest.TestCase):
         from bio_ce.ui.dialogs import leftover_sidecars_text
         from bio_ce.ui.i18n import language, set_language
 
+        """Owner 2026-11-24 item 1: the first step is always a copy of the whole data folder; then each choice with
+        its result, saying that moving a -wal that was BIO CE's own (a misjudgment) loses its last changes."""
         database = Path(tempfile.gettempdir()) / "data" / "memories.sqlite3"
         before = language()
+        words = {"ko": ("데이터 폴더 전체", "다른 위치에 복사", "마지막 쓰기를 잃습니다", "복사본에만"),
+                 "en": ("the whole data folder", "to another place", "the last changes in it are lost",
+                        "only in your copy")}
         try:
-            for code, move in (("ko", "다른 폴더로 옮긴 뒤"), ("en", "to another folder")):
+            for code in ("ko", "en"):
                 for reason in (sidecars.NOT_WRITTEN_HERE, sidecars.FILE_CHANGED):
                     with self.subTest(language=code, reason=reason):
                         set_language(code)
-                        title, text = leftover_sidecars_text(LeftoverSidecarsError(database, reason))
+                        title, parts = leftover_sidecars_text(LeftoverSidecarsError(database, reason))
                         self.assertTrue(title)
-                        for part in ("memories.sqlite3-wal", "memories.sqlite3-shm", str(database.parent), move):
+                        kinds = [kind for kind, _text in parts]
+                        self.assertEqual(kinds[:3], ["why", "first", "then"], "the copy comes first, always")
+                        self.assertEqual(kinds.count("choice"), 3)
+                        self.assertEqual(kinds.count("result"), 3)
+                        text = "\n".join(part for _kind, part in parts)
+                        for part in ("memories.sqlite3-wal", "memories.sqlite3-shm", str(database.parent),
+                                     *words[code]):
                             self.assertIn(part, text)
+                        first = parts[1][1]
+                        self.assertIn(words[code][0], first)
         finally:
             set_language(before)
+
+    def test_the_ai_tools_error_says_to_copy_the_folder_first(self):
+        text = str(LeftoverSidecarsError(Path("x") / "memories.sqlite3", sidecars.NOT_WRITTEN_HERE))
+        self.assertLess(text.index("copy the whole data folder"), text.index("move memories.sqlite3-wal"))
+        self.assertIn("last changes are lost", text)
 
 
 class GuardUnitTests(unittest.TestCase):

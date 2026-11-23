@@ -721,7 +721,7 @@ def run_desktop(argv: list[str] | None = None) -> int:
     def refused(exc: LeftoverSidecarsError) -> int:
         # D-127 (owner 2026-11-22): a -wal BIO CE did not write for a data file; nothing was opened or changed.
         set_language(resolve(None))  # the control file may be the one refused: Setup's or Windows' language
-        explain_leftover_sidecars(root, exc)
+        explain_leftover_sidecars(root, exc, theme)
         root.destroy()
         return 2
 

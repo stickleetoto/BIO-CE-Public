@@ -1159,7 +1159,7 @@ class BIOCEDesktop:
             # D-127: the restore was refused and the memories file can't be opened again safely (a -wal BIO CE did
             # not write for it is beside it). Nothing was changed; the app says why and closes.
             self.root.configure(cursor="")
-            explain_leftover_sidecars(self.root, exc)
+            explain_leftover_sidecars(self.root, exc, self.theme)
             self.root.after_idle(self.close)
             return False
         except BackupError as exc:

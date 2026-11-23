@@ -63,6 +63,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_stale_sidecars.py": None,
     # D-127 fix (owner 2026-11-22): a -wal BIO CE did not write for the file is never applied (app, MCP, hooks)
     "tests/integration/test_foreign_sidecars.py": None,
+    # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
+    "tests/integration/test_disk_full.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     "tests/integration/test_stabilization_paths_and_reviews.py": ("backup_and_restore",),

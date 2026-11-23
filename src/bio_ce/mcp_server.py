@@ -168,7 +168,7 @@ def _checkpoint(path: Path) -> None:
     except sqlite3.Error:
         return
     try:
-        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        sidecars.recorded_checkpoint(path, connection)  # D-127: the change to the file is recorded
     except sqlite3.Error:
         pass
     finally:
