@@ -87,7 +87,10 @@ class ControlCharacterImportTests(unittest.TestCase):
         shown = [item.content for item in self.page.preview.items]
         spaces = (*self.control.spaces(), PERSONAL_SPACE)
         self.service.import_service(self.control, spaces).commit(self.page.preview)
-        saved = sorted(item.content for item in self.service.inbox())
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories of the space at once (they
+        # were in its inbox).
+        general = next(space for space in spaces if space.space_id == "general")
+        saved = sorted(item.content for item in self.service._store.list_current(general.curated, limit=50))
         self.assertEqual(saved, sorted(shown))
         self.assertIn("The user  likes\ttabs  in Go code.", saved)  # the tab is stored as it was
 

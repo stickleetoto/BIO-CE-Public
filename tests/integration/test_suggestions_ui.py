@@ -227,11 +227,12 @@ class SuggestionsUiTests(unittest.TestCase):
         self.assertEqual(self.page.find(), 0)
 
     def test_review_and_keep_an_import_filters_to_that_import(self):
-        spaces = self.app.spaces()
-        preview = self.service.import_planner(spaces, size_limit=2000).preview(
-            parse_text("[2025-02-01] - The user speaks Korean and English.\n[unknown] - The user is left-handed."),
-            source="claude", destination="general")
-        batch = self.service.import_service(self.control, spaces).commit(preview)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import no longer goes to the inbox; "Review and keep" is
+        # for a batch an earlier version put there (tests/v04_import.py), as this one.
+        from tests.v04_import import v04_import
+        general = next(space for space in self.app.spaces() if space.space_id == "general")
+        batch = v04_import(self.service._store, self.control, general,
+                           ["The user speaks Korean and English.", "The user is left-handed."], source="claude")
         self.app.show_page("import")
         self.app.importer.refresh()
         self.assertEqual(self.app.importer.review_and_keep(batch.batch_id), 2)

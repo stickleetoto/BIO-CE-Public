@@ -207,6 +207,10 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     # importer.py
     ("BIO CE couldn't read this file's text encoding. Save it as UTF-8 and try again.", "svc.import.encoding"),
     ("Choose a .md or .txt file.", "svc.import.file_type"),
+    ("The list of skipped entries can't be written into BIO CE's data folder; choose another folder.",
+     "svc.import.skipped_in_data"),
+    ("may conflict with a memory you have; it is not imported and is listed in the skipped file",
+     "svc.import.conflict_skipped"),
     ("This file is larger than 5 MB. Split it and import the parts one by one.", "svc.import.too_large"),
     ("This has {count} entries; BIO CE imports at most {limit} at once. Split it and import the parts one by one.",
      "svc.import.too_many"),

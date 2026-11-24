@@ -774,7 +774,13 @@ BIO_TOOLS = (
     "bio_memory_create",
     "bio_memory_update",
     "bio_memory_retract",
+    # v0.5 V4 (BIO_CE_V05_MODEL.md §7.3): the space tools. A connection approved before has the six above only;
+    # the Connections card offers the update (tool_approval_outdated), BIO CE never changes it silently.
+    "bio_space_list",
+    "bio_space_create",
+    "bio_memory_move",
 )
+V05_TOOLS = BIO_TOOLS[-3:]
 _CODEX_MARKER = "# Added by BIO CE: Auto memory lets Codex call this BIO CE tool without asking."
 _CODEX_BLOCK = re.compile(
     re.escape(_CODEX_MARKER) + r"\r?\n\[mcp_servers\.bio-ce\.tools\.(\w+)\]\r?\napproval_mode = \"approve\"\r?\n"
@@ -839,20 +845,33 @@ def set_tool_approval(host: str, path: Path, enabled: bool) -> bool:
     return True
 
 
-def tool_approval_enabled(host: str, path: Path) -> bool:
+def _approved_tools(host: str, path: Path) -> set[str]:
     if not path.is_file():
-        return False
+        return set()
     try:
         if host == "claude":
-            allow = (_load_json(path).get("permissions") or {}).get("allow") or []
-            return all(rule in allow for rule in claude_tool_rules())
+            allow = set((_load_json(path).get("permissions") or {}).get("allow") or [])
+            return {tool for tool, rule in zip(BIO_TOOLS, claude_tool_rules()) if rule in allow}
         import tomllib
 
         tools = (tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers") or {}).get("bio-ce", {})
         tools = tools.get("tools") or {}
-        return all((tools.get(tool) or {}).get("approval_mode") == "approve" for tool in BIO_TOOLS)
+        return {tool for tool in BIO_TOOLS if (tools.get(tool) or {}).get("approval_mode") == "approve"}
     except (OSError, ValueError):
-        return False
+        return set()
+
+
+def tool_approval_enabled(host: str, path: Path) -> bool:
+    """On when BIO CE's tools are approved. v0.5: a list approved before the space tools counts as on (and
+    ``tool_approval_outdated``), so an upgrade never makes it look switched off."""
+    approved = _approved_tools(host, path)
+    return set(BIO_TOOLS) - set(V05_TOOLS) <= approved
+
+
+def tool_approval_outdated(host: str, path: Path) -> bool:
+    """v0.5 V4 (§7.3): approved before the space tools came; the Connections card offers the update."""
+    approved = _approved_tools(host, path)
+    return tool_approval_enabled(host, path) and not set(V05_TOOLS) <= approved
 
 
 def _handler(host: str, event: str, command: HookCommand) -> dict[str, Any]:

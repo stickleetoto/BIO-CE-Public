@@ -326,8 +326,15 @@ class ImportKillTests(_KillHarness):
         self.integrity(db)
         service, control = self.startup(db, "night import")
         store = service._store
-        self.assertEqual(store.count_current(PERSONAL_SPACE.curated), 50)  # nothing that was there is lost
-        inbox = _all(store, PERSONAL_SPACE.inbox)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories of the space at once (they
+        # were inbox items), so they sit beside the 50 that were there; the all-or-nothing check is the same.
+        def imported_now():
+            return [r for r in _all(store, PERSONAL_SPACE.curated) if r.source.metadata.get("batch_id")]
+
+        existing = [r for r in _all(store, PERSONAL_SPACE.curated) if not r.source.metadata.get("batch_id")]
+        self.assertEqual(len(existing), 50)  # nothing that was there is lost
+        self.assertEqual(_all(store, PERSONAL_SPACE.inbox), [])
+        inbox = imported_now()
         batches = control.import_batches()
         self.assertLessEqual(len(batches), 1)
         if not batches:
@@ -347,7 +354,7 @@ class ImportKillTests(_KillHarness):
                                                        destination="personal")
         if preview.selected():
             service.import_service(control, spaces).commit(preview)
-        contents = [r.content for r in _all(store, PERSONAL_SPACE.inbox)]
+        contents = [r.content for r in imported_now()]
         duplicates = len(contents) - len(set(contents))
         self.assertEqual((len(set(contents)), duplicates), (IMPORT_ENTRIES, 0))
         self.integrity(db)

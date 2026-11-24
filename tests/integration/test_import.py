@@ -194,7 +194,8 @@ class PreviewTests(_Fixture):
         self.assertEqual(self.store.inbox_items(), [])  # positive control below shows a commit does write
         self.planner.set_destination(preview, [preview.items[0].key], "personal")
         self.assertTrue(preview.ready())
-        self.assertEqual(self.service.commit(preview).to_inbox, 1)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an entry becomes a memory at once ("stored", was to_inbox).
+        self.assertEqual(self.service.commit(preview).stored, 1)
 
     def test_dates_are_claimed_until_the_user_confirms_them(self):
         preview = self.preview("[2025-01-01] - Likes tea.\n[unknown] - Likes jazz.\n[2025-02] - Likes rain.")
@@ -208,8 +209,9 @@ class PreviewTests(_Fixture):
         with self.assertRaises(ValueError):
             self.planner.set_date(preview, rain.key, "next week")
         result = self.service.commit(preview)
+        # Rule change, v0.5 V4c (§3): the entries are memories of the space at once (they were in its inbox).
         stored = {revision.content: revision.source.metadata
-                  for revision in self.store.list_current(PERSONAL_SPACE.inbox, limit=10)}
+                  for revision in self.store.list_current(PERSONAL_SPACE.curated, limit=10)}
         self.assertEqual(stored["Likes tea."]["said_at"], "2025-01-01")
         self.assertNotIn("said_at", stored["Likes jazz."])
         self.assertNotIn("claimed_date", stored["Likes jazz."])
@@ -264,20 +266,24 @@ class PreviewTests(_Fixture):
         self.assertEqual(long_entry.state, NEW)
 
     def test_existing_memories_are_skipped_and_different_ones_go_to_review(self):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3, M9): "may conflict" is similarity >= 0.82 without the same
+        # text; such an entry is not imported but listed in the skipped file (it used to go to review). An entry on
+        # the same topic below 0.82 is New.
         current = self.store.add(PERSONAL_SPACE.curated, title="Coffee", content="The user drinks two cups of coffee "
                                  "every morning before work.", source=USER)
         preview = self.preview("[2025-01-01] - The user drinks two cups of coffee every morning before work.\n"
-                               "[2025-01-02] - The user drinks green tea every morning instead of coffee before work.\n"
-                               "[2025-01-03] - Plays the cello on weekends.")
-        same, differs, fresh = preview.items
+                               "[2025-01-02] - The user drinks three cups of coffee every morning before work.\n"
+                               "[2025-01-03] - The user drinks green tea every morning instead of coffee before work.\n"
+                               "[2025-01-04] - Plays the cello on weekends.")
+        same, differs, topic, fresh = preview.items
         self.assertEqual((same.state, same.checked, same.match_id), (EXISTS, False, current.memory_id))
-        self.assertEqual((differs.state, differs.checked, differs.match_id), (CONFLICT, True, current.memory_id))
-        self.assertEqual(fresh.state, NEW)
-        result = self.service.commit(preview)
-        self.assertEqual((result.to_inbox, result.to_review), (1, 1))
-        review = self.control.reviews()[0]
-        self.assertEqual((review.kind, review.memory_id, review.expected_revision_id),
-                         ("update", current.memory_id, current.revision_id))
+        self.assertEqual((differs.state, differs.checked, differs.match_id), (CONFLICT, False, current.memory_id))
+        self.assertEqual((topic.state, fresh.state), (NEW, NEW))
+        folder = Path(self.temp.name) / "skipped"
+        result = self.service.commit(preview, skipped_folder=folder)
+        self.assertEqual((result.stored, result.skipped), (2, 1))
+        self.assertTrue(Path(result.skipped_file).is_file())
+        self.assertEqual(self.control.reviews(), ())
         self.assertEqual(self.store.read(PERSONAL_SPACE.curated, current.memory_id).revision_id,
                          current.revision_id)  # nothing was overwritten
         self.assertEqual(preview.summary()["exists"], 1)
@@ -293,11 +299,15 @@ class PreviewTests(_Fixture):
         self.store.add(PERSONAL_SPACE.inbox, title=bike, content=bike, source=USER)
         states = {item.content: item.state for item in self.preview(text).items}
         self.assertEqual(states, {line: NEW for line in (*others, same_topic)})  # inbox items: merging handles them
-        memory = self.store.add(PERSONAL_SPACE.curated, title=bike, content=bike, source=USER)
+        self.store.add(PERSONAL_SPACE.curated, title=bike, content=bike, source=USER)
         items = {item.content: item for item in self.preview(text).items}
         self.assertEqual([items[line].state for line in others], [NEW, NEW, NEW])
-        self.assertEqual((items[same_topic].state, items[same_topic].match_id), (CONFLICT, memory.memory_id))
+        # Rule change, v0.5 V4c (§3, M9): only similarity >= 0.82 may conflict; the same topic in other words is New.
+        self.assertEqual(items[same_topic].state, NEW)
 
+    # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3, §9.3): imports no longer go to the inbox, and merge suggestions
+    # (curation) are removed in V5; this test of the two together is one §9.3 splits off and deletes.
+    @unittest.skip("v0.5 V4: imports no longer go to the inbox; curation is deleted in V5 (§9.3)")
     def test_near_repeats_of_inbox_items_import_and_become_merge_suggestions(self):
         """The GUI checklist's merge-sample (2026-11-16): lines that add to an inbox item import as New and give a
         Merge suggestion with that item; a line on another topic gives none."""
@@ -335,7 +345,8 @@ class PreviewTests(_Fixture):
         self.planner.edit(preview, rain.key, "Likes summer rain.")
         self.assertEqual((rain.claimed_date, rain.said_at), (None, "2024-12-24"))  # ... stays
         result = self.service.commit(preview)
-        stored = {r.content: r.source.metadata for r in self.store.list_current(PERSONAL_SPACE.inbox, limit=10)}
+        # Rule change, v0.5 V4c (§3): the entries are memories at once (they were in the inbox).
+        stored = {r.content: r.source.metadata for r in self.store.list_current(PERSONAL_SPACE.curated, limit=10)}
         self.assertNotIn("claimed_date", stored["시험용: 사용자는 토요일마다 자전거를 탄다."])
         self.assertTrue(result.batch_id)
 
@@ -363,17 +374,20 @@ class PreviewTests(_Fixture):
         self.assertEqual([item.checked for item in general.items], [True, True, True, False, False, True])
 
     def test_paths_need_review_outside_personal_and_project_names_get_a_hint(self):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3, M12): a local path is imported like any other entry, in every
+        # space (outside Personal it used to wait for review). Project names still get a hint.
         text = (r"[2025-01-01] - Keeps the Alpha design notes in D:\Work\Alpha\notes." + "\n"
                 "[2025-01-02] - Leads the Alpha rewrite this year.")
         general = self.preview(text, destination="general")
-        self.assertEqual(general.items[0].state, PATH_REVIEW)
+        self.assertEqual(general.items[0].state, NEW)
         personal = self.preview(text, destination="personal")
         self.assertEqual(personal.items[0].state, NEW)
         self.assertEqual(personal.items[1].project_hint, "Alpha")
         result = self.service.commit(general)
-        self.assertEqual(result.to_review, 1)
-        review = self.control.reviews()[0]
-        self.assertEqual((review.kind, review.metadata["namespace"]), ("create", "default.inbox"))
+        self.assertEqual(result.stored, 2)
+        self.assertEqual(self.control.reviews(), ())
+        self.assertIn(r"Keeps the Alpha design notes in D:\Work\Alpha\notes.",
+                      {r.content for r in self.store.list_current(GENERAL, limit=10)})
 
     def test_repeated_entries_in_one_batch(self):
         preview = self.preview("[2025-01-01] - Likes tea.\n[2025-01-02] - likes  TEA.\n[2025-01-03] - Likes jazz.")
@@ -415,20 +429,20 @@ class CommitAndUndoTests(_Fixture):
         slack = 1.5 if os.environ.get("PYTEST_XDIST_WORKER") else 1.0
         self.assertLess(preview_seconds, 10.0 * slack)
         self.assertLess(save_seconds, 30.0 * slack)
-        self.assertEqual((result.status, result.to_inbox), ("complete", 1000))
-        self.assertEqual(self.store.count_current(PERSONAL_SPACE.inbox), 1000)
-        usage = self.control.inbox_usage()
-        created = self.control.import_batch(result.batch_id)["created_at"]
-        self.assertTrue(all(row["first_seen"] == created for row in usage.values()))
+        # Rule change, v0.5 V4c (§3): the entries are memories at once (they were in the inbox, with inbox usage).
+        self.assertEqual((result.status, result.stored), ("complete", 1000))
+        self.assertEqual(self.store.count_current(PERSONAL_SPACE.curated), 2000)
+        self.assertEqual(self.store.count_current(PERSONAL_SPACE.inbox), 0)
 
     def test_an_interrupted_import_is_partial_and_a_retry_finishes_without_copies(self):
         preview = self.preview(self.many(250))
+        # Rule change, v0.5 V4c (§3): counted as memories ("stored", was to_inbox), in the space itself.
         first = self.service.commit(preview, fail_after_chunks=2)
-        self.assertEqual((first.status, first.to_inbox), ("partial", 200))
+        self.assertEqual((first.status, first.stored), ("partial", 200))
         self.assertEqual(self.control.import_batch(first.batch_id)["status"], "partial")
         second = self.service.commit(preview, batch_id=first.batch_id)
-        self.assertEqual((second.status, second.to_inbox), ("complete", 250))
-        self.assertEqual(self.store.count_current(PERSONAL_SPACE.inbox), 250)
+        self.assertEqual((second.status, second.stored), ("complete", 250))
+        self.assertEqual(self.store.count_current(PERSONAL_SPACE.curated), 250)
 
     def test_batches_store_no_file_names_and_the_audit_has_counts_only(self):
         preview = self.preview("[2025-01-01] - Likes tea.\n[2025-01-02] - Likes jazz.")
@@ -440,34 +454,33 @@ class CommitAndUndoTests(_Fixture):
         self.assertNotIn("Likes tea", repr(row))
         entry = [e for e in self.control.recent_activity() if e.action == "import"][0]
         self.assertIsNone(entry.title)
-        self.assertEqual(entry.detail["inbox"], 2)
+        self.assertEqual(entry.detail["memories"], 2)  # rule change, V4c (§3): was "inbox"
         self.assertEqual(self.control.import_batches()[0]["batch_id"], result.batch_id)
 
     def test_undo_removes_what_is_still_in_the_inbox_and_keeps_what_was_sorted(self):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import makes memories at once, so undoing it retracts
+        # them (each can be brought back) instead of deleting inbox items; one the user changed since is kept. An
+        # entry that may conflict is not imported (no review to close). Old inbox batches: test_v4_import.
         preview = self.preview("[2025-01-01] - Undo marker zebra tea.\n[2025-01-02] - Undo marker zebra jazz.\n"
                                "[2025-01-03] - Undo marker zebra rain.")
         current = self.store.add(PERSONAL_SPACE.curated, title="Rain", content="The user likes rain on the roof at "
                                  "night when reading.", source=USER)
-        conflict = self.planner.preview(parse_text("[2025-01-04] - The user likes rain on the window at night when "
+        conflict = self.planner.preview(parse_text("[2025-01-04] - The user likes rain on the roof at night when "
                                                    "sleeping."), source="claude", destination="personal")
         self.assertEqual(conflict.items[0].state, CONFLICT)
         first = self.service.commit(preview)
-        review = self.service.commit(conflict)
-        kept_id = [r for r in self.store.list_current(PERSONAL_SPACE.inbox, limit=10)
-                   if r.content == "Undo marker zebra jazz."][0].memory_id
-        # The user already sorted one entry: it becomes a curated memory, the inbox copy is gone.
-        self.store.add(PERSONAL_SPACE.curated, title="Jazz", content="Undo marker zebra jazz.", source=USER)
-        from bio_ce.inbox import discard_inbox_items
-        discard_inbox_items(self.store, self.control, inbox_scope(PERSONAL_SPACE.curated), [kept_id])
+        with self.assertRaises(ImportRejected):  # nothing else selected: nothing is written, not even the list
+            self.service.commit(conflict, skipped_folder=Path(self.temp.name) / "skipped")
+        jazz = [r for r in self.store.list_current(PERSONAL_SPACE.curated, limit=10)
+                if r.content == "Undo marker zebra jazz."][0]
+        # The user changed one entry since: it is theirs now and stays.
+        self.store.revise(PERSONAL_SPACE.curated, jazz.memory_id, expected_revision_id=jazz.revision_id,
+                          title="Jazz", content="Undo marker zebra jazz, on Fridays.", source=USER)
         outcome = self.service.undo(first.batch_id)
-        self.assertEqual(outcome, {"removed": 2, "kept": 1, "reviews_closed": 0})
-        self.assertEqual(self.store.list_current(PERSONAL_SPACE.inbox, limit=10), ())
-        self.store.checkpoint()
-        self.assertNotIn(b"zebra tea", self.database.read_bytes())
-        self.assertNotIn(b"zebra rain", self.database.read_bytes())
-        self.assertIn("Jazz", {r.title for r in self.store.list_current(PERSONAL_SPACE.curated, limit=10)})
-        closed = self.service.undo(review.batch_id)
-        self.assertEqual(closed["reviews_closed"], 1)
+        self.assertEqual((outcome["removed"], outcome["retracted"], outcome["kept"], outcome["reviews_closed"]),
+                         (0, 2, 1, 0))
+        self.assertEqual({r.content for r in self.store.list_current(PERSONAL_SPACE.curated, limit=10)},
+                         {current.content, "Undo marker zebra jazz, on Fridays."})
         self.assertEqual(self.control.reviews(), ())
         self.assertEqual(self.store.read(PERSONAL_SPACE.curated, current.memory_id).revision_id, current.revision_id)
         with self.assertRaises(ImportRejected):

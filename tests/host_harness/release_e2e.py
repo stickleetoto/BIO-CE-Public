@@ -410,8 +410,9 @@ def main(argv: list[str]) -> int:
         store.close()
         control.close()
         v043_only = everything()
-        run.step("v043-only-data-created", batch.status == "complete" and batch.to_inbox == 2 and suggestions >= 1,
-                 imported=batch.to_inbox, suggestions=suggestions)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories at once ("stored").
+        run.step("v043-only-data-created", batch.status == "complete" and batch.stored == 2 and suggestions >= 1,
+                 imported=batch.stored, suggestions=suggestions)
         ok = base.install(run, previous, "rollback-0.4.3")
         _gui, rolled_mcp = installed()
         rolled_general = asyncio.run(asyncio.wait_for(

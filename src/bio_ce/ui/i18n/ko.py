@@ -503,7 +503,7 @@ STRINGS: dict[str, object] = {
     "dashboard.nothing_waiting": "기다리는 것 없음",
     "dashboard.inbox_and_suggestions": "수집함 {inbox} · 제안 {suggestions}",
     "import.back": "기억으로",
-    "import.partial": {"other": "가져오기의 일부만 저장했습니다(수집함에 {count}개). 같은 글을 다시 미리 보면 저장된 "
+    "import.partial": {"other": "가져오기의 일부만 저장했습니다(기억 {count}개). 같은 글을 다시 미리 보면 저장된 "
                                 "것은 이미 있음으로 나오므로, 가져오기를 누르면 나머지만 더합니다. 최근 가져오기에서 "
                                 "취소할 수도 있습니다."},
     "import.partial_title": "가져오기 중단됨",
@@ -1358,7 +1358,7 @@ STRINGS: dict[str, object] = {
     "import.not_a_memory": "기억 아님",
     "import.state.new": "새 항목",
     "import.state.exists": "이미 있음",
-    "import.state.conflict": "검토: 충돌",
+    "import.state.conflict": "건너뜀: 충돌 가능",
     "import.state.batch_duplicate": "반복",
     "import.state.secret": "차단: 비밀 정보",
     "import.state.instruction": "차단: 지시문",
@@ -1401,11 +1401,13 @@ STRINGS: dict[str, object] = {
     "import.button": "가져오기",
     "import.button_count": {"other": "항목 {count:,}개 가져오기: {spaces}"},
     "import.confirm.title": "이 항목들을 가져올까요?",
-    "import.confirm.message": "새 항목은 각 공간의 수집함으로 가며, 거기서 보관하거나 버립니다. 가지고 있는 기억과 "
-                              "충돌할 수 있는 항목은 검토 대기로 갑니다. 덮어쓰는 것은 없습니다.",
+    "import.confirm.message": "새 항목은 바로 각 공간의 기억이 됩니다. 가지고 있는 기억과 충돌할 수 있는 항목은 "
+                              "가져오지 않고, 문서 폴더의 파일에 목록으로 남깁니다. 덮어쓰는 것은 없습니다.",
     "import.confirm.point": {"other": "{space}: 항목 {count:,}개"},
-    "import.done": {"other": "항목 {count:,}개를 수집함으로 가져왔습니다."},
-    "import.done_review": {"other": "수집함에 항목 {count:,}개를 가져와 넣고, {review}개는 검토로 보냈습니다."},
+    "import.done": {"other": "항목 {count:,}개를 기억으로 가져왔습니다."},
+    "import.done_review": {"other": "항목 {count:,}개를 기억으로 가져왔고, 충돌할 수 있는 {skipped}개는 가져오지 "
+                                    "않았습니다."},
+    "import.skipped_file": "목록은 {path}에 있습니다.",
     "import.done_title": "가져옴",
     "import.failed": "BIO CE가 가져오지 못했습니다. 더 바뀐 것은 없습니다.",
     "import.failed_title": "가져오기 안 됨",
@@ -1414,7 +1416,7 @@ STRINGS: dict[str, object] = {
     "import.recent_note": "되돌리기는 그 가져오기로 수집함에 아직 남은 것을 지우고, 기다리는 검토를 닫습니다. 이미 "
                           "기억으로 옮긴 항목은 그대로 둡니다.",
     "import.recent_none": "아직 가져온 것이 없습니다.",
-    "import.recent_row": {"other": "{when} · {source} · 수집함에 {count:,}개, 검토 {review}개"},
+    "import.recent_row": {"other": "{when} · {source} · 기억 {count:,}개, 가져오지 않음 {skipped}개"},
     "import.status.complete": "완료",
     "import.status.partial": "일부",
     "import.status.undone": "되돌림",
@@ -1423,15 +1425,16 @@ STRINGS: dict[str, object] = {
     "import.review_keep_failed": "BIO CE가 제안을 준비하지 못했습니다.",
     "import.review_keep_failed_title": "제안",
     "import.undo.title": "이 가져오기를 되돌릴까요?",
-    "import.undo.message": "이 가져오기로 들어와 아직 수집함에 있는 항목을 지웁니다. 아직 기다리는 검토는 닫습니다.",
-    "import.undo.point_kept": "이미 기억으로 옮긴 항목은 그대로 둡니다. 몇 개인지 BIO CE가 알려 줍니다.",
+    "import.undo.message": "이 가져오기로 생긴 기억을 철회합니다. 하나씩 되살릴 수 있습니다. 이전 버전의 BIO CE로 한 "
+                           "가져오기는 아직 수집함에 있는 항목을 지우고 기다리는 검토를 닫습니다.",
+    "import.undo.point_kept": "가져온 뒤에 바뀐 기억은 그대로 둡니다. 몇 개인지 BIO CE가 알려 줍니다.",
     "import.undo.point_overwrite": "지운 항목의 글은 BIO CE가 할 수 있는 만큼 데이터베이스 파일에서 덮어씁니다. 이전 "
                                    "백업에는 아직 남아 있습니다.",
     "import.undo.confirm": "가져오기 되돌리기",
     "import.undo.failed": "BIO CE가 이 가져오기를 되돌리지 못했습니다.",
     "import.undo.failed_title": "되돌리지 못함",
-    "import.undo.removed": {"other": "수집함에서 항목 {count:,}개를 지웠습니다"},
-    "import.undo.kept": {"other": "; 이미 정리한 항목 {count:,}개는 그대로 둡니다"},
+    "import.undo.removed": {"other": "항목 {count:,}개를 되돌렸습니다(철회한 기억은 되살릴 수 있음)"},
+    "import.undo.kept": {"other": "; 그 뒤에 바뀐 항목 {count:,}개는 그대로 둡니다"},
     "import.undo.closed": {"other": "; 검토 {count:,}개를 닫았습니다"},
     "import.undo.done_title": "가져오기 되돌림",
     # Dashboard
@@ -1786,6 +1789,8 @@ STRINGS: dict[str, object] = {
     # importer.py
     "svc.import.encoding": "BIO CE가 이 파일의 문자 인코딩을 읽지 못했습니다. UTF-8로 저장한 뒤 다시 해 보세요.",
     "svc.import.file_type": ".md 또는 .txt 파일을 고르세요.",
+    "svc.import.skipped_in_data": "건너뛴 항목 목록은 BIO CE의 데이터 폴더에 쓸 수 없습니다. 다른 폴더를 고르세요.",
+    "svc.import.conflict_skipped": "가지고 있는 기억과 충돌할 수 있어 가져오지 않고, 건너뛴 목록 파일에 적습니다",
     "svc.import.too_large": "이 파일은 5 MB보다 큽니다. 나누어서 하나씩 가져오세요.",
     "svc.import.too_many": "항목이 {count}개입니다. BIO CE는 한 번에 {limit}개까지 가져옵니다. 나누어서 하나씩 가져오세요.",
     "svc.import.unknown_space": "넣을 공간을 찾을 수 없습니다",
@@ -1874,6 +1879,7 @@ STRINGS: dict[str, object] = {
     "connections.attention.code_mode": "코드 모드 옵션 꺼짐",
     "connections.attention.skill_outdated": "기억 스킬 업데이트 있음",
     "connections.attention.skill_modified": "기억 스킬을 직접 수정함",
+    "connections.attention.approvals_outdated": "도구 승인 목록이 옛 BIO CE 것임(업데이트하면 공간 도구가 더해짐)",
     "connections.attention.diagnostics": {"other": "진단 {count}개 실패"},
     "connections.attention.brake": "브레이크 걸림: {kinds}",
     "connections.brake.retract": "철회",

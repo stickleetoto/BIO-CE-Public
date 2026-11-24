@@ -13,8 +13,10 @@
 - The adapter registers six tools: `bio_memory_search`, `bio_memory_read`, and `bio_memory_history` for reading,
   and `bio_memory_create`, `bio_memory_update`, and `bio_memory_retract`, which work only in Auto memory mode.
   Writes pass BIO CE's memory policy (secrets, document- or tool-sourced content, and injected instructions are
-  refused) and run in one revision-checked `BEGIN IMMEDIATE` transaction each. Uncertain or conflicting changes
-  and every retraction wait in the user's review queue; AI writes are recorded in a local activity log.
+  refused) and run in one revision-checked `BEGIN IMMEDIATE` transaction each. Only what the user stated or
+  confirmed is stored; anything else, and a conflict the AI cannot settle, is refused with what to do next. An AI
+  retraction happens at once and can be undone by the user; a connection that retracts or changes others' memories
+  too fast is stopped until the user releases it. AI writes and refusals are recorded in a local activity log.
 - Reads use a separate SQLite `mode=ro` connection.
 - Retractions append a tombstone, leave the active FTS view, and block current and historical API reads.
 - A selected search/read snapshot is revalidated in a fresh SQLite transaction before results return. A revision change or retraction observed at that final check causes a fail-closed retry error.

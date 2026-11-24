@@ -81,6 +81,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # v0.5 V4 (owner 2026-11-24, Q4② "no wrong already-there"): a digit, case or symbol difference is never taken
     # for the same memory (create, update, import), and an exported file read back stores no heading
     "tests/integration/test_v4_same_text.py": None,
+    # v0.5 V4b/V4c: refusals write nothing, nothing goes to a queue; import undo can be undone, old batches too.
+    "tests/integration/test_v4_write_model.py": None,
+    "tests/integration/test_v4_import.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     # Owner 2026-11-24 item 4: "wrong" marks and their waiting questions survive a restore; a marked memory is not

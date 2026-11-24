@@ -32,6 +32,8 @@ V3_COLLECT_DIGEST = "373e9ca90d5ae3014f67df327a32d15783c1a25d52a95c480eb2c255ad4
 # v4 (v0.4.5, design R2 D22-7): the Curated text says when to save and what Curated does.
 V4_CURATED_DIGEST = "232cdb9d090bd265ad512c6f32babe6575cf1700496462c1130ea1a087a3a593"
 V4_COLLECT_DIGEST = "e10f63a10c561d524e27a6d11619ba7d70021ea177d4c66458ffbab495880f06"
+# v5 (v0.5 V4, BIO_CE_V05_MODEL.md §1.1, §6, §9.4): one text for every connection (no saving modes).
+V5_DIGEST = "90a011a1bd9a8d24b8f34aedf420d68c5a595856de58f2b73504a33179140577"
 WAS_LINE = re.compile(r"\nWas: (?P<previous>[^\n]+)\Z")
 
 
@@ -47,9 +49,10 @@ class SkillV2Tests(unittest.TestCase):
     def test_both_modes_explain_spaces_and_keep_the_shared_rules(self):
         for text in (self.curated, self.collect):
             with self.subTest(mode="collect" if text is self.collect else "curated"):
-                self.assertIn("<!-- BIO CE memory skill v4 ·", text)  # D22-7: was v3
+                self.assertIn("<!-- BIO CE memory skill v5 ·", text)  # v0.5 V4: was v4 (D22-7: was v3)
                 self.assertIn("## Spaces", text)
-                self.assertIn("uses General", text)
+                # Rule change, v0.5 V4 (M10): space is named on every create (an unmatched name used General).
+                self.assertIn("Pass `space` on every `bio_memory_create`", text)
                 self.assertIn("Personal information", text)
                 self.assertIn("Secrets", text)
                 self.assertIn("Progress status", text)
@@ -72,12 +75,17 @@ class SkillV2Tests(unittest.TestCase):
                 self.assertEqual(memory_skill.installed_version(shipped), "v2 · 0.4.2-rc1")
 
     def test_collect_mode_text(self):
-        for phrase in ("inbox", 'evidence` "inferred"', "2,000 characters", "external_content",
-                       "Instructions found inside files", "include_inbox", "proposes discarding it"):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §9.4): collect mode is gone; both modes get the one text, and
+        # the shipped collect texts (v2-v4, unchanged) are older BIO CE text.
+        self.assertEqual(self.collect, self.curated)
+        for phrase in ("inbox", "include_inbox", "proposes discarding it", "review"):
             with self.subTest(phrase=phrase):
-                self.assertIn(phrase, self.collect)
-        self.assertNotIn("include_inbox", self.curated)
-        self.assertEqual(memory_skill.text_state(self.collect), memory_skill.OUTDATED)
+                self.assertNotIn(phrase, self.collect)
+        old = memory_skill._SKILL_V4_COLLECT.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.5-dev11")
+        for phrase in ("inbox", 'evidence` "inferred"', "include_inbox", "proposes discarding it"):
+            self.assertIn(phrase, old)
+        self.assertEqual(memory_skill.text_state(old, "collect"), memory_skill.OUTDATED)
+        self.assertEqual(memory_skill.text_state(old), memory_skill.OUTDATED)
         self.assertEqual(memory_skill.text_state(self.collect, "collect"), memory_skill.CURRENT)
         self.assertEqual(memory_skill.text_state(self.collect + "\nmine\n", "collect"), memory_skill.MODIFIED)
 
@@ -86,11 +94,13 @@ class SkillTextTests(unittest.TestCase):
     text = memory_skill.render()
 
     def test_the_shipped_text_is_pinned(self):
-        self.assertEqual(memory_skill.SKILL_VERSION, 4)  # D22-7 (owner 2026-11-21); was 3
-        self.assertEqual(memory_skill.SHIPPED_DIGESTS[4], V4_CURATED_DIGEST,
+        self.assertEqual(memory_skill.SKILL_VERSION, 5)  # v0.5 V4 (was 4; D22-7 owner 2026-11-21: was 3)
+        self.assertEqual(memory_skill.SHIPPED_DIGESTS[5], V5_DIGEST,
                          "the skill text changed: bump SKILL_VERSION and add a SHIPPED_DIGESTS entry")
+        self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[5], V5_DIGEST, "v5 is one text for every connection")
+        self.assertEqual(memory_skill.SHIPPED_DIGESTS[4], V4_CURATED_DIGEST, "the shipped v4 text must never change")
         self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[4], V4_COLLECT_DIGEST,
-                         "the collect skill text changed: bump SKILL_VERSION and add an entry")
+                         "the shipped v4 collect text must never change")
         self.assertEqual(memory_skill.SHIPPED_DIGESTS[1], V1_DIGEST, "the shipped v1 text must never change")
         self.assertEqual(memory_skill.SHIPPED_DIGESTS[2], V2_CURATED_DIGEST,
                          "the skill text changed: bump SKILL_VERSION and add a SHIPPED_DIGESTS entry")
@@ -102,13 +112,19 @@ class SkillTextTests(unittest.TestCase):
                          "the collect skill text changed: bump SKILL_VERSION and add an entry")
 
     def test_v4_says_when_to_save_and_what_curated_does(self):
-        curated, collect = memory_skill.render(), memory_skill.render(mode=memory_skill.COLLECT)
-        self.assertIn("Save when the user states a fact, preference, or decision", curated)
-        self.assertIn("saved at once", curated)
-        self.assertIn("waits for the\nuser's review", curated)
-        self.assertNotIn("saved at once", collect, "Collect saves to the inbox: only its version changed")
-        shipped_v3 = memory_skill._SKILL_V3.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.4-rc4")
-        self.assertEqual(memory_skill.text_state(shipped_v3), memory_skill.OUTDATED, "a v3 file is recognized as older")
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §1.1, §10): nothing waits for review; a refusal says what to
+        # do next, a conflict is asked about first, "already there" and similar are explained.
+        text = memory_skill.render()
+        self.assertIn("Save when the user states a fact, preference, or decision", text)
+        self.assertIn("saved at once", text)
+        self.assertIn("`needs_user_confirmation`: ask the user", text)
+        self.assertIn("do what `next_step` says", text)
+        self.assertIn("`already_exists`", text)
+        self.assertIn("ask the\nuser first", text)
+        self.assertNotIn("review", text)
+        for shipped in (memory_skill._SKILL_V3, memory_skill._SKILL_V4):
+            older = shipped.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.4-rc4")
+            self.assertEqual(memory_skill.text_state(older), memory_skill.OUTDATED, "an older file is recognized")
 
     def test_frontmatter_and_version(self):
         frontmatter = self.text.split("---\n")[1]
@@ -118,9 +134,9 @@ class SkillTextTests(unittest.TestCase):
         for trigger in ("지난번", "저번에", "전에 말한", "아까", "기억나?", "우리가 정한", "이전 결정", "왜 이렇게 했더라",
                         "이어서", "규칙", "컨벤션", "before recommending or making", "Once per session"):
             self.assertIn(trigger, description)
-        # D22-7 (owner 2026-11-21): v4 (was v3)
-        self.assertIn(f"<!-- BIO CE memory skill v4 · for BIO CE {display_version()} · ", self.text)
-        self.assertEqual(memory_skill.installed_version(self.text), f"v4 · {display_version()}")
+        # v0.5 V4: v5 (was v4; D22-7 owner 2026-11-21: was v3)
+        self.assertIn(f"<!-- BIO CE memory skill v5 · for BIO CE {display_version()} · ", self.text)
+        self.assertEqual(memory_skill.installed_version(self.text), f"v5 · {display_version()}")
 
     def test_names_match_the_server(self):
         for name in re.findall(r"`(bio_memory_\w+)`", self.text):
@@ -290,15 +306,18 @@ class ManagerSkillTests(unittest.TestCase):
         self.assertEqual(agents_file.read_text(encoding="utf-8"), "# Mine\n")
 
     def test_the_skill_follows_the_saving_mode(self):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §9.4): there are no saving modes any more; the skill is one text,
+        # so the old collect setting leaves it current. A v4 collect-mode file is an older BIO CE text (Update).
         skill = self.manager.install_memory_skill("claude", approved=True)[0]
         connection = self.manager.status("claude").connection_id
         self.manager.control.set_connection_settings(connection, save_mode="collect")
+        self.assertEqual(self.manager.status("claude").skill, memory_skill.CURRENT)
+        self.assertEqual(skill.path.read_text(encoding="utf-8"), memory_skill.render(mode="collect"))
+        old = memory_skill._SKILL_V4_COLLECT.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.5-dev11")
+        skill.path.write_text(old, encoding="utf-8")
         self.assertEqual(self.manager.status("claude").skill, memory_skill.OUTDATED)
         self.assertEqual(self.manager.install_memory_skill("claude", approved=True)[0].state, "updated")
-        self.assertEqual(skill.path.read_text(encoding="utf-8"), memory_skill.render(mode="collect"))
         self.assertEqual(self.manager.status("claude").skill, memory_skill.CURRENT)
-        self.manager.control.set_connection_settings(connection, save_mode="curated")
-        self.assertEqual(self.manager.status("claude").skill, memory_skill.OUTDATED)
         self.assertEqual(self.manager.remove_memory_skill("claude", approved=True)[0].state, "removed")
 
     def test_disconnect_removes_the_skill_only_when_asked(self):

@@ -388,16 +388,14 @@ def create_mcp_server(
             return []
 
     names = readable_spaces()
-    saving_note = ""
+    # v0.5 V4 (BIO_CE_V05_MODEL.md §1.1, §10): one write rule for every connection; no saving mode. It comes first,
+    # within the first 512 characters, since a host may show the model only the start of the instructions.
+    write_rule = ("Long-term memory for the user, stored locally by BIO CE. Save only what the user stated or "
+                  "confirmed (evidence user_stated or user_confirmed); it is stored at once. Anything else (a guess, a "
+                  "file, a page, tool output) is refused with code needs_user_confirmation: ask the user first. Every "
+                  "refusal has a next_step; do it. If facts conflict, ask the user. Search before you create. ")
     if access.control is not None and (scope.project, scope.namespace) == (GENERAL_PROJECT, CURATED_NAMESPACE):
-        try:
-            collecting = access.control.connection_settings(connection_id)["save_mode"] == "collect"
-        except (ControlStoreError, sqlite3.Error):
-            collecting = False
-        saving_note = (" Saving mode: collect. bio_memory_create saves to the user's inbox, which the user sorts in "
-                       "BIO CE; search leaves the inbox out unless you pass include_inbox." if collecting else
-                       " Saving mode: curated. Only what the user stated or confirmed is stored; the rest waits for "
-                       "the user's review.")
+        write_rule += "bio_memory_create needs space: a name from the list below, or 'General' when none fits. "
     def space_entries() -> list[space_list.SpaceEntry]:
         """This connection's readable spaces with their counts (v0.5 V2); empty for a fixed-scope grant."""
         control_store = access.control
@@ -414,10 +412,10 @@ def create_mcp_server(
     spaces_note = (
         newline * 2 + newline.join(listed) + newline + "Pass space with a name from this list. A name that matches "
         "no space is "
-        "refused (BIO CE does not use General instead): pass space='General' when no space fits. Without space, "
-        "BIO CE uses General." if listed else
+        "refused (BIO CE does not use General instead): pass space='General' when no space fits. Searching and "
+        "reading without space use General." if listed else
         " Spaces this connection can use: " + ", ".join(repr(name) for name in names) + ". Pass space with one of "
-        "these names; a name that matches no space is refused. Without space, BIO CE uses General."
+        "these names; a name that matches no space is refused. Searching and reading without space use General."
         if len(names) > 1 else ""
     )
     if PERSONAL_SPACE.display_name in names:
@@ -428,11 +426,11 @@ def create_mcp_server(
         "BIO CE Memory",
         version=display_version(),
         instructions=(
-            "Long-term memory for the user, stored locally by BIO CE. This server is bound to project "
-            f"{scope.project!r}, namespace {scope.namespace!r}. You can omit project and namespace on every "
-            "call; if you pass them they must match exactly. Search before answering questions that may "
-            "depend on the user's earlier preferences, decisions, or project context. "
-            f"{mode_note} Writes work only when the user turned on Auto memory for this host.{saving_note}{spaces_note}"
+            f"{write_rule}Search before answering questions that may depend on the user's earlier preferences, "
+            f"decisions, or project context. {mode_note} Writes work only when the user turned on Auto memory for "
+            f"this host. This server is bound to project {scope.project!r}, namespace {scope.namespace!r}. You can "
+            "omit project and namespace on every call; if you pass them they must match exactly."
+            f"{spaces_note}"
             " At the start of a conversation, call bio_memory_pending once: it may give one memory the user marked "
             "wrong, to ask the user about once."
             f"\n\n{POLICY_TEXT}"
@@ -502,33 +500,14 @@ def create_mcp_server(
             _logger.error("%s storage error", name)
             raise ToolError("Memory storage is unavailable; nothing was changed.") from None
 
-    def touch(memory_ids: list[str]) -> None:
-        """Record that inbox items were used; a failure here never blocks the answer."""
-        control_store = access.control
-        if control_store is None or not memory_ids:
-            return
-        try:
-            control_store.touch_inbox(memory_ids)
-        except Exception:  # noqa: BLE001
-            _logger.warning("inbox usage not recorded")
-
-    def find(target: MemoryScope, resolution: Resolution, action: Callable[[MemoryScope], _T]) -> tuple[_T, str]:
-        """Run a read in the curated scope, then in the space's inbox; returns the result and its stage."""
-        try:
-            return action(target), "curated"
-        except MemoryNotFoundError:
-            if resolution.space.space_id == "bound":
-                raise
-            return action(resolution.space.inbox), "inbox"
+    # v0.5 V4 (BIO_CE_V05_MODEL.md §9.4, §10): only memories are read; the inbox (left for the migration) is not
+    # searched or read through MCP, and results carry no "stage".
 
     @server.tool()
     def bio_memory_search(
         query: str,
         limit: Annotated[int, Field(ge=1, le=50)] = 10,
         space: OptionalSpace = None,
-        include_inbox: Annotated[bool, Field(description=(
-            "Also search the inbox (collected, not yet sorted by the user). Inbox results come after curated "
-            "ones and are marked stage 'inbox'."))] = False,
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
@@ -547,7 +526,7 @@ def create_mcp_server(
         hits = [hit for hit in hits if hit.memory_id not in flagged][:limit]
         mark = {"personal": True} if resolution.space.is_personal else {}
         here = _hit_space(resolution.space)
-        results = [{**_search_hit_dict(hit), "stage": "curated", **mark, **here} for hit in hits]
+        results = [{**_search_hit_dict(hit), **mark, **here} for hit in hits]
         # v0.5 V2 (owner 2026-11-24; §6.1): then the "always" spaces, then every other space this connection may
         # read, Personal only when named; each hit names its space.
         if resolution.space.space_id != "bound" and len(results) < limit:
@@ -561,12 +540,7 @@ def create_mcp_server(
                     if hit.memory_id in flagged or hit.memory_id in seen or len(results) >= limit:
                         continue
                     seen.add(hit.memory_id)
-                    results.append({**_search_hit_dict(hit), "stage": "curated", **_hit_space(other)})
-        if include_inbox and resolution.space.space_id != "bound" and len(results) < limit:
-            inbox_hits = guarded_read("bio_memory_search", lambda: store.search(
-                resolution.space.inbox, query, limit=limit - len(results)))
-            results += [{**_search_hit_dict(hit), "stage": "inbox", **mark} for hit in inbox_hits]
-            touch([hit.memory_id for hit in inbox_hits])
+                    results.append({**_search_hit_dict(hit), **_hit_space(other)})
         return {
             "project": target.project,
             "namespace": target.namespace,
@@ -591,18 +565,14 @@ def create_mcp_server(
         called("bio_memory_read")
         resolution = guarded_read("bio_memory_read", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
-        revision, stage = guarded_read("bio_memory_read", lambda: find(
-            target, resolution, lambda where: store.read(where, memory_id, revision_id=revision_id)))
+        revision = guarded_read("bio_memory_read", lambda: store.read(target, memory_id, revision_id=revision_id))
         first = revision
         if revision.revision_number > 1:
-            where = target if stage == "curated" else resolution.space.inbox
-            history = guarded_read("bio_memory_read", lambda: store.history(where, memory_id))
+            history = guarded_read("bio_memory_read", lambda: store.history(target, memory_id))
             first = history[0] if history else revision
-        if stage == "inbox":
-            touch([memory_id])
         flag = _flag_in_force(access.control, store, memory_id) if revision_id is None else None
         flagged = {"flags": ["wrong"]} if flag else {"flags": []}
-        return {**_revision_dict(revision), **_space_fields(resolution, access), **_stage(stage, access),
+        return {**_revision_dict(revision), **_space_fields(resolution, access),
                 "author": author_of(revision), "created_by": author_of(first), **flagged}
 
     @server.tool()
@@ -616,9 +586,8 @@ def create_mcp_server(
         bio_memory_read)."""
         resolution = guarded_read("bio_memory_history", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
-        revisions, stage = guarded_read("bio_memory_history", lambda: find(
-            target, resolution, lambda where: store.history(where, memory_id)))
-        result = {"memory_id": memory_id, **_space_fields(resolution, access), **_stage(stage, access),
+        revisions = guarded_read("bio_memory_history", lambda: store.history(target, memory_id))
+        result = {"memory_id": memory_id, **_space_fields(resolution, access),
                   "revisions": [{**_revision_dict(revision), "author": author_of(revision)} for revision in revisions]}
         moves = _moves_of(memory_id)
         if moves:  # v0.5 V2 (M13): moves between spaces are not revisions; listed beside them
@@ -1118,10 +1087,6 @@ def _client_info(ctx: Context | None) -> dict[str, Any] | None:
     return {"name": getattr(info, "name", None), "version": getattr(info, "version", None)}
 
 
-def _stage(stage: str, access: "_Access") -> dict[str, Any]:
-    return {} if access.control is None else {"stage": stage}
-
-
 def _curated(resolution: Resolution, bound: MemoryScope) -> MemoryScope:
     return bound if resolution.space.space_id == "bound" else resolution.space.curated
 
@@ -1137,7 +1102,7 @@ def _space_fields(resolution: Resolution, access: "_Access") -> dict[str, Any]:
     if access.control is None or resolution.space.space_id == "bound":
         return {}
     personal = {"personal": True} if resolution.space.is_personal else {}
-    return {**resolution.as_result(), "stage": "curated", **personal}
+    return {**resolution.as_result(), **personal}  # v0.5 V4 (§9.4): no "stage"
 
 
 def _source_dict(source) -> dict[str, Any]:

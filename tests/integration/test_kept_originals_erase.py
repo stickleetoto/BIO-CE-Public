@@ -115,12 +115,12 @@ class KeptOriginalsEraseTests(unittest.TestCase):
         self.assert_gone(said)
 
     def test_undoing_an_import_deletes_its_items_that_were_kept_aside(self):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import no longer goes to the inbox, so the batch is one
+        # an earlier version wrote (tests/v04_import.py); undoing it must still erase what was kept aside for it.
+        from tests.v04_import import v04_import
         first, second = mark(), mark()
-        planner = self.service.import_planner(self.spaces, size_limit=2000)
-        preview = planner.preview(parse_text(f"[2025-02-01] - The team deploys on Fridays. {first}\n"
-                                             f"[2025-02-02] - The team deploys on Fridays always. {second}"),
-                                  source="chatgpt", destination="general")
-        batch = self.service.import_service(self.control, self.spaces).commit(preview)
+        batch = v04_import(self.service._store, self.control, self.control.spaces()[0],
+                           [f"The team deploys on Fridays. {first}", f"The team deploys on Fridays always. {second}"])
         self.curation().find()
         (merge,) = self.curation().suggestions()
         self.curation().approve(merge.proposal_id)

@@ -128,7 +128,27 @@ class HookContractSnapshotTests(unittest.TestCase):
         new_line = ("bio_memory_retract retracts at once when the user wants a memory gone; the user can bring it "
                     "back in BIO CE.")
         self.assertTrue(any(old_line in text for _code, text in old["outputs"].values()), "the old line was there")
-        expected = {key: [code, text.replace(old_line, new_line)] for key, (code, text) in old["outputs"].items()}
+        # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): the conflict line changed (a conflict is refused, ask the
+        # user first) and a line about refusals was added.
+        old_conflict = ('- Use bio_memory_update with change_type "correction" only when the user clearly corrects a '
+                        'stored fact. If facts\n  conflict and it is unclear which is right, use change_type '
+                        '"conflict"; BIO CE asks the user instead of overwriting.')
+        new_conflict = ('- Use bio_memory_update with change_type "correction" only when the user clearly corrects a '
+                        'stored fact. If facts\n  conflict and it is unclear which is right, ask the user first; BIO '
+                        'CE refuses change_type "conflict".\n- Anything the user did not state or confirm is refused '
+                        'with code needs_user_confirmation. Every refusal says what\n  to do next (next_step); do that '
+                        'and do not work around it.')
+        swaps = [(old_line, new_line), (old_conflict, new_conflict),
+                 (json.dumps(old_conflict)[1:-1], json.dumps(new_conflict)[1:-1])]
+        self.assertTrue(any(json.dumps(old_conflict)[1:-1] in text or old_conflict in text
+                            for _code, text in old["outputs"].values()), "the old conflict line was there")
+
+        def swapped(text: str) -> str:
+            for before, after in swaps:
+                text = text.replace(before, after)
+            return text
+
+        expected = {key: [code, swapped(text)] for key, (code, text) in old["outputs"].items()}
         self.assertEqual(new, expected)
         self.assertTrue(all(text for _code, text in new.values()), "positive control: every event printed context")
 

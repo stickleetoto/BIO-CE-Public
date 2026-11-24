@@ -100,7 +100,10 @@ class PersonalSpaceTests(_SpaceFixture):
             self.assertEqual(bool(hit.get("personal")), hit["space"]["name"] == "Personal", hit["title"])
         self.assertEqual(titles(default), ["Cycling"])
         self.assertNotIn("personal", default.structured_content)
-        self.assertEqual({"Blood type", "Personal inbox note"} - set(titles(with_inbox)), set())
+        # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §9.4): include_inbox is gone; only memories are searched (the
+        # inbox note waits for the migration).
+        self.assertIn("Blood type", titles(with_inbox))
+        self.assertNotIn("Personal inbox note", titles(with_inbox))
         self.assertEqual(titles(read), [])  # a Personal-only word is not found without space="Personal"
         memory_id = personal.structured_content["results"][0]["memory_id"]
         (opened,) = self.calls(("bio_memory_read", {"memory_id": memory_id, "space": "Personal"}))

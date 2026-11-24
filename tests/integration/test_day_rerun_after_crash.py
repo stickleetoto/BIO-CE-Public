@@ -94,14 +94,16 @@ class ImportRerunTests(_Data):
         with mock.patch.object(self.control, "update_import_batch", side_effect=update):
             result = self.service.commit(preview)
         self.assertEqual(result.status, "partial")
-        self.assertEqual(len(self.contents(PERSONAL_SPACE.inbox)), 200)  # two chunks are really saved
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories of the space at once (they
+        # were in its inbox); the crash and its repair are the same.
+        self.assertEqual(len(self.contents(PERSONAL_SPACE.curated)), 200)  # two chunks are really saved
         return preview, result
 
     def test_a_retry_with_the_batch_id_saves_every_entry_once(self):
         preview, first = self.crash_after_second_chunk()
         second = self.service.commit(preview, batch_id=first.batch_id)
         self.assertEqual(second.status, "complete")
-        contents = self.contents(PERSONAL_SPACE.inbox)
+        contents = self.contents(PERSONAL_SPACE.curated)  # V4c rule change: memories, not the inbox
         self.assertEqual((len(contents), len(set(contents))), (self.ENTRIES, self.ENTRIES))  # once each
         self.assertEqual(len(self.control.import_batch(first.batch_id)["memory_ids"]), self.ENTRIES)
 
@@ -110,14 +112,15 @@ class ImportRerunTests(_Data):
         preview = self.planner.preview(parse_text(self.text), source="chatgpt", destination="personal")
         if preview.selected():
             self.service.commit(preview)
-        contents = self.contents(PERSONAL_SPACE.inbox)
+        contents = self.contents(PERSONAL_SPACE.curated)  # V4c rule change: memories, not the inbox
         self.assertEqual((len(contents), len(set(contents))), (self.ENTRIES, self.ENTRIES))
 
     def test_undo_after_the_crash_removes_everything_the_batch_saved(self):
         _preview, first = self.crash_after_second_chunk()
         outcome = self.service.undo(first.batch_id)
-        self.assertEqual(self.contents(PERSONAL_SPACE.inbox), [])
-        self.assertEqual(outcome["removed"], 200)
+        # V4c rule change (§3): undo retracts the memories the batch made (they can be brought back).
+        self.assertEqual(self.contents(PERSONAL_SPACE.curated), [])
+        self.assertEqual(outcome["retracted"], 200)
 
     def test_reconciling_twice_changes_nothing(self):
         _preview, first = self.crash_after_second_chunk()

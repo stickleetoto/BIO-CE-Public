@@ -133,10 +133,12 @@ class ImportFuzzTests(unittest.TestCase):
         self.temp.cleanup()
 
     def snapshot(self) -> dict:
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories now, so "existing" means the
+        # memories no import made.
         found = {}
         for scope in (GENERAL, PERSONAL_SPACE.curated):
             found[scope] = sorted((r.memory_id, r.revision_id, r.content) for r in
-                                  self.store.list_current(scope, limit=500))
+                                  self.store.list_current(scope, limit=500) if not r.source.metadata.get("batch_id"))
         return found
 
     # The invariants ------------------------------------------------------------------------------------------
@@ -203,7 +205,8 @@ class ImportFuzzTests(unittest.TestCase):
         saved = {memory_id for _key, memory_id in batch["memory_ids"]}
         wanted = {item.key: item.content for item in chosen if item.state == NEW}
         space = next(space for space in self.spaces if space.space_id == destination)
-        stored = {r.memory_id: r for r in self.store.list_current(space.inbox, limit=500)
+        # Rule change, v0.5 V4c (§3): the entries are memories of the space (they were in its inbox).
+        stored = {r.memory_id: r for r in self.store.list_current(space.curated, limit=500)
                   if r.source.metadata.get("batch_id") == result.batch_id}
         if result.status != "complete":
             self.assertTrue(result.error, f"file {number}: partial without an error")
@@ -216,8 +219,8 @@ class ImportFuzzTests(unittest.TestCase):
             self.assertEqual(content, wanted.get(key), f"file {number}, line {key}: stored text differs")
         self.assertEqual(self.snapshot(), self.before, f"file {number}: an existing memory changed")
         service.undo(result.batch_id)
-        left = [r for r in self.store.list_current(space.inbox, limit=500)
-                if r.source.metadata.get("batch_id") == result.batch_id]
+        left = [r for r in self.store.list_current(space.curated, limit=500)
+                if r.source.metadata.get("batch_id") == result.batch_id]  # V4c: retracted, so no longer current
         self.assertEqual(left, [], f"file {number}: undo left items")
         self.assertEqual(self.snapshot(), self.before)
 
@@ -266,8 +269,9 @@ class ImportFuzzTests(unittest.TestCase):
         preview = ImportPlanner(self.store, self.spaces).preview(parsed, source="other", destination="personal")
         self.assertEqual(preview.items[3].state, NEW)
         result = ImportService(self.store, self.control, self.spaces).commit(preview)
-        self.assertEqual((result.status, result.to_inbox, result.error), ("complete", 150, None))
-        stored = {r.content for r in self.store.list_current(PERSONAL_SPACE.inbox, limit=500)}
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): the entries are memories at once ("stored", was to_inbox).
+        self.assertEqual((result.status, result.stored, result.error), ("complete", 150, None))
+        stored = {r.content for r in self.store.list_current(PERSONAL_SPACE.curated, limit=500)}
         self.assertIn("Likes tea with milk\tand honey.", stored)
 
     def test_a_bom_and_crlf_give_the_same_entries_as_plain_lf(self):

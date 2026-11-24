@@ -323,14 +323,18 @@ class ImportGapTests(_Data):
         self.assertEqual(self.control.import_batch(result.batch_id)["default_space_id"], "personal")
 
     def test_a_conflict_review_is_titled_after_the_memory_it_may_change(self):
-        # Mutant 32: the review item shows the existing memory's title, not the imported line's.
-        self.store.add(PERSONAL_SPACE.curated, title="Rain at night", content="The user likes rain on the roof at "
-                       "night when reading.", source=USER)
-        preview = self.preview("[2025-01-04] - The user likes rain on the window at night when sleeping.")
-        self.assertEqual(preview.items[0].state, CONFLICT)
-        result = self.service.commit(preview)
-        (_key, review_id), = self.control.import_batch(result.batch_id)["review_ids"]
-        self.assertEqual(self.control.review(int(review_id)).title, "Rain at night")
+        # Mutant 32: the existing memory's title, not the imported line's. Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md
+        # §3, M9): an entry that may conflict is not imported; the skipped file names the memory (was a review item).
+        import json
+        existing = self.store.add(PERSONAL_SPACE.curated, title="Rain at night", content="The user likes rain on "
+                                  "the roof at night when reading.", source=USER)
+        preview = self.preview("[2025-01-03] - Plays chess on Sundays with a neighbour.\n"
+                               "[2025-01-04] - The user likes rain on the roof at night when sleeping.")
+        self.assertEqual(preview.items[1].state, CONFLICT)
+        result = self.service.commit(preview, skipped_folder=Path(tempfile.mkdtemp(dir=self.temp.name)))
+        (entry,) = json.loads(Path(result.skipped_file).read_text(encoding="utf-8"))["skipped"]
+        self.assertEqual((entry["overlaps"], entry["overlaps_title"]), (existing.memory_id, "Rain at night"))
+        self.assertEqual(self.control.import_batch(result.batch_id)["review_ids"], [])
 
     def test_a_partial_import_reports_what_stopped_it(self):
         # Mutant 18.
@@ -345,13 +349,15 @@ class ImportGapTests(_Data):
                        source=USER)
         self.store.add(PERSONAL_SPACE.curated, title="Rain at night", content="The user likes rain on the roof at "
                        "night when reading.", source=USER)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3, M9): an entry that may conflict (similarity >= 0.82, not
+        # the same) is not imported, so it is not counted in a space.
         preview = self.preview("[2025-01-01] - Likes tea with honey every afternoon.\n"  # already there: skipped
                                "[2025-01-02] - Plays chess on Sundays with a neighbour.\n"  # new: saved
-                               "[2025-01-04] - The user likes rain on the window at night when sleeping.")  # review
+                               "[2025-01-04] - The user likes rain on the roof at night when sleeping.")  # not imported
         self.assertEqual([item.state for item in preview.items], ["exists", "new", CONFLICT])
-        result = self.service.commit(preview)
-        self.assertEqual((result.to_inbox, result.to_review), (1, 1))
-        self.assertEqual(result.by_space, {"Personal": 2})
+        result = self.service.commit(preview, skipped_folder=Path(tempfile.mkdtemp(dir=self.temp.name)))
+        self.assertEqual((result.stored, result.skipped), (1, 1))
+        self.assertEqual(result.by_space, {"Personal": 1})
 
     def test_reconciling_a_whole_batch_does_not_rewrite_its_row(self):
         # Mutant 52 (and -> or): with nothing missing, the batch row is left as it is.

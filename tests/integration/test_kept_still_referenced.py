@@ -108,13 +108,13 @@ class KeptStillReferencedTests(unittest.TestCase):
             self.store.read(self.aside, item)
 
     def test_undoing_an_import_keeps_an_item_a_memory_still_keeps(self):
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import no longer goes to the inbox, so the batch is one
+        # an earlier version wrote (tests/v04_import.py); its undo must still keep what a memory keeps.
+        from tests.v04_import import v04_import
         said = mark()
         spaces = (*self.control.spaces(), PERSONAL_SPACE)
-        planner = self.service.import_planner(spaces, size_limit=2000)
-        preview = planner.preview(parse_text(f"[2025-02-01] - The team deploys on Fridays. {said}"),
-                                  source="chatgpt", destination="general")
         imports = self.service.import_service(self.control, spaces)
-        batch = imports.commit(preview)
+        batch = v04_import(self.store, self.control, self.general, [f"The team deploys on Fridays. {said}"])
         (item,) = [revision.memory_id for revision in self.service.inbox()]
         other = self.service.add(title="Deploys", content="The team deploys weekly.", source_ref="test")
         moved = self.service.move_inbox(self.control, item, title="Deploys",
@@ -128,14 +128,13 @@ class KeptStillReferencedTests(unittest.TestCase):
 
     def test_an_import_undo_still_removes_kept_items_nothing_names(self):
         """Positive control: an imported item merged into another imported item goes with the import's undo."""
+        # Rule change, v0.5 V4c (§3): the batch is one an earlier version wrote in the inbox (tests/v04_import.py).
+        from tests.v04_import import v04_import
         first, second = mark(), mark()
         spaces = (*self.control.spaces(), PERSONAL_SPACE)
-        planner = self.service.import_planner(spaces, size_limit=2000)
-        preview = planner.preview(parse_text(f"[2025-02-01] - The team deploys on Fridays. {first}\n"
-                                             f"[2025-02-02] - The team deploys on Fridays always. {second}"),
-                                  source="chatgpt", destination="general")
         imports = self.service.import_service(self.control, spaces)
-        batch = imports.commit(preview)
+        batch = v04_import(self.store, self.control, self.general,
+                           [f"The team deploys on Fridays. {first}", f"The team deploys on Fridays always. {second}"])
         curation = self.service.curation(self.control, spaces)
         curation.find()
         (merge,) = curation.suggestions()

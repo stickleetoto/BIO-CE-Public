@@ -716,18 +716,19 @@ class ImportPage(Page):
         self.app.data_changed()
         suggested = self.app.find_suggestions(batch_id=result.batch_id, quiet=True)
         self.render_history()
+        # v0.5 V4c (BIO_CE_V05_MODEL.md §3): entries are memories at once; ones that may conflict are listed in a file.
         if result.status == "partial":
             # There is no "Retry" button (inventory §13 item 2): previewing the same text again shows what was saved
             # as already there, so importing again adds only the rest.
-            self.app.notify("warning", t("import.partial", count=result.to_inbox), title=t("import.partial_title"),
-                            action=(t("hub.open_inbox"), lambda: self.app.open_state(INBOX)))
+            self.app.notify("warning", t("import.partial", count=result.stored), title=t("import.partial_title"))
         else:
-            message = (t("import.done_review", count=result.to_inbox, review=result.to_review) if result.to_review
-                       else t("import.done", count=result.to_inbox))
+            message = (t("import.done_review", count=result.stored, skipped=result.skipped) if result.skipped
+                       else t("import.done", count=result.stored))
+            if result.skipped_file:
+                message += " " + t("import.skipped_file", path=result.skipped_file)
             if suggested:
                 message += " " + t("import.suggested", count=suggested)
-            self.app.notify("success", message, title=t("import.done_title"),
-                            action=(t("hub.open_inbox"), lambda: self.app.open_state(INBOX)))
+            self.app.notify("success", message, title=t("import.done_title"))
         self.preview = None
         self.result.pack_forget()
         self.text.set("")
@@ -758,8 +759,10 @@ class ImportPage(Page):
             row = tk.Frame(self.history_rows, background=c.surface)
             row.pack(fill="x", pady=(0, theme.px(SPACE_XS)))
             counts = batch["counts"]
+            # v0.5 V4c: memories and entries not imported; a batch of an earlier version counted inbox and review.
             text = t("import.recent_row", when=format_timestamp(batch["created_at"]), source=batch["source"],
-                     count=int(counts.get("inbox", 0)), review=int(counts.get("review", 0)))
+                     count=int(counts.get("memories", counts.get("inbox", 0))),
+                     skipped=int(counts.get("conflicts", counts.get("review", 0))))
             tk.Label(row, text=text, font=theme.font("body"), background=c.surface, foreground=c.text_secondary,
                      anchor="w").pack(side="left")
             status = {"complete": (t("import.status.complete"), "success"),
@@ -769,8 +772,9 @@ class ImportPage(Page):
             if batch["status"] != "undone":
                 Button(row, theme, t("import.undo_button"), variant="link",
                        command=lambda b=batch["batch_id"]: self.undo_batch(b)).pack(side="right")
-                Button(row, theme, t("import.review_keep_button"), variant="link",
-                       command=lambda b=batch["batch_id"]: self.review_and_keep(b)).pack(side="right")
+                if "inbox" in counts:  # v0.5 V4c: only a batch an earlier version put in the inbox
+                    Button(row, theme, t("import.review_keep_button"), variant="link",
+                           command=lambda b=batch["batch_id"]: self.review_and_keep(b)).pack(side="right")
             self.batch_rows[batch["batch_id"]] = row
 
     def review_and_keep(self, batch_id: str) -> int:
@@ -806,7 +810,7 @@ class ImportPage(Page):
         self.app.data_changed()
         self.render_history()
         kept = outcome["kept"]
-        self.app.notify("success", t("import.undo.removed", count=outcome["removed"])
+        self.app.notify("success", t("import.undo.removed", count=outcome["removed"] + outcome.get("retracted", 0))
                         + (t("import.undo.kept", count=kept) if kept else "")
                         + (t("import.undo.closed", count=outcome["reviews_closed"]) if outcome["reviews_closed"]
                            else "") + ".", title=t("import.undo.done_title"))

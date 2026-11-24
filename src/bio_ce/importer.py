@@ -6,11 +6,14 @@
 Pipeline (fixed order, the same as every other write):
 
 1. Parse: entries, source notes (the AI's explanations around the list), and lines BIO CE couldn't read.
-2. Per entry: secrets (blocked) -> instructions to an AI (blocked) -> size (too long) -> local paths -> sensitive
-   labels -> duplicates in the batch -> comparison with the destination space (already there / possible conflict).
-3. Commit: new entries go to the destination space's inbox in transactions of 100; possible conflicts and
-   personal paths go to the review queue. Nothing existing is ever overwritten.
-4. Undo: removes what is still in the inbox, closes the batch's pending reviews, keeps what the user already sorted.
+2. Per entry: secrets (blocked) -> instructions to an AI (blocked) -> size (too long) -> sensitive labels ->
+   duplicates in the batch -> comparison with the destination space (already there / may conflict).
+3. Commit (v0.5 V4c, BIO_CE_V05_MODEL.md §3): new entries become memories of the destination space at once, written
+   by the import, in transactions of 100. An entry that may conflict is not imported: it is listed in
+   ``BIO-CE-import-skipped-<date>.json`` in a folder outside the data folder. Nothing existing is ever overwritten,
+   and nothing goes to the inbox or the review queue.
+4. Undo: retracts what the import made and nothing changed since (each can be brought back) as one bulk-revert
+   batch. A batch an earlier version put in the inbox is undone as then (its inbox items removed, reviews closed).
 
 Dates written by another AI are not trusted: they are kept as ``claimed_date``. ``said_at`` ("when the user said
 it") is filled only when the user confirms a date in the preview. Nothing here calls an AI model.
@@ -76,7 +79,7 @@ BLOCKED = (SECRET, INSTRUCTION, TOO_LONG, EMPTY)
 # Short: the table must fit about 1,000 px with its date column (GUI check I6, 2026-11-15). The full reason is in
 # the line under the table when a row is selected.
 STATE_LABELS = {
-    NEW: "New", EXISTS: "Already there", CONFLICT: "Review: conflict", BATCH_DUPLICATE: "Repeated",
+    NEW: "New", EXISTS: "Already there", CONFLICT: "Skipped: may conflict", BATCH_DUPLICATE: "Repeated",
     SECRET: "Blocked: secret", INSTRUCTION: "Blocked: instruction", TOO_LONG: "Too long",
     PATH_REVIEW: "Review: local path", EMPTY: "Empty",
 }
@@ -521,7 +524,7 @@ class ImportPlanner:
     def set_checked(self, preview: ImportPreview, keys: Iterable[int], checked: bool) -> None:
         wanted = set(keys)
         for item in preview.items:
-            if item.key in wanted and not item.blocked and item.state != EXISTS:
+            if item.key in wanted and not item.blocked and item.state not in (EXISTS, CONFLICT):
                 item.user_checked = checked
                 item.checked = checked
 
@@ -628,9 +631,7 @@ class ImportPlanner:
             self._set(item, NEW, ())
             return
         space = self.spaces[item.destination]
-        if prepared.absolute_paths and not personal:
-            self._set(item, PATH_REVIEW, ("contains a local path, which can identify you or your PC",))
-            return
+        # v0.5 V4c (M12): a local path is imported like any other text (it used to wait for review).
         if personal:
             item.project_hint = self._project_hint(content)
         match, score = self._closest(space, f"{title}\n{prepared.content}")
@@ -640,21 +641,21 @@ class ImportPlanner:
             item.match_id, item.match_revision_id, item.match_title = match.memory_id, match.revision_id, match.title
             self._set(item, EXISTS, ("BIO CE already has this in the destination space",))
             return
-        # A review protects a curated memory from being replaced, so only a memory, and only for the same topic:
-        # sharing an opening and an ending ("사용자는 … 한다") made three reviews that would replace one fact
-        # with another (GUI check, 2026-11-16). A near inbox item is New; a merge suggestion handles that.
-        if match is not None and match.scope == space.curated and score >= CONFLICT_LOW \
-                and _shares_keyword(content, match) \
-                and topic_overlap(content, f"{match.title}\n{match.content or ''}") >= TOPIC_THRESHOLD:
+        # v0.5 V4c (BIO_CE_V05_MODEL.md §3, M9): an entry that may conflict with a memory of the same space
+        # (similarity >= 0.82, not the same text) is not imported; it is listed in the skipped file. A near inbox
+        # item from an earlier version is no memory, so the entry is New.
+        # The texts are compared (an entry's title is made from its own text, so titles would only add noise).
+        if match is not None and match.scope == space.curated \
+                and max(score, _score(prepared.content, match.content or "")) >= DUPLICATE_THRESHOLD:
             item.match_id, item.match_revision_id, item.match_title = match.memory_id, match.revision_id, match.title
-            self._set(item, CONFLICT, ("imported text may differ from an existing memory; you review it, nothing "
-                                       "is overwritten",))
+            self._set(item, CONFLICT, ("may conflict with a memory you have; it is not imported and is listed in "
+                                       "the skipped file",))
             return
         self._set(item, NEW, ())
 
     def _set(self, item: PreviewItem, state: str, reasons: tuple[str, ...]) -> None:
         item.state, item.reasons = state, reasons
-        if state in BLOCKED or state in (EXISTS, BATCH_DUPLICATE):
+        if state in BLOCKED or state in (EXISTS, BATCH_DUPLICATE, CONFLICT):
             item.checked = False
             return
         if item.user_checked is not None:
@@ -792,10 +793,40 @@ def _shares_keyword(content: str, revision) -> bool:
 class ImportResult:
     batch_id: str
     status: str  # complete or partial
-    to_inbox: int
-    to_review: int
+    stored: int  # memories made (v0.5 V4c; before, "to_inbox")
+    skipped: int  # entries that may conflict, listed in skipped_file, not imported
     by_space: dict[str, int]
     error: str | None = None
+    skipped_file: str | None = None
+
+
+SKIPPED_FILE = "BIO-CE-import-skipped-{day}.json"
+
+
+def write_skipped(folder: Path, data_folder: Path, *, batch_id: str, source: str, items: Sequence["PreviewItem"],
+                  names: dict[str, str]) -> Path:
+    """The entries that may conflict, with why and the memory each overlaps (BIO_CE_V05_MODEL.md §3, M9).
+
+    Written outside the data folder only; a second import on the same day gets its own file."""
+    folder = Path(folder).expanduser().resolve()
+    data_folder = Path(data_folder).expanduser().resolve()
+    if folder == data_folder or data_folder in folder.parents:
+        raise ValueError("The list of skipped entries can't be written into BIO CE's data folder; choose another "
+                         "folder.")
+    folder.mkdir(parents=True, exist_ok=True)
+    day = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
+    path = folder / SKIPPED_FILE.format(day=day)
+    number = 2
+    while path.exists():
+        path = folder / SKIPPED_FILE.format(day=f"{day}-{number}")
+        number += 1
+    payload = {"format": "bio-ce-import-skipped-v1", "batch_id": batch_id, "source": source, "skipped": [
+        {"line": item.key, "text": item.content, "reason": "; ".join(item.reasons), "space": names[item.destination],
+         "overlaps": item.match_id, "overlaps_title": item.match_title} for item in items]}
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+    return path
 
 
 def _now() -> str:
@@ -803,8 +834,8 @@ def _now() -> str:
 
 
 def entry_source(item: PreviewItem, *, source: str, batch_id: str, imported_at: str) -> SourceProvenance:
-    metadata = {
-        "import_source": source, "batch_id": batch_id, "imported_at": imported_at, "stage": "inbox",
+    metadata = {  # v0.5 V4c: no "stage" (the entry is a memory at once)
+        "import_source": source, "batch_id": batch_id, "imported_at": imported_at,
         "claimed_date": item.claimed_date, "claimed_date_precision": item.claimed_precision,
         "claimed_date_text": (item.date_text or None) if item.date_text and not item.claimed_date else None,
         "said_at": item.said_at, "said_at_precision": item.said_at_precision,
@@ -825,17 +856,31 @@ class ImportService:
         self.control = control
         self.spaces = {space.space_id: space for space in spaces}
 
-    def commit(self, preview: ImportPreview, *, batch_id: str | None = None,
+    def commit(self, preview: ImportPreview, *, batch_id: str | None = None, skipped_folder: Path | None = None,
                fail_after_chunks: int | None = None) -> ImportResult:
-        """Save the selected entries. ``batch_id`` retries a partial batch (entries already saved are skipped).
+        """Save the selected entries as memories. ``batch_id`` retries a partial batch (entries already saved are
+        skipped). Entries that may conflict are listed in a file in ``skipped_folder`` (default: Documents).
 
         ``fail_after_chunks`` exists for the interruption test only.
         """
         chosen = preview.selected()
-        if not chosen:
+        conflicts = [item for item in preview.items if item.state == CONFLICT and item.destination in self.spaces]
+        if not chosen and not conflicts:
             raise ImportRejected("Nothing is selected to import.")
         if not all(item.destination in self.spaces for item in chosen):
             raise ImportRejected("Choose a destination space for every selected entry first.")
+        names = {space_id: space.display_name for space_id, space in self.spaces.items()}
+        if not chosen:
+            raise ImportRejected("Nothing is selected to import.")
+        folder = None
+        if conflicts and batch_id is None:  # checked before anything is written
+            from bio_ce.migration import default_export_folder
+            folder = Path(skipped_folder) if skipped_folder is not None else default_export_folder()
+            data_folder = Path(self.store.path).expanduser().resolve().parent
+            resolved = folder.expanduser().resolve()
+            if resolved == data_folder or data_folder in resolved.parents:
+                raise ValueError("The list of skipped entries can't be written into BIO CE's data folder; choose "
+                                 "another folder.")
         if batch_id is None:
             batch_id = "imp_" + _secrets.token_hex(8)
             imported_at = _now()
@@ -845,59 +890,46 @@ class ImportService:
         batch = self._reconciled(batch_id)
         imported_at = batch["created_at"]
         saved: dict[int, str] = {int(k): v for k, v in batch["memory_ids"]}
-        reviewed: dict[int, int] = {int(k): int(v) for k, v in batch["review_ids"]}
-        inbox_items = [item for item in chosen if item.state == NEW and item.key not in saved]
-        review_items = [item for item in chosen if item.state in (CONFLICT, PATH_REVIEW) and item.key not in reviewed]
+        new_items = [item for item in chosen if item.state == NEW and item.key not in saved]
+        skipped_file = None
+        if folder is not None:  # the list goes out before the memories are written
+            skipped_file = str(write_skipped(folder, Path(self.store.path).parent, batch_id=batch_id,
+                                             source=preview.source, items=conflicts, names=names))
         error = None
         try:
-            for number, start in enumerate(range(0, len(inbox_items), CHUNK_SIZE)):
+            for number, start in enumerate(range(0, len(new_items), CHUNK_SIZE)):
                 if fail_after_chunks is not None and number >= fail_after_chunks:
                     raise RuntimeError("interrupted for the test")
-                chunk = inbox_items[start:start + CHUNK_SIZE]
+                chunk = new_items[start:start + CHUNK_SIZE]
                 revisions = self.store.add_many([
-                    (self.spaces[item.destination].inbox, item.title, item.content,
+                    (self.spaces[item.destination].curated, item.title, item.content,
                      entry_source(item, source=preview.source, batch_id=batch_id, imported_at=imported_at))
                     for item in chunk])
                 for item, revision in zip(chunk, revisions):
                     saved[item.key] = revision.memory_id
-                self.control.inbox_seen_many([revision.memory_id for revision in revisions], first_seen=imported_at)
                 self.control.update_import_batch(batch_id, memory_ids=sorted(saved.items()))
-            for item in review_items:
-                space = self.spaces[item.destination]
-                metadata = {**entry_source(item, source=preview.source, batch_id=batch_id,
-                                           imported_at=imported_at).metadata}
-                if item.state == CONFLICT:
-                    review_id = self.control.enqueue_review(
-                        host=IMPORT_HOST, connection_id=None, kind="update", title=item.match_title or item.title,
-                        content=item.content, memory_id=item.match_id, expected_revision_id=item.match_revision_id,
-                        review_reason="Imported text may differ from this memory. Nothing was overwritten.",
-                        metadata={**metadata, "project": space.curated.project, "namespace": space.curated.namespace})
-                else:
-                    review_id = self.control.enqueue_review(
-                        host=IMPORT_HOST, connection_id=None, kind="create", title=item.title, content=item.content,
-                        review_reason="Contains a local path, which can identify you or your PC.",
-                        metadata={**metadata, "project": space.inbox.project, "namespace": space.inbox.namespace})
-                reviewed[item.key] = review_id
-                self.control.update_import_batch(batch_id, review_ids=sorted(reviewed.items()))
         except Exception as exc:  # noqa: BLE001 - the batch stays "partial": retry or undo
             error = str(exc) or exc.__class__.__name__
-        names = {space_id: space.display_name for space_id, space in self.spaces.items()}
         by_space: Counter[str] = Counter()
         for item in chosen:
-            if item.key in saved or item.key in reviewed:
+            if item.key in saved:
                 by_space[names[item.destination]] += 1
         status = "partial" if error else "complete"
-        counts = {"inbox": len(saved), "review": len(reviewed), "by_space": dict(by_space),
+        counts = {"memories": len(saved), "conflicts": len(conflicts), "by_space": dict(by_space),
                   "source_notes": len(preview.source_notes), "unreadable": len(preview.unreadable),
-                  "skipped": len(preview.items) - len(saved) - len(reviewed)}
+                  "skipped": len(preview.items) - len(saved)}
         self.control.update_import_batch(batch_id, status=status, counts=counts)
         self.control.record(host=IMPORT_HOST, connection_id=None, action="import", outcome=status,
-                            detail={"batch_id": batch_id, "source": preview.source, "inbox": len(saved),
-                                    "review": len(reviewed)})
-        return ImportResult(batch_id, status, len(saved), len(reviewed), dict(by_space), error)
+                            detail={"batch_id": batch_id, "source": preview.source, "memories": len(saved),
+                                    "conflicts": len(conflicts)})
+        return ImportResult(batch_id, status, len(saved), len(conflicts), dict(by_space), error, skipped_file)
 
-    def undo(self, batch_id: str) -> dict[str, int]:
-        """Remove what is still in the inbox from this batch, close its pending reviews, keep everything sorted."""
+    def undo(self, batch_id: str) -> dict[str, Any]:
+        """Retract the memories this import made that nothing changed since (v0.5 V4c, §3: one bulk-revert batch
+        named after the import; each can be brought back). For a batch an earlier version put in the inbox, also
+        remove what is still in the inbox and close its pending reviews, as then. Everything else is kept."""
+        from bio_ce import bulk_revert
+
         batch = self.control.import_batch(batch_id)
         if batch["status"] == "undone":
             raise ImportRejected("This import was already undone.")
@@ -922,12 +954,19 @@ class ImportService:
                 closed += 1
             except Exception:  # noqa: BLE001 - already decided by the user: it stays as decided
                 continue
-        kept = len(ids) - removed
+        made = [memory_id for memory_id in ids if memory_id not in where]
+        retraction = bulk_revert.retract_made(
+            self.store, self.control, f"import:{batch_id}", made,
+            made_by=lambda revision: (revision.source.source_type == SOURCE_TYPE
+                                      and revision.source.metadata.get("batch_id") == batch_id))
+        retracted = len(retraction.done)
+        kept = len(ids) - removed - retracted
         self.control.update_import_batch(batch_id, status="undone", undone_at=_now())
         self.control.record(host=IMPORT_HOST, connection_id=None, action="import-undo", outcome="undone",
-                            detail={"batch_id": batch_id, "removed": removed, "kept": kept,
-                                    "reviews_closed": closed})
-        return {"removed": removed, "kept": kept, "reviews_closed": closed}
+                            detail={"batch_id": batch_id, "removed": removed, "retracted": retracted, "kept": kept,
+                                    "reviews_closed": closed, "revert_batch": retraction.batch_id})
+        return {"removed": removed, "retracted": retracted, "kept": kept, "reviews_closed": closed,
+                "revert_batch": retraction.batch_id}
 
     def _reconciled(self, batch_id: str) -> dict[str, Any]:
         """The batch row, with any saved items it does not name added to it (DAY 2026-11-19 item B).

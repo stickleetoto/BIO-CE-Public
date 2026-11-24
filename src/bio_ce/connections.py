@@ -69,6 +69,8 @@ class HostStatus:
     # The BIO CE memory skill file (memory_skill states), and for Codex its optional AGENTS.md block.
     skill: str | None = None
     agents_block: str | None = None
+    # v0.5 V4 (BIO_CE_V05_MODEL.md §7.3): tool approvals made before the space tools; the card offers the update.
+    approvals_outdated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +208,9 @@ class MCPConnectionManager:
                                                             self._skill_mode(grant.connection_id)),
                               agents_block=(memory_skill.agents_state(memory_skill.agents_path(self.env),
                                                                       self._skill_mode(grant.connection_id))
-                                            if host == "codex" else None))
+                                            if host == "codex" else None),
+                              approvals_outdated=host_hooks.tool_approval_outdated(
+                                  host, host_hooks.tool_approval_path(host, self.env)))
         if self._matches_legacy_server(entry):
             return HostStatus(host, True, True, legacy=True, mode=MODE_READ_ONLY)
         return HostStatus(host, True, False, True)
@@ -355,8 +359,9 @@ class MCPConnectionManager:
         path = host_hooks.tool_approval_path(host, self.env)
         if not enabled and not path.is_file():
             return
-        if host_hooks.tool_approval_enabled(host, path) == enabled:
-            return
+        if host_hooks.tool_approval_enabled(host, path) == enabled and not (
+                enabled and host_hooks.tool_approval_outdated(host, path)):
+            return  # an approval list from before v0.5 is brought up to date when the user turns it on (V4, §7.3)
         self._backup_config(f"{host}-approvals", path)
         try:
             host_hooks.set_tool_approval(host, path, enabled)
@@ -635,6 +640,8 @@ class MCPConnectionManager:
         agents = None
         if agents_md and host == "codex":
             agents = self._install_agents_block(replace_modified, mode)
+        if status.approvals_outdated:  # v0.5 V4 (§7.3): the user's Update also adds the space tools (backup first)
+            self._sync_tool_approval(host, True)
         return skill, agents
 
     def remove_memory_skill(self, host: str, *, approved: bool = False,

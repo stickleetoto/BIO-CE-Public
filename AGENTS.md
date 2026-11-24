@@ -23,8 +23,8 @@ hooks for Codex and Claude Code. These rules apply to every agent and every task
 8. **Scan before anything leaves the machine.** Run gitleaks and a scan for private identifiers, local paths,
    personal e-mail addresses, and credentials over the diff and the commit messages. The pre-push hook does this for
    every push (below); run `scripts/prepush_check.py` by hand only in addition to it, never instead of it.
-9. **Security controls are not bypassed.** The memory policy (secret filter, prompt-injection guard, review queue)
-   applies to every write. Host settings are changed only after the user confirms, with a backup first.
+9. **Security controls are not bypassed.** The memory policy (secret filter, prompt-injection guard, and the rule that
+   only what the user stated or confirmed is stored, with every other write refused) applies to every write. Host settings are changed only after the user confirms, with a backup first.
 
 ## CE-specific rules
 

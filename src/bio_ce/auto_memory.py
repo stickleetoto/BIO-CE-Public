@@ -74,10 +74,19 @@ from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
 
+# v0.5 V4 (BIO_CE_V05_MODEL.md §10): the fixed list of refusal codes an AI tool can get (tested).
+REFUSAL_CODES = frozenset({
+    "needs_user_confirmation", "refused_content", "not_lasting", "invalid_request", "stale_revision",
+    "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "daily_limit", "personal_out",
+})
+
+
 def refusal(code: str, message: str, next_step: str, **extra: Any) -> dict[str, Any]:
     """v0.5 V4 (BIO_CE_V05_MODEL.md §10): the one shape of every refusal. Nothing was stored or changed.
 
     ``reasons`` repeats ``message`` for hosts that read the v0.4 field."""
+    if code not in REFUSAL_CODES:
+        raise ValueError(f"unknown refusal code {code!r}")
     return {"status": "refused", "code": code, "message": message, "next_step": next_step, "reasons": [message],
             **{key: value for key, value in extra.items() if value is not None}}
 

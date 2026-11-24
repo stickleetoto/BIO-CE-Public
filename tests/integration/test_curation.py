@@ -276,11 +276,13 @@ class CurationTests(unittest.TestCase):
         self.assertEqual(self.service.reject_many([stale.proposal_id]), 0)  # stale is not pending
 
     def test_review_then_promote_an_import_keeps_claimed_dates_unconfirmed(self):
-        planner = ImportPlanner(self.store, self.spaces)
-        preview = planner.preview(parse_text("[2025-03-14] - The user's blood type is O.\n"
-                                             "[unknown] - The user is left-handed."),
-                                  source="chatgpt", destination="personal")
-        batch = ImportService(self.store, self.control, self.spaces).commit(preview)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import no longer goes to the inbox; "review and keep" is
+        # for a batch an earlier version put there, as this one (with the claimed date it recorded).
+        from tests.v04_import import v04_import
+        personal = next(space for space in self.spaces if space.space_id == "personal")
+        batch = v04_import(self.store, self.control, personal,
+                           ["The user's blood type is O.", "The user is left-handed."],
+                           extra={1: {"claimed_date": "2025-03-14", "claimed_date_precision": "day"}})
         self.inbox("Other", "Something not from this import at all.", scope=PERSONAL_SPACE.inbox)
         self.assertEqual(self.service.promote_batch(batch.batch_id), 2)
         found = self.service.suggestions(batch_id=batch.batch_id)

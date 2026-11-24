@@ -539,10 +539,10 @@ STRINGS: dict[str, object] = {
     "dashboard.nothing_waiting": "Nothing waiting",
     "dashboard.inbox_and_suggestions": "Inbox {inbox} · Suggestions {suggestions}",
     "import.back": "Back to memories",
-    "import.partial": {"one": "Only part of the import was saved ({count} entry to the inbox). Preview the same text "
+    "import.partial": {"one": "Only part of the import was saved ({count} entry as a memory). Preview the same text "
                               "again: what was saved shows as already there, so Import adds only the rest. Or undo it "
                               "in Recent imports.",
-                       "other": "Only part of the import was saved ({count} entries to the inbox). Preview the same "
+                       "other": "Only part of the import was saved ({count} entries as memories). Preview the same "
                                 "text again: what was saved shows as already there, so Import adds only the rest. Or "
                                 "undo it in Recent imports."},
     "import.partial_title": "Import interrupted",
@@ -1438,7 +1438,7 @@ STRINGS: dict[str, object] = {
     "import.not_a_memory": "Not a memory",
     "import.state.new": "New",
     "import.state.exists": "Already there",
-    "import.state.conflict": "Review: conflict",
+    "import.state.conflict": "Skipped: may conflict",
     "import.state.batch_duplicate": "Repeated",
     "import.state.secret": "Blocked: secret",
     "import.state.instruction": "Blocked: instruction",
@@ -1485,12 +1485,16 @@ STRINGS: dict[str, object] = {
     "import.button": "Import",
     "import.button_count": {"one": "Import {count:,} entry: {spaces}", "other": "Import {count:,} entries: {spaces}"},
     "import.confirm.title": "Import these entries?",
-    "import.confirm.message": "New entries go to each space's inbox, where you keep or discard them. Entries that may "
-                              "conflict with a memory you have go to your review queue. Nothing is overwritten.",
+    "import.confirm.message": "New entries become memories of each space at once. Entries that may conflict with a "
+                              "memory you have are not imported; BIO CE lists them in a file in your Documents "
+                              "folder. Nothing is overwritten.",
     "import.confirm.point": {"one": "{space}: {count:,} entry", "other": "{space}: {count:,} entries"},
-    "import.done": {"one": "Imported {count:,} entry to the inbox.", "other": "Imported {count:,} entries to the inbox."},
-    "import.done_review": {"one": "Imported {count:,} entry to the inbox and sent {review} to review.",
-                           "other": "Imported {count:,} entries to the inbox and sent {review} to review."},
+    "import.done": {"one": "Imported {count:,} entry as a memory.", "other": "Imported {count:,} entries as memories."},
+    "import.done_review": {"one": "Imported {count:,} entry as a memory; {skipped} that may conflict were not "
+                                  "imported.",
+                           "other": "Imported {count:,} entries as memories; {skipped} that may conflict were not "
+                                    "imported."},
+    "import.skipped_file": "They are listed in {path}.",
     "import.done_title": "Imported",
     "import.failed": "BIO CE couldn't import. Nothing more was changed.",
     "import.failed_title": "Import failed",
@@ -1499,8 +1503,8 @@ STRINGS: dict[str, object] = {
     "import.recent_note": "Undo removes what is still in the inbox from that import and closes its waiting reviews. "
                           "Entries you already moved to your memories stay.",
     "import.recent_none": "No imports yet.",
-    "import.recent_row": {"one": "{when} · {source} · {count:,} entry to the inbox, {review} to review",
-                          "other": "{when} · {source} · {count:,} entries to the inbox, {review} to review"},
+    "import.recent_row": {"one": "{when} · {source} · {count:,} memory, {skipped} not imported",
+                          "other": "{when} · {source} · {count:,} memories, {skipped} not imported"},
     "import.status.complete": "Done",
     "import.status.partial": "Partial",
     "import.status.undone": "Undone",
@@ -1509,18 +1513,19 @@ STRINGS: dict[str, object] = {
     "import.review_keep_failed": "BIO CE couldn't prepare the suggestions.",
     "import.review_keep_failed_title": "Suggestions",
     "import.undo.title": "Undo this import?",
-    "import.undo.message": "Entries from this import that are still in the inbox are deleted. Its reviews that are "
-                           "still waiting are closed.",
-    "import.undo.point_kept": "Entries you already moved to your memories stay. BIO CE tells you how many.",
+    "import.undo.message": "The memories this import made are retracted; you can bring each one back. An import "
+                           "from an earlier version: what is still in the inbox is deleted and its waiting reviews "
+                           "are closed.",
+    "import.undo.point_kept": "Memories changed since the import stay. BIO CE tells you how many.",
     "import.undo.point_overwrite": "The deleted entries' text is overwritten in the database file as far as BIO CE "
                                    "can; older backups still contain them.",
     "import.undo.confirm": "Undo import",
     "import.undo.failed": "BIO CE couldn't undo this import.",
     "import.undo.failed_title": "Not undone",
-    "import.undo.removed": {"one": "Removed {count:,} entry from the inbox",
-                            "other": "Removed {count:,} entries from the inbox"},
-    "import.undo.kept": {"one": "; {count:,} entry you already sorted stay",
-                         "other": "; {count:,} entries you already sorted stay"},
+    "import.undo.removed": {"one": "Undid {count:,} entry (a retracted memory can be brought back)",
+                            "other": "Undid {count:,} entries (a retracted memory can be brought back)"},
+    "import.undo.kept": {"one": "; {count:,} entry changed since stays",
+                         "other": "; {count:,} entries changed since stay"},
     "import.undo.closed": {"one": "; closed {count:,} review", "other": "; closed {count:,} reviews"},
     "import.undo.done_title": "Import undone",
     # Dashboard
@@ -1886,6 +1891,10 @@ STRINGS: dict[str, object] = {
     # importer.py
     "svc.import.encoding": "BIO CE couldn't read this file's text encoding. Save it as UTF-8 and try again.",
     "svc.import.file_type": "Choose a .md or .txt file.",
+    "svc.import.skipped_in_data": "The list of skipped entries can't be written into BIO CE's data folder; choose "
+                                  "another folder.",
+    "svc.import.conflict_skipped": "may conflict with a memory you have; it is not imported and is listed in the "
+                                   "skipped file",
     "svc.import.too_large": "This file is larger than 5 MB. Split it and import the parts one by one.",
     "svc.import.too_many": "This has {count} entries; BIO CE imports at most {limit} at once. Split it and import "
                            "the parts one by one.",
@@ -1979,6 +1988,8 @@ STRINGS: dict[str, object] = {
     "connections.attention.code_mode": "code mode option is off",
     "connections.attention.skill_outdated": "memory skill has an update",
     "connections.attention.skill_modified": "memory skill was edited",
+    "connections.attention.approvals_outdated": "tool approvals are from an older BIO CE (Update adds the space "
+                                                "tools)",
     "connections.attention.diagnostics": {"one": "{count} diagnostic check failed",
                                           "other": "{count} diagnostic checks failed"},
     # v0.5 V1 (owner 2026-11-24): refusals per connection and the brakes only a person releases.

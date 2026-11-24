@@ -161,6 +161,35 @@ def apply(store, control, plan: Plan) -> Result:
     return result
 
 
+def retract_made(store, control, origin: str, memory_ids, *, made_by) -> Result:
+    """v0.5 V4c (BIO_CE_V05_MODEL.md §3): retract memories one writer made, as one batch named ``origin`` (an import:
+    "import:<batch id>"), so the batch can be undone like any other. A memory is retracted only while its one
+    revision is still the one ``made_by`` recognizes; anything changed since, or already retracted, is skipped."""
+    from datetime import timezone
+
+    now = _stamp(datetime.now(timezone.utc))
+    result = Result(_new_batch())
+    control.start_bulk_revert(result.batch_id, connection_id=origin, period_start=now, period_end=now)
+    for memory_id in memory_ids:
+        try:
+            scope, revisions, current_id = store.timeline(memory_id)
+        except Exception:  # noqa: BLE001 - a memory that is gone (forgotten completely) has nothing to undo
+            continue
+        title = _title(revisions)
+        current = revisions[-1]
+        if len(revisions) != 1 or current.revision_id != current_id or not made_by(current) \
+                or current.kind == RevisionKind.RETRACTION.value:
+            result.skipped.append(Skipped(memory_id, title, CHANGED_SINCE_BATCH, author_of(current)))
+            continue
+        made = _change(store, scope, memory_id, RETRACT, current_id, None, result.batch_id)
+        control.add_bulk_revert_item(result.batch_id, memory_id=memory_id, project=scope.project,
+                                     namespace=scope.namespace, action=RETRACT, before_revision_id=current_id,
+                                     made_revision_id=made.revision_id, target_revision_id=None)
+        result.done.append(Item(memory_id, scope, title, RETRACT, current_id, None, None, 1))
+    control.finish_bulk_revert(result.batch_id, skipped=len(result.skipped))
+    return result
+
+
 _INVERSE = {REVERT: REVERT, RETRACT: RESTORE, RESTORE: RETRACT}
 
 

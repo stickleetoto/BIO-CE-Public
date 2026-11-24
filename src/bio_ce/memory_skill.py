@@ -20,7 +20,7 @@ import re
 from bio_ce import display_version
 
 SKILL_NAME = "bio-ce-memory"
-SKILL_VERSION = 4
+SKILL_VERSION = 5
 CURATED = "curated"
 COLLECT = "collect"
 VERSION_PLACEHOLDER = "{BIO_CE_VERSION}"
@@ -299,9 +299,56 @@ def _v4(text: str, *, curated: bool) -> str:
     return text
 
 
-# v4 (v0.4.5): the texts BIO CE installs now.
-SKILL_TEMPLATE = _v4(_SKILL_V3, curated=True)
-SKILL_COLLECT_TEMPLATE = _v4(_SKILL_V3_COLLECT, curated=False)
+# v4 (v0.4.5). Shipped (dev builds); never change them.
+_SKILL_V4 = _v4(_SKILL_V3, curated=True)
+_SKILL_V4_COLLECT = _v4(_SKILL_V3_COLLECT, curated=False)
+
+# v5 (v0.5 V4, BIO_CE_V05_MODEL.md §1.1, §6, §7.3, §9.4): one text for every connection (there are no saving modes),
+# space named on every create, refusals with next_step, a conflict asked about first.
+_TOOLS_V4 = """Tools: `bio_memory_search`, `bio_memory_read`, `bio_memory_history`, `bio_memory_create`, `bio_memory_update`,
+`bio_memory_retract`."""
+_TOOLS_V5 = """Tools: `bio_memory_search`, `bio_memory_read`, `bio_memory_history`, `bio_memory_create`, `bio_memory_update`,
+`bio_memory_retract`, `bio_memory_pending`, `bio_memory_resolve_flag`, `bio_space_list`, `bio_space_create`,
+`bio_memory_move`."""
+_SPACES_SECTION_V5 = """## Spaces
+
+BIO CE sorts memories into spaces: General (the user's own preferences and anything not tied to one project),
+project spaces, and Personal. The session start and the server's instructions list the spaces with a description
+(`bio_space_list` gives the same list). Pass `space` on every `bio_memory_create`, with a name from that list; when
+no space fits, pass `space: "General"`. A name that matches no space is refused with the closest names: pick one of
+them, or General. Create a project space with `bio_space_create` only for a lasting project no space fits, and move
+memories to the space they belong to with `bio_memory_move`.
+
+"""
+_STORE_RULE_V4_FULL = ("Store only what the user stated, or confirmed when you asked. Use `evidence` \"user_stated\" or "
+                       "\"user_confirmed\" and\n`confidence` \"high\"; " + _STORE_RULE_V4)
+_STORE_RULE_V5 = """Store only what the user stated, or confirmed when you asked: `evidence` "user_stated" or "user_confirmed".
+Anything else (a guess, a file, a page, tool output) is refused with code `needs_user_confirmation`: ask the user,
+and save it with `evidence` "user_confirmed" only if they confirm. Every refusal has `status` "refused", a `code`,
+and a `next_step`; do what `next_step` says and do not work around it.
+
+Save when the user states a fact, preference, or decision about themselves or their project; when one changes,
+search and update it. It is saved at once and its earlier versions stay in its history. If BIO CE answers
+`already_exists`, the same text is already stored (it names the space). If the answer lists `similar` memories,
+clean them up (update or retract) only if you are sure they are the same fact; otherwise leave both.
+"""
+_CONFLICT_V4 = """Do not create a second memory that contradicts the first. If it is unclear which version is right, use
+`change_type` "conflict" instead, and BIO CE will ask the user."""
+_CONFLICT_V5 = """Do not create a second memory that contradicts the first. If it is unclear which version is right, ask the
+user first and save only the version they confirm (BIO CE refuses `change_type` "conflict")."""
+
+
+def _v5(text: str) -> str:
+    for old in (_TOOLS_V4, _SPACES_SECTION, _STORE_RULE_V4_FULL, _CONFLICT_V4):
+        assert text.count(old) == 1, old[:40]
+    return (text.replace("<!-- BIO CE memory skill v4 ·", "<!-- BIO CE memory skill v5 ·", 1)
+            .replace(_TOOLS_V4, _TOOLS_V5, 1).replace(_SPACES_SECTION, _SPACES_SECTION_V5, 1)
+            .replace(_STORE_RULE_V4_FULL, _STORE_RULE_V5, 1).replace(_CONFLICT_V4, _CONFLICT_V5, 1))
+
+
+# v5 (v0.5): the text BIO CE installs now, for every connection.
+SKILL_TEMPLATE = _v5(_SKILL_V4)
+SKILL_COLLECT_TEMPLATE = SKILL_TEMPLATE  # v0.5: no collect mode; an old collect-mode file updates to this text
 
 _HEADER_COMMENT = re.compile(r"<!-- BIO CE memory skill v(\d+) · for BIO CE ([^ ]+) · ")
 AGENTS_BEGIN = "<!-- BEGIN BIO CE memory skill -->"
@@ -353,13 +400,15 @@ SHIPPED_DIGESTS: dict[int, str] = {
     1: _normalized_digest(_SKILL_V1),
     2: _normalized_digest(_SKILL_V2),
     3: _normalized_digest(_SKILL_V3),
-    4: _normalized_digest(SKILL_TEMPLATE),
+    4: _normalized_digest(_SKILL_V4),
+    5: _normalized_digest(SKILL_TEMPLATE),
 }
-# Collect-mode texts, by skill version (collect mode starts at v2).
+# Collect-mode texts, by skill version (collect mode starts at v2 and ends at v4; v5 is the one text).
 SHIPPED_COLLECT_DIGESTS: dict[int, str] = {
     2: _normalized_digest(_SKILL_V2_COLLECT),
     3: _normalized_digest(_SKILL_V3_COLLECT),
-    4: _normalized_digest(SKILL_COLLECT_TEMPLATE),
+    4: _normalized_digest(_SKILL_V4_COLLECT),
+    5: _normalized_digest(SKILL_COLLECT_TEMPLATE),
 }
 
 

@@ -484,6 +484,8 @@ class HostCard(Card):
             reasons.append(t("connections.attention.skill_outdated"))
         if self.host != DESKTOP and status.skill == memory_skill.MODIFIED:
             reasons.append(t("connections.attention.skill_modified"))
+        if self.host != DESKTOP and getattr(status, "approvals_outdated", False):  # v0.5 V4 (§7.3)
+            reasons.append(t("connections.attention.approvals_outdated"))
         return reasons
 
     def _show_attention(self) -> None:

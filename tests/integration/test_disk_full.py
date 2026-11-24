@@ -149,7 +149,8 @@ class ImportTests(_Fixture):
         with self.full():  # the import reports its error in its result (the import screen shows it), no exception
             result = ImportService(store, control, spaces).commit(preview)
         self.assertIn("full", (result.error or "").lower())
-        self.assertEqual((result.to_inbox, result.to_review, result.by_space), (0, 0, {}))
+        # Rule change, v0.5 V4c (§3): "stored" and "skipped" (were to_inbox and to_review).
+        self.assertEqual((result.stored, result.skipped, result.by_space), (0, 0, {}))
         self.assertEqual(history(self.database), before, "nothing half imported")
         preview = ImportPlanner(store, spaces).preview(parse_text(text), source="chatgpt", destination="general")
         self.assertEqual(len(preview.selected()), 20)

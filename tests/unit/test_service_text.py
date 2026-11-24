@@ -25,6 +25,7 @@ _PROGRAMMING = "a programming check: the app always passes a valid value here, s
 # Single messages that never reach a screen, with the reason.
 NOT_SHOWN: dict[str, str] = {
     "interrupted for the test": "a test hook in the importer",
+    "unknown refusal code {v1}": _PROGRAMMING + " (v0.5 V4: refusal() takes only REFUSAL_CODES)",
     "Community Engine": "an engine's product name: not translated (glossary §3)",
     "BIO Core": "an engine's product name: not translated (glossary §3)",
     # connections.py, control_store.py, inbox.py, community.py

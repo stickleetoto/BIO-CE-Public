@@ -86,7 +86,9 @@ class MCPInputFuzzTests(unittest.TestCase):
             ("bio_memory_search", {"query": "tea", "limit": 10 ** 30}, (SCHEMA,)),
             ("bio_memory_search", {"query": "tea", "limit": "ten"}, (SCHEMA,)),
             ("bio_memory_search", {"query": "tea", "limit": 2.5}, (SCHEMA,)),
-            ("bio_memory_search", {"query": "tea", "include_inbox": "maybe"}, (SCHEMA,)),
+            # Rule change, v0.5 V4 (§9.4): include_inbox is gone, so it is an argument the tool does not have
+            # (ignored, like any other).
+            ("bio_memory_search", {"query": "tea", "include_inbox": "maybe"}, ("ok:",)),
             ("bio_memory_search", {"query": "x" * 8193}, (INVALID,)),
             ("bio_memory_search", {"query": "tea", "project": "someone-else"}, (INVALID, "denied")),
             ("bio_memory_search", {"query": "tea", "space": 7}, (SCHEMA,)),

@@ -94,7 +94,7 @@ class SpaceTests(_SpaceFixture):
         self.assertEqual(by_slug.structured_content["space"]["id"], self.alpha.space_id)
         self.assertEqual(omitted.structured_content["space"]["name"], "General")
         self.assertEqual(omitted.structured_content["space_resolution"], "default")
-        self.assertEqual(omitted.structured_content["stage"], "curated")
+        self.assertNotIn("stage", omitted.structured_content)  # rule change, V4 (§9.4): results carry no stage
         # Rule change, v0.5 V2 (owner 2026-11-24): an unknown name is refused with close spaces, never General.
         self.assertTrue(unknown.is_error)
         self.assertIn("space_unknown", unknown.content[0].text)

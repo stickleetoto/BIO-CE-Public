@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from bio_ce.control_store import MODE_AUTO_MEMORY
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
+from bio_ce.core.models import MemoryScope
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.ui.dialogs import EntryEditDialog
 from bio_ce.ui.hub.data import INBOX, REVIEWS
@@ -24,6 +25,7 @@ from bio_ce.ui.widgets import ScrollFrame
 from tests.ui_audit import HEADING_DIVIDER, style_padding_x
 
 # The English texts as written before they moved to i18n keys (v0.4.4 U5-C); the screen must show them unchanged.
+GENERAL = MemoryScope("bio-ce-personal", "default")
 PERSONAL_CHOICE = "Personal"  # the space's one name (rc3); the recommendation is the note below
 PERSONAL_NOTE = "Recommended: memories from another AI are mostly about you."
 GENERAL_NOTE = ("General is shared with every connected AI host and recalled by session hooks. Personal details "
@@ -65,6 +67,11 @@ class ImportUiTests(unittest.TestCase):
         self.app.close()
         self.connections.close()
         self.temp.cleanup()
+
+    def imported(self, scope) -> list:
+        """v0.5 V4c: the current memories an import made in ``scope`` (imports no longer go to the inbox)."""
+        return [revision for revision in self.service._store.list_current(scope, limit=50)
+                if revision.source.metadata.get("batch_id")]
 
     def preview(self) -> None:
         self.page.start_preview()
@@ -108,7 +115,9 @@ class ImportUiTests(unittest.TestCase):
             self.page.do_import()
             self.app.tasks.wait(30)
         self.assertIn(GENERAL_NOTE, asked.call_args.kwargs["points"])
-        self.assertEqual(len(self.service.inbox()), 2)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories at once (were inbox items).
+        self.assertEqual(len(self.imported(GENERAL)), 2)
+        self.assertEqual(len(self.service.inbox()), 0)
 
     def test_short_columns_show_their_text_in_full_in_a_normal_window(self):
         """GUI check I6 (2026-11-15) at about 1,000 px: "DESTINATIO", "2025-06-30 (unconfirme", "Blocked:
@@ -214,6 +223,9 @@ class ImportUiTests(unittest.TestCase):
 
         self.assertEqual(shown(), (0, 0))
         self.app.show_page("import")
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3, M9): an import makes no review; a different fact on the same
+        # topic is a memory, and one that may conflict is not imported. The list and its badge stay at zero, and the
+        # undo retracts the memory.
         self.page.set_text("[2025-01-02] - The user drinks green tea every morning instead of coffee before work.")
         self.page.choose_destination("general")
         self.preview()
@@ -221,12 +233,14 @@ class ImportUiTests(unittest.TestCase):
             self.page.do_import()
             self.app.tasks.wait(30)
         self.root.update()
-        self.assertEqual(shown(), (1, 1))
+        self.assertEqual(shown(), (0, 0))
+        self.assertEqual(len(self.imported(GENERAL)), 1)
         self.app.show_page("import")
         batch = self.control.import_batches()[0]["batch_id"]
         with patch.object(self.app, "confirm", return_value=True):
             self.page.undo_batch(batch)
         self.assertEqual(shown(), (0, 0))
+        self.assertEqual(self.imported(GENERAL), [])
 
     def test_the_page_is_not_left_blank_after_an_import(self):
         """GUI check (2026-11-15): after Import the preview closes and the page gets much shorter; the view stayed
@@ -272,26 +286,29 @@ class ImportUiTests(unittest.TestCase):
         with patch.object(self.app, "confirm", return_value=True):
             self.page.do_import()
             self.app.tasks.wait(30)
-        self.service.use_space(PERSONAL_SPACE.curated)
-        stored = {revision.content: revision.source.metadata for revision in self.service.inbox()}
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): the entries are memories of Personal at once, and the undo
+        # retracts them (they were inbox items the undo deleted).
+        stored = {revision.content: revision.source.metadata for revision in self.imported(PERSONAL_SPACE.curated)}
         self.assertEqual(stored["Prefers concise answers with code examples first."]["said_at"], "2025-01-12")
         self.assertEqual(stored["Uses Neovim with a custom Lua config."]["import_source"], "chatgpt")
         batch = self.control.import_batches()[0]
         self.assertIn(batch["batch_id"], self.page.batch_rows)
         with patch.object(self.app, "confirm", return_value=True):
             outcome = self.page.undo_batch(batch["batch_id"])
-        self.assertEqual(outcome["removed"], 3)
-        self.assertEqual(self.service.inbox(), ())
+        self.assertEqual((outcome["retracted"], outcome["removed"]), (3, 0))
+        self.assertEqual(self.imported(PERSONAL_SPACE.curated), [])
         self.assertEqual(self.control.import_batches()[0]["status"], "undone")
 
     def test_the_inbox_lists_every_imported_item_and_shows_dates_apart(self):
         from bio_ce.importer import ImportPlanner, ImportService, parse_text
         from bio_ce.ui.hub.drawer import import_line
-        spaces = self.app.spaces()
-        text = "\n".join(f"[2025-01-{n % 28 + 1:02d}] - Imported list fact {n} about place {n * 37}." for n in range(600))
-        preview = self.service.import_planner(spaces, size_limit=2000).preview(
-            parse_text(text), source="claude", destination="general")
-        self.service.import_service(self.control, spaces).commit(preview)
+        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import no longer goes to the inbox, so the 600 items are
+        # a batch an earlier version put there (tests/v04_import.py); the inbox list still pages them until the
+        # migration.
+        from tests.v04_import import v04_import
+        general = next(space for space in self.app.spaces() if space.space_id == "general")
+        v04_import(self.service._store, self.control, general,
+                   [f"Imported list fact {n} about place {n * 37}." for n in range(600)], source="claude")
         self.app.open_state(INBOX)
         self.assertEqual(len(self.app.memories.items), 600)  # more than one page of 500
         self.assertEqual(self.app.memories.check_chips.chips[INBOX].text, "Inbox 600")  # D-110 (was a tab)
@@ -426,8 +443,8 @@ class ImportUiTests(unittest.TestCase):
         with patch.object(self.app, "confirm", return_value=True):
             self.page.do_import()
             self.app.tasks.wait(30)
-        self.service.use_space(PERSONAL_SPACE.curated)
-        stored = {revision.content: revision.source.metadata for revision in self.service.inbox()}
+        # Rule change, v0.5 V4c (§3): the entries are memories of Personal at once (were inbox items).
+        stored = {revision.content: revision.source.metadata for revision in self.imported(PERSONAL_SPACE.curated)}
         self.assertEqual(stored["Likes tea."]["said_at"], "2025-07")
 
     def test_set_date_accepts_exactly_the_dates_edit_accepts(self):
@@ -468,7 +485,8 @@ class ImportUiTests(unittest.TestCase):
     def test_a_partial_import_says_what_to_do_without_a_missing_retry_button(self):
         """Inventory §13 item 2: the notice pointed at a "Retry" button that doesn't exist."""
         from types import SimpleNamespace
-        result = SimpleNamespace(batch_id="b1", status="partial", to_inbox=3, to_review=0)
+        # Rule change, v0.5 V4c (§3): the result says "stored" and "skipped" (were to_inbox and to_review).
+        result = SimpleNamespace(batch_id="b1", status="partial", stored=3, skipped=0, skipped_file=None)
         with patch.object(self.app, "notify") as notice:
             self.page._imported(result)
         message = notice.call_args.args[1]
