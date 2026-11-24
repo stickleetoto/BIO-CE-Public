@@ -92,6 +92,9 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
   first, so none is left behind, and a backup gets its own mark so that one copied over the live file is told apart.
 - Session hooks no longer take the connection file's write lock to read it: with many AI tool sessions at once, a
   hook could wait 5 seconds and then add nothing. A recall a hook still gives up on is counted on the Connections card.
+- **A restore keeps "Mark wrong".** A memory marked wrong when the backup was made is marked again after restoring
+  it, also into a new data folder, so no AI tool recalls it and its one question waits again. A mark you took off
+  after the backup stays off.
 - An item an AI tool saved to the inbox and you then kept as a memory was recorded as typed by you; it now keeps
   the AI tool as its author, and you as who moved it.
 - A memory moved to another space no longer leaves its kept inbox item behind when it is deleted or forgotten (V4).

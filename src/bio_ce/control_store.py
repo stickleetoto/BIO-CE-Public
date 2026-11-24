@@ -338,7 +338,9 @@ HUB_VIEW = {"source": ("any", "added", "imported", "ai"), "host": ("any", "codex
             "period": ("any", "7d", "30d", "1y"), "sensitive": ("any", "only"), "sort": ("changed", "created", "title")}
 # The only control tables a restore reads from the backup's pair file. Everything else (connections, their space
 # permissions and settings, the audit log, the review queue, app_settings) keeps its current rows.
-RESTORED_FROM_BACKUP = ("spaces", "space_folders", "inbox_usage", "curation_items")
+# memory_flags (owner 2026-11-24 item 4): the "wrong" marks open in the backup come back with the memories they
+# mark, so a restored memory is not recalled again and its question waits again; the current file's decision wins.
+RESTORED_FROM_BACKUP = ("spaces", "space_folders", "inbox_usage", "curation_items", "memory_flags")
 # Inbox settings (D7, R2-1): defaults and the ranges the user may choose from.
 INBOX_SETTINGS = {
     "inbox_expire_days": (30, 7, 365),   # unused this long -> proposed for discarding
@@ -1784,6 +1786,24 @@ class ControlStore:
                         "VALUES (?, ?, ?, 'pending', ?)", (row["created_at"], row["action"], json.dumps(wanted),
                                                            keep_until))
                     restored_discards += 1
+            # "Wrong" marks: a mark open in the backup comes back for a memory the restore brought back, unless this
+            # file already has that very mark (open, or closed since: the newer decision wins) or another open mark
+            # on the memory. Its question waits again (asked_* as they were).
+            marks_restored = 0
+            for row in backup_rows.get("memory_flags", ()):
+                if row["status"] != "open" or row["memory_id"] not in restored:
+                    continue
+                known = self._connection.execute(
+                    "SELECT 1 FROM memory_flags WHERE memory_id = ? AND (status = 'open' OR "
+                    "(revision_id = ? AND created_at = ?))",
+                    (row["memory_id"], row["revision_id"], row["created_at"])).fetchone()
+                if known is None:
+                    self._connection.execute(
+                        "INSERT INTO memory_flags (memory_id, revision_id, project, namespace, status, created_at, "
+                        "asked_at, asked_by) VALUES (?, ?, ?, ?, 'open', ?, ?, ?)",
+                        (row["memory_id"], row["revision_id"], row["project"], row["namespace"], row["created_at"],
+                         row["asked_at"], row["asked_by"]))
+                    marks_restored += 1
             # Project spaces the restored memories use but this file does not know get a visible placeholder name.
             projects = {project for _memory_id, project, _namespace in memories if project.startswith("project:")}
             have = {row[0] for row in self._connection.execute("SELECT project FROM spaces")}
@@ -1815,7 +1835,7 @@ class ControlStore:
             for memory_id in gone:
                 self._connection.execute("DELETE FROM inbox_usage WHERE memory_id = ?", (memory_id,))
             summary = {"pair": pair_status, "spaces_added": len(spaces_added), "reviews_failed": failed_reviews,
-                       "discards_restored": restored_discards}
+                       "discards_restored": restored_discards, "marks_restored": marks_restored}
             self._connection.execute(
                 "INSERT INTO audit_log (recorded_at, connection_id, host, action, outcome, detail_json) "
                 "VALUES (?, NULL, 'bio-ce-desktop', 'restore', 'restored', ?)",

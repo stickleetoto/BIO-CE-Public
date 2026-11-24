@@ -69,6 +69,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_wal_bounds.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
+    # Owner 2026-11-24 item 4: "wrong" marks and their waiting questions survive a restore; a marked memory is not
+    # recalled again after it (also in a new data folder)
+    "tests/integration/test_restore_keeps_marks.py": None,
     "tests/integration/test_stabilization_paths_and_reviews.py": ("backup_and_restore",),
     "tests/unit/test_desktop.py": ("backup", "restore"),
     "tests/integration/test_mcp_server_lifetime.py": ("restore",),

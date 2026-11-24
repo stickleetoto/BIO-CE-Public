@@ -201,8 +201,9 @@ class WrongFlagTests(_Fixture):
         self.assertIn(self.deploy.memory_id, self.search(self.codex, self.codex_token, "deploys Fridays"))
 
     def test_marks_go_into_a_backup_and_a_restore_keeps_the_marks_in_use(self):
-        """Owner 2026-11-22 (where the mark is kept): a backup's copy of the connection file has the marks; a restore
-        does not read them back (they are not among the tables it takes), so the marks in use stay as they were."""
+        """Owner 2026-11-22 (where the mark is kept): a backup's copy of the connection file has the marks.
+        Rule change, owner 2026-11-24 item 4: a restore now brings back marks open in the backup, but the current
+        file's decision wins: a mark cleared since the backup stays cleared (test_restore_keeps_marks.py)."""
         backup = Path(self.database).parent / "backup-with-mark.sqlite3"
         self.flag()
         self.service.create_backup(backup)

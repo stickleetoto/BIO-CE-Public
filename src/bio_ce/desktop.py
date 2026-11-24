@@ -611,6 +611,7 @@ class DesktopMemoryService:
             control = owned = ControlStore(control_database_for(self.database))
         if control is None:
             return {"pair": pair_status, "spaces_added": 0, "reviews_failed": 0, "discards_restored": 0,
+                    "marks_restored": 0,
                     "restored_spaces": [], "safety_backup": safety}
         try:
             report = control.apply_restore(memories=self._store.inventory(),
