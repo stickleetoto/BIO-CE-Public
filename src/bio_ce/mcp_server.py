@@ -59,6 +59,7 @@ from bio_ce.spaces import (
     GENERAL_PROJECT,
     PERSONAL_NAMESPACE,
     PERSONAL_SPACE,
+    REASON_AMBIGUOUS,
     RESOLVED_EXACT,
     RESOLVED_FALLBACK,
     Resolution,
@@ -66,6 +67,7 @@ from bio_ce.spaces import (
     is_personal_request,
     resolve_space,
 )
+from bio_ce import space_list
 from bio_ce.storage import sidecars
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
@@ -102,6 +104,7 @@ TOOL_NAMES = (
     "bio_memory_retract",
     "bio_memory_pending",  # LLM-only stage 1 (owner 2026-11-22)
     "bio_memory_resolve_flag",
+    "bio_space_list",  # v0.5 V2 (owner 2026-11-24): the spaces with description, kind and count
 )
 _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
@@ -304,6 +307,7 @@ def create_mcp_server(
             raise ToolError("The inbox can't be addressed through project and namespace.")
         try:
             spaces = control_store.spaces()
+            aliases = control_store.space_aliases()
         except (ControlStoreError, sqlite3.Error):
             raise ToolError("BIO CE access for this connection is unavailable.") from None
         personal_scope = namespace == PERSONAL_NAMESPACE and project in (None, GENERAL_PROJECT)
@@ -321,10 +325,18 @@ def create_mcp_server(
                 _require_exact_scope(scope, project, namespace)  # raises with the bound-scope message
                 match = next(item for item in spaces if item.is_general)
             resolution = Resolution(match, RESOLVED_EXACT)
-            if space is not None and resolve_space(spaces, space).space.space_id != match.space_id:
+            if space is not None and resolve_space(spaces, space, aliases).space.space_id != match.space_id:
                 raise ToolError("space and project/namespace point to different BIO CE spaces; pass only one.")
         else:
-            resolution = resolve_space(spaces, space)
+            resolution = resolve_space(spaces, space, aliases)
+            if resolution.how == RESOLVED_FALLBACK:
+                # v0.5 V2 (owner 2026-11-24): an unknown name is refused, never moved to General.
+                close = ", ".join(repr(name) for name in resolution.suggestions) or "none"
+                raise ToolError(
+                    f"space_unknown: no BIO CE space is called {space!r}"
+                    + (" (several spaces match it)" if resolution.reason == REASON_AMBIGUOUS else "")
+                    + f". Close spaces: {close}. Nothing was read or changed. Next: pass a name from "
+                    "bio_space_list, or space='General' when no space fits.")
         return _check_access(resolution, write, space)
 
     def _personal_resolution(control_store: ControlStore, write: bool) -> Resolution:
@@ -379,9 +391,26 @@ def create_mcp_server(
                        "BIO CE; search leaves the inbox out unless you pass include_inbox." if collecting else
                        " Saving mode: curated. Only what the user stated or confirmed is stored; the rest waits for "
                        "the user's review.")
+    def space_entries() -> list[space_list.SpaceEntry]:
+        """This connection's readable spaces with their counts (v0.5 V2); empty for a fixed-scope grant."""
+        control_store = access.control
+        if control_store is None or (scope.project, scope.namespace) != (GENERAL_PROJECT, CURATED_NAMESPACE):
+            return []
+        return space_list.entries(space_list.readable(control_store, connection_id),
+                                  control_store.space_aliases(), store.count_current)
+
+    try:
+        listed = space_list.describe(space_entries())
+    except Exception:  # noqa: BLE001 - the instructions still go out; bio_space_list gives the list
+        listed = []
+    newline = chr(10)
     spaces_note = (
-        " Spaces this connection can use: " + ", ".join(repr(name) for name in names) + ". Pass space to use a "
-        "project space; without it, or when the name doesn't match exactly one space, BIO CE uses General."
+        newline * 2 + newline.join(listed) + newline + "Pass space with a name from this list. A name that matches "
+        "no space is "
+        "refused (BIO CE does not use General instead): pass space='General' when no space fits. Without space, "
+        "BIO CE uses General." if listed else
+        " Spaces this connection can use: " + ", ".join(repr(name) for name in names) + ". Pass space with one of "
+        "these names; a name that matches no space is refused. Without space, BIO CE uses General."
         if len(names) > 1 else ""
     )
     if PERSONAL_SPACE.display_name in names:
@@ -633,6 +662,21 @@ def create_mcp_server(
         return guarded_write("bio_memory_retract", lambda writer: writer.request_retract(
             memory_id=memory_id, expected_revision_id=expected_revision_id, reason=reason,
         ), space=space, project=project, namespace=namespace)
+
+    @server.tool()
+    def bio_space_list(project: OptionalProject = None, namespace: OptionalNamespace = None) -> dict[str, Any]:
+        """The BIO CE spaces this connection can use: name, description, aliases, kind, and how many memories.
+
+        Kinds: 'always' (recalled in every conversation, for example preferences and ways of working), 'project'
+        (when it applies), 'personal' (only when the user raises a personal matter). Save a memory into the space
+        it belongs to; a name that matches no space is refused, so use one from here, or 'General' when none fits.
+        """
+        def listing() -> dict[str, Any]:
+            access.require_read()
+            _require_exact_scope(scope, project, namespace)  # the bound scope only, as every tool
+            items = space_list.ordered(space_entries())
+            return {"spaces": [entry.as_dict() for entry in items]}
+        return guarded_read("bio_space_list", listing)
 
     asked: list[int] = []  # this server's one question (one server is about one conversation)
 

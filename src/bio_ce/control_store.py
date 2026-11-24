@@ -46,6 +46,7 @@ from bio_ce.spaces import (
     Space,
     folder_key,
     is_reserved_name,
+    normalize_space_name,
     normalize_folder,
     slugify,
 )
@@ -308,6 +309,34 @@ CREATE TABLE IF NOT EXISTS bulk_revert_items (
     PRIMARY KEY (batch_id, memory_id)
 );
 """
+# v0.5 V2 (owner 2026-11-24; BIO_CE_V05_MODEL.md §6): spaces as the classification. Added only (user_version stays
+# 2): two columns on spaces (description, recall — NULL means the kind's default: General always, a project space
+# relevant, so a space an older version adds is a project space) and two tables. Older versions read spaces by
+# column name and insert with their own columns, so a rollback keeps working.
+_SCHEMA_V05 = """
+CREATE TABLE IF NOT EXISTS space_aliases (
+    space_id TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (space_id, alias)
+);
+CREATE TABLE IF NOT EXISTS space_moves (
+    move_id TEXT PRIMARY KEY,
+    memory_id TEXT NOT NULL,
+    from_project TEXT NOT NULL,
+    from_namespace TEXT NOT NULL,
+    to_project TEXT NOT NULL,
+    to_namespace TEXT NOT NULL,
+    connection_id TEXT,
+    moved_at TEXT NOT NULL,
+    undoes TEXT,
+    undone_by TEXT
+);
+CREATE INDEX IF NOT EXISTS space_moves_memory ON space_moves(memory_id, moved_at);
+"""
+_SPACE_COLUMNS = (("description", "TEXT"), ("recall", "TEXT"))
+RECALL_ALWAYS = "always"
+RECALL_RELEVANT = "relevant"
 FLAG_CLOSINGS = ("cleared", "kept", "fixed", "retracted")
 # v0.5 V1 brakes (owner 2026-11-24): per connection, within BRAKE_WINDOW; the next change past the limit is refused
 # and trips the brake, which only a person releases (O2 for retractions, M2 for other authors' memories).
@@ -510,7 +539,12 @@ class ControlStore:
         self._connection.executescript(_SCHEMA_V045)
         self._connection.executescript(_SCHEMA_FLAGS)
         self._connection.executescript(_SCHEMA_BULK)
+        self._connection.executescript(_SCHEMA_V05)
         with self._write():
+            have = {row["name"] for row in self._connection.execute("PRAGMA table_info(spaces)")}
+            for column, definition in _SPACE_COLUMNS:
+                if column not in have:
+                    self._connection.execute(f"ALTER TABLE spaces ADD COLUMN {column} {definition}")
             self._connection.execute(
                 "INSERT OR IGNORE INTO spaces (space_id, kind, project, display_name, created_at) "
                 "VALUES (?, 'general', ?, 'General', ?)",
@@ -989,13 +1023,69 @@ class ControlStore:
             row = self._connection.execute("SELECT * FROM spaces WHERE project = ?", (project,)).fetchone()
         return _space(row) if row is not None else None
 
+    # v0.5 V2: a space's description, recall kind and aliases ---------------------------------------------------
+
+    def set_space_description(self, space_id: str, description: str) -> None:
+        text = " ".join(str(description or "").split())
+        if len(text) > 200:
+            raise ControlStoreError("A space description can be at most 200 characters.")
+        with self._write():
+            if not self._connection.execute("UPDATE spaces SET description = ? WHERE space_id = ?",
+                                            (text or None, space_id)).rowcount:
+                raise ControlStoreError("That space no longer exists.")
+
+    def set_space_recall(self, space_id: str, recall: str) -> None:
+        """Only the person, in the app (owner 2026-11-24, A2): whether a space is recalled in every conversation."""
+        if recall not in (RECALL_ALWAYS, RECALL_RELEVANT):
+            raise ValueError("recall must be always or relevant")
+        with self._write():
+            if not self._connection.execute("UPDATE spaces SET recall = ? WHERE space_id = ?",
+                                            (recall, space_id)).rowcount:
+                raise ControlStoreError("That space no longer exists.")
+
+    def add_space_alias(self, space_id: str, alias: str) -> None:
+        name = _space_name(alias)
+        key = normalize_space_name(name)
+        with self._write():
+            if self._connection.execute("SELECT 1 FROM spaces WHERE space_id = ?", (space_id,)).fetchone() is None:
+                raise ControlStoreError("That space no longer exists.")
+            taken = [row[0] for row in self._connection.execute(
+                "SELECT display_name FROM spaces WHERE archived_at IS NULL AND space_id != ?", (space_id,))]
+            taken += [row[0] for row in self._connection.execute(
+                "SELECT alias FROM space_aliases WHERE space_id != ?", (space_id,))]
+            if any(normalize_space_name(other) == key for other in taken) or is_reserved_name(name):
+                raise ControlStoreError("Another space already uses this name.")
+            self._connection.execute("INSERT OR IGNORE INTO space_aliases (space_id, alias, created_at) "
+                                     "VALUES (?, ?, ?)", (space_id, name, _now()))
+
+    def remove_space_alias(self, space_id: str, alias: str) -> None:
+        with self._write():
+            self._connection.execute("DELETE FROM space_aliases WHERE space_id = ? AND alias = ?", (space_id, alias))
+
+    def space_aliases(self) -> dict[str, list[str]]:
+        """space_id -> its aliases (empty when the file predates v0.5)."""
+        try:
+            with self._lock:
+                rows = self._connection.execute(
+                    "SELECT space_id, alias FROM space_aliases ORDER BY created_at, alias").fetchall()
+        except sqlite3.OperationalError:
+            return {}
+        found: dict[str, list[str]] = {}
+        for space_id, alias in rows:
+            found.setdefault(str(space_id), []).append(str(alias))
+        return found
+
     def create_space(self, display_name: str) -> Space:
         name = _space_name(display_name)
         if is_reserved_name(name):
             raise ControlStoreError("Personal is a built-in space. Choose another name.")
         with self._write():
             rows = self._connection.execute("SELECT project, display_name, archived_at FROM spaces").fetchall()
-            if any(row["display_name"].casefold() == name.casefold() and row["archived_at"] is None for row in rows):
+            # v0.5 V2 (M5 narrowed): the same name after normalize_space_name, also an alias of another space.
+            key = normalize_space_name(name)
+            aliases = [row[0] for row in self._connection.execute("SELECT alias FROM space_aliases")]
+            if any(normalize_space_name(row["display_name"]) == key and row["archived_at"] is None for row in rows) \
+                    or any(normalize_space_name(alias) == key for alias in aliases):
                 raise ControlStoreError("A space with this name already exists. Choose another name.")
             taken = {row["project"][len(PROJECT_PREFIX):] for row in rows if row["project"].startswith(PROJECT_PREFIX)}
             space_id = f"space_{secrets.token_hex(6)}"
@@ -1939,7 +2029,10 @@ def _batch(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def _space(row: sqlite3.Row) -> Space:
-    return Space(row["space_id"], row["kind"], row["project"], row["display_name"], row["archived_at"])
+    keys = row.keys()  # a reader may see a file an older version wrote (no v0.5 columns yet)
+    return Space(row["space_id"], row["kind"], row["project"], row["display_name"], row["archived_at"],
+                 description=(row["description"] or "") if "description" in keys else "",
+                 recall=(row["recall"] or "") if "recall" in keys else "")
 
 
 def _space_name(display_name: str) -> str:

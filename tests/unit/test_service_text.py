@@ -71,6 +71,7 @@ NOT_SHOWN: dict[str, str] = {
     "a move keeps the stage: curated to curated, inbox to inbox": _PROGRAMMING,
     "memory_id already exists": _PROGRAMMING + " (BIO CE makes new IDs)",
     "kind must be retract or edit": _PROGRAMMING + " (v0.5 V1 brakes: the two kinds are constants)",
+    "recall must be always or relevant": _PROGRAMMING + " (v0.5 V2: the switch passes one of the two)",
 }
 
 

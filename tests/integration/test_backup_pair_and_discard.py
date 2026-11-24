@@ -288,8 +288,9 @@ class BackupPairTests(unittest.TestCase):
 
     def test_spaces_and_folders_merge_and_current_rows_win(self):
         with self.raw_control() as raw:
-            raw.execute("INSERT INTO spaces VALUES ('p1', 'project', 'project:alpha', 'Alpha', 'then', NULL)")
-            raw.execute("INSERT INTO spaces VALUES ('p3', 'project', 'project:gamma', 'Gamma (old)', 'then', NULL)")
+            # v0.5 V2 added columns to spaces (added only); the rows name their columns.
+            raw.execute("INSERT INTO spaces (space_id, kind, project, display_name, created_at, archived_at) VALUES ('p1', 'project', 'project:alpha', 'Alpha', 'then', NULL)")
+            raw.execute("INSERT INTO spaces (space_id, kind, project, display_name, created_at, archived_at) VALUES ('p3', 'project', 'project:gamma', 'Gamma (old)', 'then', NULL)")
             raw.execute("INSERT INTO space_folders VALUES ('p1', 'hash-alpha', 'alpha', 'then')")
             raw.commit()
         backup = self.service.create_backup(self.root / "spaces.sqlite3")
@@ -297,7 +298,7 @@ class BackupPairTests(unittest.TestCase):
             raw.execute("DELETE FROM space_folders")
             raw.execute("DELETE FROM spaces WHERE space_id = 'p1'")
             raw.execute("UPDATE spaces SET display_name = 'Gamma' WHERE space_id = 'p3'")
-            raw.execute("INSERT INTO spaces VALUES ('p2', 'project', 'project:beta', 'Beta', 'now', NULL)")
+            raw.execute("INSERT INTO spaces (space_id, kind, project, display_name, created_at, archived_at) VALUES ('p2', 'project', 'project:beta', 'Beta', 'now', NULL)")
             raw.commit()
         report = self.service.restore_backup(backup, control=self.control)
         with self.raw_control() as raw:

@@ -1075,6 +1075,11 @@ STRINGS: dict[str, object] = {
     "settings.spaces.rename": "Rename",
     "settings.spaces.link_folder": "Link folder…",
     "settings.spaces.unlink": "Unlink",
+    # v0.5 V2: only the person makes a space "always" (recalled in every conversation)
+    "settings.spaces.always_on": "Always recalled: on",
+    "settings.spaces.always_off": "Always recalled: off",
+    "settings.spaces.always_tip": "On: AI tools get this space's memories in every conversation (for example "
+                                  "preferences and ways of working). Off: only when it applies.",
     "settings.spaces.change_failed": "BIO CE couldn't change the space.",
     "settings.spaces.new_title": "New project space",
     "settings.spaces.name": "Name",
@@ -1755,6 +1760,8 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.space_name": "Give the space a name.",
     "svc.ctrl.space_name_long": "Space names can be at most 80 characters.",
     "svc.ctrl.version": "BIO CE control database has an unsupported version.",
+    "svc.ctrl.space_description_long": "A space description can be at most 200 characters.",
+    "svc.ctrl.space_alias_taken": "Another space already uses this name.",
     "svc.ctrl.unknown_connection": "This BIO CE connection is unknown. Reconnect the host in BIO CE.",
     "svc.ctrl.credentials_rejected": "BIO CE rejected this connection's credentials.",
     "svc.ctrl.revoked": "Access for this connection was revoked in BIO CE.",

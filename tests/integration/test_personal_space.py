@@ -129,9 +129,10 @@ class PersonalSpaceTests(_SpaceFixture):
         (fallback,) = self.calls(("bio_memory_create", self.fact(space="Persnal", title="Cycling route",
                                                                  content="The user cycles along the harbour.",
                                                                  category="preference")))
-        self.assertEqual(fallback.structured_content["space"]["name"], "General")
-        self.assertEqual(fallback.structured_content["space_resolution"], "fallback_general")
-        self.assertNotIn("personal", fallback.structured_content)
+        # Rule change, v0.5 V2 (owner 2026-11-24): an unknown name is refused, so it goes neither to General nor to
+        # Personal.
+        self.assertTrue(fallback.is_error)
+        self.assertIn("space_unknown", fallback.content[0].text)
         spaces = self.control.spaces()
         self.assertNotIn("personal", {space.space_id for space in spaces})
         self.assertEqual(resolve_space(spaces, "zzz").space.space_id, "general")

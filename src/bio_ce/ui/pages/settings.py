@@ -284,6 +284,7 @@ class SettingsPage(Page):
         for child in self.spaces_list.winfo_children():
             child.destroy()
         self.space_rows = {}
+        self.recall_buttons = {}
         control = self.spaces_control()
         try:
             spaces = control.spaces() if control is not None else ()
@@ -320,6 +321,15 @@ class SettingsPage(Page):
                        command=lambda item=space: self.link_folder(item)).pack(side="right")
             tk.Label(inner, text=detail, font=theme.font("caption"), background=c.surface_alt,
                      foreground=c.text_muted, anchor="w").pack(fill="x")
+            # v0.5 V2 (owner 2026-11-24): only the person makes a space "always" (recalled in every conversation).
+            always = space.recall_kind == "always"
+            recall_row = tk.Frame(inner, background=c.surface_alt)
+            recall_row.pack(fill="x", pady=(theme.px(SPACE_XXS), 0))
+            self.recall_buttons[space.space_id] = Button(
+                recall_row, theme, t("settings.spaces.always_on" if always else "settings.spaces.always_off"),
+                variant="link", tooltip=t("settings.spaces.always_tip"),
+                command=lambda item=space, now=always: self.toggle_recall(item, not now))
+            self.recall_buttons[space.space_id].pack(side="left")
             for key, label in folders:
                 line = tk.Frame(inner, background=c.surface_alt)
                 line.pack(fill="x", pady=(theme.px(SPACE_XXS), 0))
@@ -330,6 +340,17 @@ class SettingsPage(Page):
             self.space_rows[space.space_id] = frame
             if space.is_general:
                 self._render_personal_row(control)
+
+    def toggle_recall(self, space, always: bool) -> None:
+        control = self.spaces_control()
+        if control is None:
+            return
+        try:
+            control.set_space_recall(space.space_id, "always" if always else "relevant")
+        except Exception as error:  # noqa: BLE001 - said, not raised
+            self.app.notify("error", say(error))
+            return
+        self.render_spaces()
 
     def _render_personal_row(self, control) -> None:
         theme, c = self.theme, self.colors

@@ -97,6 +97,8 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("Give the space a name.", "svc.ctrl.space_name"),
     ("Space names can be at most 80 characters.", "svc.ctrl.space_name_long"),
     ("BIO CE control database has an unsupported version.", "svc.ctrl.version"),
+    ("A space description can be at most 200 characters.", "svc.ctrl.space_description_long"),  # v0.5 V2
+    ("Another space already uses this name.", "svc.ctrl.space_alias_taken"),
     ("This BIO CE connection is unknown. Reconnect the host in BIO CE.", "svc.ctrl.unknown_connection"),
     ("BIO CE rejected this connection's credentials.", "svc.ctrl.credentials_rejected"),
     ("Access for this connection was revoked in BIO CE.", "svc.ctrl.revoked"),

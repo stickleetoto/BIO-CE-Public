@@ -95,9 +95,9 @@ class SpaceTests(_SpaceFixture):
         self.assertEqual(omitted.structured_content["space"]["name"], "General")
         self.assertEqual(omitted.structured_content["space_resolution"], "default")
         self.assertEqual(omitted.structured_content["stage"], "curated")
-        self.assertEqual(unknown.structured_content["space_resolution"], "fallback_general")
-        self.assertEqual(unknown.structured_content["space_resolution_reason"], "unknown")
-        self.assertEqual([hit["title"] for hit in unknown.structured_content["results"]], ["Units"])
+        # Rule change, v0.5 V2 (owner 2026-11-24): an unknown name is refused with close spaces, never General.
+        self.assertTrue(unknown.is_error)
+        self.assertIn("space_unknown", unknown.content[0].text)
 
     def test_write_goes_to_the_named_space_and_unknown_names_write_to_general(self):
         named, fallback = self.calls(
@@ -107,11 +107,12 @@ class SpaceTests(_SpaceFixture):
                                             category="preference")),
         )
         self.assertEqual(named.structured_content["status"], "created", named)
-        self.assertEqual(fallback.structured_content["space_resolution"], "fallback_general")
+        # Rule change, v0.5 V2: the unknown name is refused and nothing is written to General.
+        self.assertTrue(fallback.is_error)
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
             self.assertIn("Alpha deploys", {r.title for r in store.list_current(self.alpha.curated, limit=10)})
-            self.assertIn("Cycling", {r.title for r in store.list_current(GENERAL, limit=10)})
+            self.assertNotIn("Cycling", {r.title for r in store.list_current(GENERAL, limit=10)})
         finally:
             store.close()
 
@@ -151,7 +152,9 @@ class SpaceTests(_SpaceFixture):
     def test_archived_spaces_are_not_available(self):
         self.control.archive_space(self.beta.space_id)
         (result,) = self.calls(("bio_memory_search", {"query": "x", "space": "Beta"}))
-        self.assertEqual(result.structured_content["space_resolution"], "fallback_general")
+        # Rule change, v0.5 V2: an archived space's name is unknown, so it is refused (not General).
+        self.assertTrue(result.is_error)
+        self.assertIn("space_unknown", result.content[0].text)
 
     def hook(self, event: str, cwd: Path | str, prompt: str = "") -> str:
         return build_context(HookRequest(event, "claude", self.database, self.grant.connection_id, self.token),

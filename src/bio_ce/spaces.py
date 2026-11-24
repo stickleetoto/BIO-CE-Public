@@ -18,14 +18,15 @@ never redirected to General: that would turn a refusal into a way around it. Not
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 import hashlib
 import ntpath
 import os
 from pathlib import PureWindowsPath
 import re
 import unicodedata
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from bio_ce.core.models import MemoryScope
 
@@ -56,10 +57,22 @@ class Space:
     display_name: str
     archived_at: str | None = None
     namespace: str = CURATED_NAMESPACE
+    description: str = ""
+    recall: str = ""  # v0.5: "always", "relevant", or "" (the kind's default)
 
     @property
     def is_general(self) -> bool:
         return self.kind == "general"
+
+    @property
+    def recall_kind(self) -> str:
+        """v0.5 kinds (BIO_CE_V05_MODEL.md §6): ``always`` (recalled in every conversation), ``project`` (when it
+        applies), ``personal`` (only when the user raises it). General starts as always."""
+        if self.is_personal:
+            return "personal"
+        if self.recall == "always" or (not self.recall and self.is_general):
+            return "always"
+        return "project"
 
     @property
     def is_personal(self) -> bool:
@@ -106,6 +119,7 @@ class Resolution:
     space: Space
     how: str  # RESOLVED_EXACT, RESOLVED_DEFAULT (nothing asked), or RESOLVED_FALLBACK
     reason: str | None = None  # REASON_AMBIGUOUS or REASON_UNKNOWN for a fallback
+    suggestions: tuple[str, ...] = field(default=())  # close spaces, for a refusal (v0.5 V2)
 
     def as_result(self) -> dict[str, object]:
         result: dict[str, object] = {"space": {"id": self.space.space_id, "name": self.space.display_name},
@@ -133,8 +147,16 @@ def slugify(display_name: str, taken: Iterable[str] = ()) -> str:
         number += 1
 
 
-def resolve_space(spaces: Iterable[Space], requested: str | None) -> Resolution:
-    """The MCP ``space`` argument: id, then display name (any case), then slug; exactly one match or General."""
+def normalize_space_name(name: str) -> str:
+    """v0.5 (owner 2026-11-24, M5 narrowed): NFKC, case, spaces, hyphens and underscores are ignored; every other
+    symbol counts ("C++" and "C#" are different names)."""
+    return re.sub(r"[\s\-_]+", "", unicodedata.normalize("NFKC", str(name or "")).casefold())
+
+
+def resolve_space(spaces: Iterable[Space], requested: str | None,
+                  aliases: Mapping[str, Iterable[str]] | None = None) -> Resolution:
+    """The MCP ``space`` argument: id, then display name, slug or alias after ``normalize_space_name``; exactly one
+    match. No match (or several) is a fallback the caller refuses (v0.5 V2), with ``suggestions``."""
     available = [space for space in spaces if space.archived_at is None]
     general = next(space for space in available if space.is_general)
     if requested is None or not requested.strip():
@@ -143,14 +165,55 @@ def resolve_space(spaces: Iterable[Space], requested: str | None) -> Resolution:
     for space in available:
         if space.space_id == wanted:
             return Resolution(space, RESOLVED_EXACT)
-    folded = wanted.casefold()
-    for matches in ([space for space in available if space.display_name.casefold() == folded],
-                    [space for space in available if space.slug == folded or space.project == wanted]):
-        if len(matches) == 1:
-            return Resolution(matches[0], RESOLVED_EXACT)
-        if len(matches) > 1:
-            return Resolution(general, RESOLVED_FALLBACK, REASON_AMBIGUOUS)
-    return Resolution(general, RESOLVED_FALLBACK, REASON_UNKNOWN)
+    key = normalize_space_name(wanted)
+    aliases = aliases or {}
+    matches = [space for space in available
+               if key in {normalize_space_name(space.display_name), normalize_space_name(space.slug)}
+               or space.project == wanted
+               or key in {normalize_space_name(alias) for alias in aliases.get(space.space_id, ())}]
+    if len(matches) == 1:
+        return Resolution(matches[0], RESOLVED_EXACT)
+    reason = REASON_AMBIGUOUS if matches else REASON_UNKNOWN
+    return Resolution(general, RESOLVED_FALLBACK, reason, suggestions=close_spaces(available, wanted, aliases))
+
+
+def close_spaces(spaces: Iterable[Space], wanted: str, aliases: Mapping[str, Iterable[str]] | None = None,
+                 *, limit: int = 3) -> tuple[str, ...]:
+    """Spaces whose name or alias is close to ``wanted`` (containment first, then edit distance ≤ 2 for names of 4+
+    characters, then similarity): only for suggestions and notices, never to refuse or to pick a space."""
+    key = normalize_space_name(wanted)
+    scored = []
+    for space in spaces:
+        if space.archived_at is not None:
+            continue
+        names = [space.display_name, *((aliases or {}).get(space.space_id, ()))]
+        best = None
+        for name in names:
+            other = normalize_space_name(name)
+            if not other or not key:
+                continue
+            if key in other or other in key:
+                score = 0.0
+            elif min(len(key), len(other)) >= 4 and _edit_distance(key, other) <= 2:
+                score = 1.0
+            else:
+                ratio = SequenceMatcher(None, key, other, autojunk=False).ratio()
+                score = 2.0 + (1.0 - ratio) if ratio >= 0.5 else None
+            if score is not None and (best is None or score < best):
+                best = score
+        if best is not None:
+            scored.append((best, space.display_name.casefold(), space.display_name))
+    return tuple(name for _score, _sort, name in sorted(scored)[:limit])
+
+
+def _edit_distance(left: str, right: str) -> int:
+    previous = list(range(len(right) + 1))
+    for i, a in enumerate(left, start=1):
+        current = [i]
+        for j, b in enumerate(right, start=1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a != b)))
+        previous = current
+    return previous[-1]
 
 
 def folder_key(path: str | os.PathLike[str]) -> str:
