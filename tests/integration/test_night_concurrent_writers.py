@@ -201,7 +201,9 @@ async def _mcp_writer(tag: str, params, count: int, seed: int, errlog, ready: as
                 else:
                     data = result.structured_content or {}
                     status = data.get("status")
-                    entry.update(ok=status in ("created", "updated", "queued_for_review"), status=status,
+                    # Rule change, v0.5 V1 (owner 2026-11-24): an MCP retraction happens at once ("retracted");
+                    # a brake refusal ("rejected") is an explicit answer that changes nothing.
+                    entry.update(ok=status in ("created", "updated", "queued_for_review", "retracted"), status=status,
                                  memory_id=data.get("memory_id", entry.get("memory_id")),
                                  revision_id=data.get("revision_id"), review_id=data.get("review_id"),
                                  reasons=data.get("reasons"))
@@ -551,7 +553,9 @@ class ConcurrentWritersTests(unittest.TestCase):
             writer = summary["writers"][name]
             limited = sum(n for text, n in writer["explicit_errors"].items() if "Too many automatic" in text)
             self.assertEqual(writer["successes"], 30, writer)
-            self.assertEqual(limited, count - 30, writer)
+            # Rule change, v0.5 V1: a brake refusal is its own explicit answer and does not count as a change.
+            refused = writer["statuses"].get("rejected", 0)
+            self.assertEqual(limited, count - 30 - refused, writer)
         self.assertEqual(summary["writers"]["app"]["successes"], count, summary["writers"]["app"])
 
 

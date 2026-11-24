@@ -606,8 +606,8 @@ def create_mcp_server(
         "conflict" when facts disagree and it is unclear which is right (BIO CE then asks the
         user). What happens (saving mode Curated): a correction or refinement the user stated or
         confirmed with high confidence is saved at once as a new revision (earlier ones stay in its
-        history); anything else waits for review. Deleting is never automatic: use
-        bio_memory_retract, which the user approves.
+        history); anything else waits for review. To remove a memory, use bio_memory_retract
+        (the user can bring it back).
         """
         return guarded_write("bio_memory_update", lambda writer: writer.update(
             memory_id=memory_id, expected_revision_id=expected_revision_id, title=title, content=content,
@@ -623,9 +623,12 @@ def create_mcp_server(
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
-        """Ask the user to retract a memory. Nothing is retracted until the user approves it in BIO CE.
+        """Retract a memory the user wants gone. It is retracted at once; the user can bring it back in BIO CE.
 
-        Retraction hides a memory from BIO CE and AI hosts; earlier revisions stay in the database file.
+        Retraction hides a memory from BIO CE and AI hosts; earlier revisions stay in its history. Refused, with what
+        to do next, when the user marked the memory wrong (use bio_memory_resolve_flag) or a brake is on: more than 3
+        retractions within 10 minutes, or more than 5 changes of memories other authors wrote within 10 minutes. Only
+        the user releases a brake, in the app.
         """
         return guarded_write("bio_memory_retract", lambda writer: writer.request_retract(
             memory_id=memory_id, expected_revision_id=expected_revision_id, reason=reason,
@@ -671,7 +674,7 @@ def create_mcp_server(
         outcome: Annotated[str, Field(description=(
             "'kept': the user said the memory is right as it is; 'fixed': replace it with the user's correction "
             "(give expected_revision_id, title, content, confidence, evidence); 'retract': the user wants it gone "
-            "(give expected_revision_id; the user approves the retraction in BIO CE)"))],
+            "(give expected_revision_id; it is retracted at once and the user can bring it back in BIO CE)"))],
         expected_revision_id: Annotated[str | None, Field(description="revision_id from the latest read")] = None,
         title: Annotated[str | None, Field(max_length=512)] = None,
         content: Annotated[str | None, Field(max_length=4000)] = None,
@@ -687,8 +690,8 @@ def create_mcp_server(
 
         The mark stays (and the memory stays out of search) until this is called, or the user clears it in BIO CE;
         bio_memory_update refuses a marked memory. 'fixed' saves the correction through the normal policy (a new
-        revision; earlier ones stay in its history); 'kept' records that the user said it is right; 'retract' asks
-        the user to retract it. Who resolved it is recorded.
+        revision; earlier ones stay in its history); 'kept' records that the user said it is right; 'retract'
+        retracts it at once (the user can bring it back). Who resolved it is recorded.
         """
         if outcome not in ("kept", "fixed", "retract"):
             raise ToolError("The request is invalid: outcome must be 'kept', 'fixed', or 'retract'.")
@@ -719,9 +722,10 @@ def create_mcp_server(
                                          closed_revision_id=str(result["revision_id"]))
                 return {**result, "status": "fixed"}
             result = writer.request_retract(memory_id=memory_id, expected_revision_id=str(expected_revision_id),
-                                            reason=reason)
-            if result.get("status") == "queued_for_review":
-                return {**result, "status": "retract_requested"}
+                                            reason=reason, resolving=True)
+            if result.get("status") == "retracted":  # v0.5 V1: at once, and the mark is resolved
+                control_store.close_flag(memory_id, "retracted", closed_by=str(connection_id),
+                                         closed_revision_id=str(result["revision_id"]))
             return result
         _require_exact_scope(scope, project, namespace)
         flag = _flag_in_force(access.control, store, memory_id)

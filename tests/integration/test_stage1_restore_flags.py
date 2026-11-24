@@ -181,18 +181,15 @@ class WrongFlagTests(_Fixture):
         self.assertIn(self.deploy.memory_id, self.search(self.claude, self.claude_token, "deploys Fridays"))
 
     def test_resolve_retract_asks_for_the_retraction_and_the_mark_closes_when_it_is_retracted(self):
-        from bio_ce.auto_memory import ReviewService
-        from bio_ce.storage.sqlite_store import SQLiteMemoryStore
-
+        # Rule change, v0.5 V1 (owner 2026-11-24): 'retract' retracts at once (the user can bring it back) and the
+        # mark closes as retracted by the connection that resolved it.
         self.flag()
         result = self.resolve({"outcome": "retract", "expected_revision_id": self.deploy.revision_id})
-        self.assertEqual(result["status"], "retract_requested")
-        self.assertEqual(self.closed()["status"], "open", "still out of recall while the user decides")
-        store = SQLiteMemoryStore(self.database)
-        self.addCleanup(store.close)
-        ReviewService(store, self.control, self.service.scope).approve(int(result["review_id"]))
+        self.assertEqual(result["status"], "retracted")
         flag = self.closed()
-        self.assertEqual((flag["status"], flag["closed_by"]), ("retracted", "user_app"))
+        self.assertEqual((flag["status"], flag["closed_by"]), ("retracted", self.codex.connection_id))
+        with self.assertRaises(MemoryNotFoundError):
+            self.service.read(self.deploy.memory_id)
 
     def test_the_person_can_clear_it_and_is_recorded(self):
         self.flag()

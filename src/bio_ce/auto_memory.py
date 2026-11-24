@@ -30,6 +30,10 @@ from bio_ce.authorship import (
 )
 from bio_ce.flags import REFUSED, is_marked
 from bio_ce.control_store import (
+    BRAKE_EDIT,
+    BRAKE_LIMITS,
+    BRAKE_RETRACT,
+    BRAKE_WINDOW_MINUTES,
     AccessDenied,
     ControlStore,
     ControlStoreError,
@@ -196,9 +200,7 @@ class AutoMemoryWriter:
         try:
             current = store.read(self.scope, memory_id)
             if not resolving and is_marked(self.control, store, memory_id):
-                self.control.record(host=host, connection_id=self.connection_id, action="update",
-                                    outcome="rejected", memory_id=memory_id, detail={"reason": "marked wrong"})
-                return {"status": "rejected", "memory_id": memory_id, "reasons": [REFUSED]}
+                return self._refused(host, "update", "marked_wrong", memory_id=memory_id)
             if current.revision_id != expected_revision_id:
                 self.control.record(host=host, connection_id=self.connection_id, action="update",
                                     outcome="conflict", memory_id=memory_id, title=current.title,
@@ -224,6 +226,14 @@ class AutoMemoryWriter:
                                     outcome="duplicate", memory_id=memory_id, title=title, detail=detail)
                 return {"status": "unchanged", "memory_id": memory_id, "revision_id": current.revision_id,
                         "reasons": list(decision.reasons)}
+            if decision.action == STORE:
+                # v0.5 V1 edit brake (M2): changes of memories another author wrote are counted per connection.
+                other = self._other_author(current)
+                braked = self._brake_refusal(host, "update", memory_id, other_author=other, retract=False)
+                if braked is not None:
+                    return braked
+                if other:
+                    detail["other_author"] = True
             self._check_rate(host)
             if decision.action == REVIEW:
                 return self._redacted(self._queue(host, "update", title, content, decision.summary, detail,
@@ -248,29 +258,92 @@ class AutoMemoryWriter:
         return self._redacted({"status": "updated", "memory_id": memory_id, "revision_id": revision.revision_id,
                                "revision_number": revision.revision_number}, prepared)
 
-    def request_retract(self, *, memory_id: str, expected_revision_id: str, reason: str = "") -> dict[str, Any]:
-        """Automatic retraction is disabled; the request waits for the user.
+    def request_retract(self, *, memory_id: str, expected_revision_id: str, reason: str = "",
+                        resolving: bool = False) -> dict[str, Any]:
+        """Retract a memory at once (v0.5 V1, owner 2026-11-24; O2): a new revision, so the user can bring it back.
 
-        In collect mode an inbox item is added to the discard proposals instead: the user keeps or discards it in
-        BIO CE, and without an answer it is discarded when the waiting period ends.
+        Refused (nothing changes) when the memory is marked wrong and this is not the resolve path
+        (``resolving``), or a brake is on: the retract brake (3 within 10 minutes) or, for a memory another author
+        wrote, the edit brake (5 within 10 minutes). Only a person releases a brake. In collect mode an inbox item
+        is still added to the discard proposals instead (collect mode goes in stage V4).
         """
         host = self._authorize_write()
         validate_revision_id(expected_revision_id)  # malformed: invalid request, not a conflict (item G)
         if self._collecting() and self._in_inbox(memory_id):
             return self._collect_retract(host, memory_id=memory_id, expected_revision_id=expected_revision_id,
                                          reason=reason)
-        store = SQLiteMemoryStore(self.database, read_only=True)
+        store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
+            if current.revision_id != expected_revision_id:
+                return {"status": "conflict", "memory_id": memory_id, "current_revision_id": current.revision_id,
+                        "reasons": ["the memory changed since it was read; read it again and retry"]}
+            if not resolving and is_marked(self.control, store, memory_id):
+                return self._refused(host, "retract", "marked_wrong", memory_id=memory_id)
+            other = self._other_author(current)
+            braked = self._brake_refusal(host, "retract", memory_id, other_author=other, retract=True)
+            if braked is not None:
+                return braked
+            self._check_rate(host)
+            detail = self._detail(reason=reason)
+            if other:
+                detail["other_author"] = True
+            try:
+                with self.control.held_write():  # a locked control file fails here, before the memory changes
+                    revision = store.retract(self.scope, memory_id, expected_revision_id=expected_revision_id,
+                                             source=self._source("retraction", "", "", reason))
+                    self.control.record(host=host, connection_id=self.connection_id, action="retract",
+                                        outcome="retracted", memory_id=memory_id, revision_id=revision.revision_id,
+                                        title=current.title, detail=detail)
+            except RevisionConflictError:
+                return {"status": "conflict", "memory_id": memory_id,
+                        "reasons": ["the memory changed while retracting; read it again and retry"]}
         finally:
             store.close()
-        if current.revision_id != expected_revision_id:
-            return {"status": "conflict", "memory_id": memory_id, "current_revision_id": current.revision_id,
-                    "reasons": ["the memory changed since it was read; read it again and retry"]}
-        self._check_rate(host)
-        detail = self._detail(reason=reason)
-        return self._queue(host, "retract", current.title, None, "retraction always needs the user's approval",
-                           detail, memory_id=memory_id, expected_revision_id=expected_revision_id)
+        return {"status": "retracted", "memory_id": memory_id, "revision_id": revision.revision_id,
+                "restorable": True}
+
+    # Refusals and brakes (v0.5 V1) -------------------------------------------
+
+    _REFUSALS = {
+        "marked_wrong": (REFUSED, "Ask the user about this memory with bio_memory_pending, then use "
+                         "bio_memory_resolve_flag (kept, fixed, or retract)."),
+        "brake_retract": ("BIO CE stopped retractions by this connection: it retracted 3 memories within 10 "
+                          "minutes.", "Do not retract more now. Tell the user; they can release the brake in the "
+                          "BIO CE app (Connections)."),
+        "brake_edit": ("BIO CE stopped this connection from changing memories other authors wrote: it changed 5 "
+                       "within 10 minutes.", "Do not change or retract other authors' memories now (memories this "
+                       "connection wrote can still be changed). Tell the user; they can release the brake in the "
+                       "BIO CE app (Connections)."),
+    }
+
+    def _refused(self, host: str, action: str, code: str, *, memory_id: str | None = None,
+                 key: str | None = None) -> dict[str, Any]:
+        """A refusal that changes nothing, says what to do next, and is recorded with its code (counted per
+        connection)."""
+        message, next_step = self._REFUSALS[key or code]
+        self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rejected",
+                            memory_id=memory_id, detail={"code": code, **({"brake": key[6:]} if key else {})})
+        return {"status": "rejected", "code": code, "memory_id": memory_id, "reasons": [message],
+                "next_step": next_step}
+
+    def _other_author(self, current: MemoryRevision) -> bool:
+        """Whether another author wrote this revision: the user, another connection, an import, or unknown."""
+        return author_of(current).get("connection_id") != self.connection_id
+
+    def _brake_refusal(self, host: str, action: str, memory_id: str, *, other_author: bool,
+                       retract: bool) -> dict[str, Any] | None:
+        """Refuse when a brake applies: one already on, or this change would go past the limit (it trips it)."""
+        kinds = ([BRAKE_RETRACT] if retract else []) + ([BRAKE_EDIT] if other_author else [])
+        if not kinds:
+            return None
+        on = self.control.brakes(self.connection_id)
+        window = timedelta(minutes=BRAKE_WINDOW_MINUTES)
+        for kind in kinds:
+            if kind in on or self.control.changes_since(self.connection_id, window, kind=kind) >= BRAKE_LIMITS[kind]:
+                self.control.trip_brake(self.connection_id, kind)
+                return self._refused(host, action, "brake", memory_id=memory_id, key=f"brake_{kind}")
+        return None
 
     # Collect mode -----------------------------------------------------------
 
@@ -519,9 +592,10 @@ class AutoMemoryWriter:
                   memory_id: str | None = None) -> dict[str, Any]:
         # Never keep text that contained a secret, not even its title.
         logged_title = None if decision.secret_kinds else title
+        # v0.5 V1: every refusal carries a code, so the Connections card can count them by reason.
         self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rejected",
-                            memory_id=memory_id, title=logged_title, detail=detail)
-        return {"status": "rejected", "reasons": list(decision.reasons)}
+                            memory_id=memory_id, title=logged_title, detail={**detail, "code": "policy"})
+        return {"status": "rejected", "code": "policy", "reasons": list(decision.reasons)}
 
     def _queue(self, host: str, kind: str, title: str, content: str | None, why: str, detail: dict[str, Any],
                *, memory_id: str | None = None, expected_revision_id: str | None = None,

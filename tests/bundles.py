@@ -69,6 +69,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_wal_bounds.py": None,
     # v0.5 V1 (owner 2026-11-24): the inbox expiry is off; nothing leaves the inbox before the migration question
     "tests/integration/test_inbox_expiry_off.py": None,
+    # v0.5 V1: an AI retraction is restorable; the retract and edit brakes refuse and only a person releases them
+    "tests/integration/test_v1_brakes_and_retract.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     # Owner 2026-11-24 item 4: "wrong" marks and their waiting questions survive a restore; a marked memory is not

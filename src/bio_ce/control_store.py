@@ -309,6 +309,13 @@ CREATE TABLE IF NOT EXISTS bulk_revert_items (
 );
 """
 FLAG_CLOSINGS = ("cleared", "kept", "fixed", "retracted")
+# v0.5 V1 brakes (owner 2026-11-24): per connection, within BRAKE_WINDOW; the next change past the limit is refused
+# and trips the brake, which only a person releases (O2 for retractions, M2 for other authors' memories).
+BRAKE_RETRACT = "retract"
+BRAKE_EDIT = "edit"
+BRAKES = (BRAKE_RETRACT, BRAKE_EDIT)
+BRAKE_LIMITS = {BRAKE_RETRACT: 3, BRAKE_EDIT: 5}
+BRAKE_WINDOW_MINUTES = 10
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
 CAPTURE_SHOWN_KEY = "capture.shown"  # app_settings row: "YYYY-MM-DD:n", candidates come up that day (D6)
@@ -753,10 +760,88 @@ class ControlStore:
         with self._lock:
             row = self._connection.execute(
                 "SELECT COUNT(*) FROM audit_log WHERE connection_id = ? AND recorded_at >= ? "
-                "AND outcome IN ('created', 'updated', 'queued')",
+                "AND outcome IN ('created', 'updated', 'queued', 'retracted')",
                 (connection_id, cutoff),
             ).fetchone()
         return int(row[0])
+
+    # Brakes (v0.5 V1, owner 2026-11-24; BIO_CE_V05_MODEL.md §1.2, §4) -------------------------------------------
+    # A tripped brake is an app_settings row "brake.<kind>.<connection_id>" holding when it tripped (no new table).
+    # It stays until a person releases it in the app.
+
+    def changes_since(self, connection_id: str, since: timedelta, *, kind: str) -> int:
+        """Changes this connection made in the window: ``retract`` counts its retractions, ``edit`` its updates and
+        retractions of memories another author wrote (recorded with ``other_author`` in the detail)."""
+        cutoff = (datetime.now(timezone.utc) - since).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        with self._lock:
+            released = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
+                                                (f"brake_released.{connection_id}",)).fetchone()
+        if released is not None and str(released[0]) > cutoff:
+            cutoff = str(released[0])  # a person released the brakes: counting starts again from then
+        if kind == BRAKE_RETRACT:
+            where = "outcome = 'retracted'"
+        elif kind == BRAKE_EDIT:
+            where = ("outcome IN ('updated', 'retracted') AND json_extract(detail_json, '$.other_author') = 1")
+        else:
+            raise ValueError("kind must be retract or edit")
+        with self._lock:
+            row = self._connection.execute(
+                f"SELECT COUNT(*) FROM audit_log WHERE connection_id = ? AND recorded_at >= ? AND {where}",
+                (connection_id, cutoff)).fetchone()
+        return int(row[0])
+
+    def refusals(self, connection_id: str, *, days: int = 7) -> dict[str, int]:
+        """What BIO CE refused for this connection in the last ``days``, by reason code (v0.5 V1: counted from the
+        activity log; a refusal recorded before codes existed counts as ``other``; the hourly limit as
+        ``rate_limited``)."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="microseconds").replace(
+            "+00:00", "Z")
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT CASE WHEN outcome = 'rate-limited' THEN 'rate_limited' "
+                "ELSE COALESCE(json_extract(detail_json, '$.code'), 'other') END AS code, COUNT(*) "
+                "FROM audit_log WHERE connection_id = ? AND recorded_at >= ? AND outcome IN ('rejected', 'rate-limited') "
+                "GROUP BY code", (connection_id, cutoff)).fetchall()
+        return {str(code): int(count) for code, count in rows}
+
+    def brakes(self, connection_id: str) -> dict[str, str]:
+        """The brakes on for this connection: kind -> when it tripped."""
+        prefix = "brake."
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT key, value FROM app_settings WHERE key LIKE 'brake.%' ESCAPE '\\'").fetchall()
+        found = {}
+        for key, value in rows:
+            kind, _sep, owner = str(key)[len(prefix):].partition(".")
+            if owner == connection_id and kind in BRAKES:
+                found[kind] = str(value)
+        return found
+
+    def trip_brake(self, connection_id: str, kind: str) -> None:
+        if kind not in BRAKES:
+            raise ValueError("kind must be retract or edit")
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING",
+                (f"brake.{kind}.{connection_id}", _now(), _now()))
+
+    def release_brakes(self, connection_id: str, *, released_by: str) -> list[str]:
+        """A person releases every brake of this connection (in the app). Returns the kinds released."""
+        released = sorted(self.brakes(connection_id))
+        if not released:
+            return []
+        with self._write():
+            for kind in released:
+                self._connection.execute("DELETE FROM app_settings WHERE key = ?", (f"brake.{kind}.{connection_id}",))
+            self._connection.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (f"brake_released.{connection_id}", _now(), _now()))
+            self._connection.execute(
+                "INSERT INTO audit_log (recorded_at, connection_id, host, action, outcome, detail_json) "
+                "VALUES (?, ?, 'bio-ce-desktop', 'brake', 'released', ?)",
+                (_now(), connection_id, json.dumps({"kinds": released, "by": str(released_by)[:80]})))
+        return released
 
     # Review queue -----------------------------------------------------------
 

@@ -46,7 +46,8 @@ class ToolDescriptionTests(unittest.TestCase):
         text = " ".join(self.descriptions["bio_memory_update"].split())
         self.assertIn("When to call: something the user said changes a stored fact", text)
         self.assertIn("saved at once as a new revision", text)
-        self.assertIn("Deleting is never automatic", text)
+        # Rule change, v0.5 V1 (owner 2026-11-24): an AI tool retracts at once; the user can bring a memory back.
+        self.assertIn("To remove a memory, use bio_memory_retract (the user can bring it back)", text)
 
 
 if __name__ == "__main__":

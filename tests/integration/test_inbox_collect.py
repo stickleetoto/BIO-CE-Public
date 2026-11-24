@@ -150,7 +150,8 @@ class CollectModeTests(_Fixture):
         self.assertEqual(self.control.pending_cleanup_count(), 1)
         curated = self.writer.request_retract(memory_id=self.curated.memory_id,
                                               expected_revision_id=self.curated.revision_id)
-        self.assertEqual(curated["status"], "queued_for_review")
+        # Rule change, v0.5 V1 (owner 2026-11-24): a curated memory is retracted at once (restorable).
+        self.assertEqual(curated["status"], "retracted")
 
     def test_hooks_never_show_inbox_items(self):
         self.create(title="Hidden inbox note", content="The user seems to collect hidden inbox notes daily.")

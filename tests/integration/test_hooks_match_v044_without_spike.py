@@ -122,7 +122,14 @@ class HookContractSnapshotTests(unittest.TestCase):
         for host in ("claude", "codex"):
             self.assertEqual(Path(self.settings("new")[host]).read_bytes(), Path(self.settings("old")[host]).read_bytes(),
                              f"{host} hook settings differ from v0.4.4")
-        self.assertEqual(new, old["outputs"])
+        # Rule change, v0.5 V1 (owner 2026-11-24): the policy line about bio_memory_retract changed (an AI tool now
+        # retracts at once, the user can bring it back); every other byte of the hook output is still v0.4.4's.
+        old_line = "bio_memory_retract only files a request; the user approves it in the BIO CE app."
+        new_line = ("bio_memory_retract retracts at once when the user wants a memory gone; the user can bring it "
+                    "back in BIO CE.")
+        self.assertTrue(any(old_line in text for _code, text in old["outputs"].values()), "the old line was there")
+        expected = {key: [code, text.replace(old_line, new_line)] for key, (code, text) in old["outputs"].items()}
+        self.assertEqual(new, expected)
         self.assertTrue(all(text for _code, text in new.values()), "positive control: every event printed context")
 
     def test_after_going_back_to_v044_turning_hooks_off_and_on_takes_the_stop_hook_away(self):

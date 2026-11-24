@@ -70,6 +70,7 @@ NOT_SHOWN: dict[str, str] = {
     "kept items move only between an inbox and its own kept area": _PROGRAMMING,
     "a move keeps the stage: curated to curated, inbox to inbox": _PROGRAMMING,
     "memory_id already exists": _PROGRAMMING + " (BIO CE makes new IDs)",
+    "kind must be retract or edit": _PROGRAMMING + " (v0.5 V1 brakes: the two kinds are constants)",
 }
 
 

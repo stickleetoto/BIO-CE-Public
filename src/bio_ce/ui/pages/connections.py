@@ -220,6 +220,10 @@ class HostCard(Card):
         # Disconnect); every setting is under "Advanced ▸". The summary never says hook, skill, or MCP.
         self.status_line = WrapLabel(body, font=theme.font("body"), foreground=c.text_secondary)
         self.status_line.pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        # v0.5 V1 (owner 2026-11-24): what BIO CE refused for this connection in the last 7 days, by reason; shown
+        # only when there is something. A brake goes into "Needs attention" with its release button below.
+        self.refusal_line = WrapLabel(body, font=theme.font("caption"), foreground=c.text_muted)
+        self.brake_kinds: list[str] = []
         self.setup_result = None  # the last Connect's result, when it failed (shown in the status line)
         self.server_records: list[ServerRecord] = []
         self.details = Disclosure(body, theme, t("connections.details"), hint=t("connections.details.hint_new"))
@@ -264,6 +268,8 @@ class HostCard(Card):
         self.connect_button.pack(side="left")
         self.disconnect_button = Button(self.summary_actions, theme, t("connections.action.disconnect"),
                                         command=lambda: page.disconnect_host(host))
+        self.release_button = Button(self.summary_actions, theme, t("connections.action.release_brake"),
+                                     command=lambda: page.release_brakes(host))
 
         self.details.pack(fill="x", pady=(theme.px(SPACE_M), 0))
 
@@ -448,7 +454,36 @@ class HostCard(Card):
         failed = sum(1 for check in self.checks if check.outcome == "fail")
         if failed:
             reasons.append(t("connections.attention.diagnostics", count=failed))
+        if self.brake_kinds:
+            reasons.append(t("connections.attention.brake", kinds=", ".join(
+                t(f"connections.brake.{kind}") for kind in self.brake_kinds)))
         return reasons
+
+    def show_refusals(self) -> None:
+        """The refusal line and the brake state (v0.5 V1), read from the control file; never fails the card."""
+        status, control = self.status, self.page.control
+        counts: dict[str, int] = {}
+        self.brake_kinds = []
+        if control is not None and status is not None and status.connected and status.connection_id:
+            try:
+                counts = control.refusals(status.connection_id)
+                self.brake_kinds = sorted(control.brakes(status.connection_id))
+            except Exception:  # noqa: BLE001 - numbers only; shown again on the next refresh
+                counts, self.brake_kinds = {}, []
+        total = sum(counts.values())
+        if total:
+            order = ("brake", "marked_wrong", "policy", "rate_limited", "other")
+            parts = [f"{t('connections.refusal.' + code)} {counts[code]}" for code in order if counts.get(code)]
+            parts += [f"{t('connections.refusal.other')} {n}" for code, n in counts.items() if code not in order]
+            self.refusal_line.configure(text=t("connections.refusals", count=total, reasons=" · ".join(parts)))
+            self.refusal_line.pack(fill="x", pady=(self.page.theme.px(SPACE_XS), 0), after=self.status_line)
+        else:
+            self.refusal_line.configure(text="")
+            self.refusal_line.pack_forget()
+        if self.brake_kinds:
+            self.release_button.pack(side="left", padx=(self.page.theme.px(SPACE_S), 0))
+        else:
+            self.release_button.pack_forget()
 
     def advanced_reasons(self) -> list[str]:
         """What needs a look under "Advanced" (D22-3: these name parts the summary doesn't): limited Auto memory,
@@ -589,6 +624,7 @@ class HostCard(Card):
             self.connect_button.pack(side="left")
         self.diagnose_button.set_enabled(True)
         self.show_status_line()
+        self.show_refusals()
         self._show_attention()
 
     def show_servers(self, records: list[ServerRecord]) -> None:
@@ -976,6 +1012,21 @@ class ConnectionsPage(Page):
     @property
     def control(self):
         return getattr(self.app.connection_manager, "control", None)
+
+    def release_brakes(self, host: str) -> None:
+        """The person releases this connection's brakes (v0.5 V1: only a person can)."""
+        card = self.cards.get(host)
+        control = self.control
+        status = card.status if card is not None else None
+        if card is None or control is None or status is None or not status.connection_id:
+            return
+        try:
+            control.release_brakes(status.connection_id, released_by="user_app")
+        except Exception as error:  # noqa: BLE001 - said, not raised
+            self.app.notify("error", str(error))
+            return
+        card.show_refusals()
+        card._show_attention()
 
     # BIO CE servers (v0.4.4 §9.2) -----------------------------------------
 

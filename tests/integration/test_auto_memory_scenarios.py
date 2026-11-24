@@ -318,11 +318,12 @@ class AutoMemoryScenarioTests(unittest.TestCase):
                 return made, retract.structured_content, history.structured_content
 
         made, retract, history = self.run_async(scenario())
-        self.assertEqual(retract["status"], "queued_for_review")
-        self.assertEqual(len(history["revisions"]), 2, "nothing is retracted before approval")
+        # Rule change, v0.5 V1 (owner 2026-11-24): an AI tool's retraction happens at once (no approval); the
+        # history is kept and the user can bring the memory back.
+        self.assertEqual(retract["status"], "retracted")
+        self.assertTrue(retract["restorable"])
         store = SQLiteMemoryStore(self.database)
         try:
-            ReviewService(store, self.control, SCOPE).approve(retract["review_id"])
             with self.assertRaises(MemoryNotFoundError):
                 store.read(SCOPE, made["memory_id"])
             with closing(sqlite3.connect(self.database)) as raw:
@@ -333,7 +334,7 @@ class AutoMemoryScenarioTests(unittest.TestCase):
             store.close()
         self.assertEqual([row[0] for row in rows], ["assertion", "revision", "retraction"])
         outcomes = [(entry.action, entry.outcome) for entry in self.control.recent_activity()]
-        self.assertIn(("review-retract", "approved"), outcomes)
+        self.assertIn(("retract", "retracted"), outcomes)
 
     def test_13_killing_a_writer_mid_stream_leaves_a_consistent_database(self):
         script = (

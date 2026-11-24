@@ -22,7 +22,7 @@ from mcp import Client, StdioServerParameters, stdio_client
 
 from bio_ce.auto_memory import AutoMemoryWriter, ReviewService
 from bio_ce.control_store import ControlStore, MODE_AUTO_MEMORY, control_database_for
-from bio_ce.core.models import MemoryScope
+from bio_ce.core.models import MemoryNotFoundError, MemoryScope
 from bio_ce.desktop import AppDataPaths, DesktopMemoryService
 from bio_ce.mcp_server import TOKEN_ENVIRONMENT_VARIABLE
 from bio_ce.storage.backup import validate_database
@@ -135,11 +135,14 @@ class DuplicateReviewRequestTests(unittest.TestCase):
         self.assertEqual(self.control.pending_review_count(), 2)
 
     def test_a_repeated_retraction_request_is_queued_once(self):
+        # Rule change, v0.5 V1 (owner 2026-11-24): a retraction happens at once, so nothing is queued; the same
+        # request again finds the memory changed (already retracted) and changes nothing more.
         memory = self.service.add(title="Lab server", content="The lab server is build-07.", source_ref="user-input")
         first = self.writer.request_retract(memory_id=memory.memory_id, expected_revision_id=memory.revision_id)
-        second = self.writer.request_retract(memory_id=memory.memory_id, expected_revision_id=memory.revision_id)
-        self.assertEqual(second["review_id"], first["review_id"])
-        self.assertEqual(self.control.pending_review_count(), 1)
+        self.assertEqual(first["status"], "retracted")
+        with self.assertRaises(MemoryNotFoundError):
+            self.writer.request_retract(memory_id=memory.memory_id, expected_revision_id=memory.revision_id)
+        self.assertEqual(self.control.pending_review_count(), 0)
 
     def test_a_handled_proposal_can_be_proposed_again(self):
         first = self.propose()

@@ -102,8 +102,12 @@ class ReviewRerunTests(unittest.TestCase):
                                     content="The user likes miso ramen.")
         self.assertEqual([r.memory_id for r in self.store.list_current(kept_scope(inbox), limit=10)],
                          [item.memory_id])  # the inbox copy is kept for it
-        queued = self.writer.request_retract(memory_id=memory.memory_id, expected_revision_id=memory.revision_id)
-        review_id = queued["review_id"]
+        # Rule change, v0.5 V1 (owner 2026-11-24): an AI tool now retracts at once, so the waiting request is one an
+        # earlier version queued (it waits for the migration); approving it must still erase what was kept for it.
+        review_id = self.control.enqueue_review(
+            host="codex", connection_id=None, kind="retract", title=memory.title, content=None,
+            review_reason="retraction always needs the user's approval", memory_id=memory.memory_id,
+            expected_revision_id=memory.revision_id)
         with mock.patch("bio_ce.auto_memory.erase_kept_for", side_effect=_Crash("stopped after the retraction")):
             with self.assertRaises(_Crash):
                 self.reviews.approve(review_id)
