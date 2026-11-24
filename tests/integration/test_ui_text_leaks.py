@@ -120,7 +120,8 @@ class KoreanTextLeakTests(unittest.TestCase):
         seen = newline.join(case.seen)
         self.assertIn("직접 추가", seen)  # D1: the drawer said "출처: user-input" (Details' source row since rc2)
         self.assertNotIn("user-input", seen)
-        self.assertIn("코드 모드로 실행", seen)  # D2: the Codex card's explanation
+        # Rule change, v0.5 V1: the Codex card's rating explanation (D2) is gone; the code-mode row stays.
+        self.assertNotIn("코드 모드로 실행", seen)
         self.assertIn("Ctrl+클릭", seen)
 
     def test_no_dialog_notice_or_menu_of_the_main_actions_shows_an_internal_value_or_english(self):
