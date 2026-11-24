@@ -1,0 +1,11 @@
+#!/bin/sh
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+# Every push runs gitleaks and the boundary scan first (scripts/prepush_check.py); any finding refuses the push.
+# Turned on per checkout with: git config core.hooksPath .githooks
+root=$(git rev-parse --show-toplevel) || exit 1
+python="$root/.venv/Scripts/python.exe"
+[ -x "$python" ] || python="$root/.venv/bin/python"
+[ -x "$python" ] || python=$(command -v python3 || command -v python)
+[ -n "$python" ] || { echo "pre-push: refused, no Python to run the check" >&2; exit 1; }
+exec "$python" -I "$root/scripts/prepush_check.py" "$@"
