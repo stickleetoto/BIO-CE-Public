@@ -16,30 +16,18 @@ A move changes only where a memory lives: no new revision, text and history stay
 from __future__ import annotations
 
 from datetime import timedelta
-import re
 import secrets
-import unicodedata
 from typing import Any, Iterable
 
 from bio_ce.core.models import MemoryNotFoundError
+from bio_ce.memory_policy import normalize_same, same_text
 from bio_ce.spaces import Space
 
 MOVE_LIMIT = 30
 MOVE_WINDOW = timedelta(hours=1)
-_TRAILING = re.compile(r"[.。!?！？…]+$")
-
-
 def normalize_text(text: str) -> str:
-    """The narrow "same text" rule (owner 2026-11-24): NFKC, runs of whitespace and surrounding whitespace, and
-    full stops / question and exclamation marks / ellipses at the very end are ignored; case and every other symbol
-    count ("-R" and "-r", "C++" and "C", "1.0" and "10" differ)."""
-    value = " ".join(unicodedata.normalize("NFKC", str(text or "")).split())
-    return _TRAILING.sub("", value).rstrip()
-
-
-def same_text(title: str, content: str | None, other_title: str, other_content: str | None) -> bool:
-    return (normalize_text(title), normalize_text(content or "")) == (normalize_text(other_title),
-                                                                       normalize_text(other_content or ""))
+    """The narrow "same text" rule, shared with writes and imports (memory_policy.normalize_same)."""
+    return normalize_same(text)
 
 
 def find_same(store, space: Space, title: str, content: str | None) -> str | None:

@@ -159,11 +159,26 @@ class AutoMemoryWriter:
                 self.control.record(host=host, connection_id=self.connection_id, action="create",
                                     outcome="created", memory_id=revision.memory_id,
                                     revision_id=revision.revision_id, title=title, detail=detail)
+            similar = self._similar_notice(store, decision.similar)
         finally:
             store.close()
-        return self._redacted({"status": "created", "memory_id": revision.memory_id,
-                               "revision_id": revision.revision_id, "revision_number": revision.revision_number},
-                              prepared)
+        result = {"status": "created", "memory_id": revision.memory_id, "revision_id": revision.revision_id,
+                  "revision_number": revision.revision_number}
+        if similar:  # v0.5 (M1): stored, and the similar ones are named
+            result["similar"] = similar
+            result["next_step"] = ("Clean up (bio_memory_update or bio_memory_retract) only if you are sure it is the "
+                                   "same fact; otherwise leave both as they are.")
+        return self._redacted(result, prepared)
+
+    def _similar_notice(self, store: SQLiteMemoryStore, memory_ids) -> list[dict[str, Any]]:
+        found = []
+        for memory_id in memory_ids:
+            try:
+                revision = store.read(self.scope, memory_id)
+            except MemoryNotFoundError:
+                continue
+            found.append({"memory_id": memory_id, "title": revision.title, "content": revision.content})
+        return found
 
     def update(
         self,

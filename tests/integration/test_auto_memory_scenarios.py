@@ -119,7 +119,10 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         self.assertEqual(first["status"], "created")
         self.assertEqual(again["status"], "duplicate")
         self.assertEqual(again["memory_id"], first["memory_id"])
-        self.assertEqual(reworded["status"], "duplicate")
+        # Rule change, v0.5 V4 (owner 2026-11-24, M1 and the narrow "same text" rule): a reworded memory is stored
+        # and the earlier one is named as similar; only the same text is "already there".
+        self.assertEqual(reworded["status"], "created")
+        self.assertEqual([item["memory_id"] for item in reworded["similar"]], [first["memory_id"]])
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
             saved = store.read(SCOPE, first["memory_id"])

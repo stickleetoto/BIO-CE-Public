@@ -139,8 +139,9 @@ class ExportTests(unittest.TestCase):
             now=NOW).text)
         parsed = parse_text(target.read_text(encoding="utf-8"))
         self.assertEqual(len(parsed.entries), 3)
-        # The header comment is a note, not a memory. Rule change, v0.5 V2 (owner 2026-11-24, §6.3): each space's
-        # memories come under its own heading, also a note.
+        # The header comment is a note, not a memory. Rule change, v0.5 V2: the owner's design (§6.3) asks for each
+        # memory's space name; putting each space's memories under its own heading (also a note) is the
+        # implementer's choice, not an owner decision.
         self.assertEqual(len(parsed.source_notes), 2)
         jazz = next(entry for entry in parsed.entries if entry.content == "Jazz: Likes jazz.")
         self.assertEqual(jazz.claimed_date, "2025-01-01")

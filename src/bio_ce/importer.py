@@ -41,7 +41,9 @@ from bio_ce.memory_policy import (
     detect_injection,
     detect_secrets,
     normalize,
+    normalize_same,
     prepare_text,
+    same_text,
 )
 from bio_ce.curation import TOPIC_THRESHOLD, topic_overlap
 from bio_ce.spaces import PERSONAL_SPACE_ID, Space
@@ -632,7 +634,9 @@ class ImportPlanner:
         if personal:
             item.project_hint = self._project_hint(content)
         match, score = self._closest(space, f"{title}\n{prepared.content}")
-        if match is not None and (score >= DUPLICATE_THRESHOLD or _contained(content, match)):
+        # v0.5 (owner 2026-11-24): skipped as "already there" only for the same text (memory_policy.same_text);
+        # a similar one is not the same memory.
+        if match is not None and _same_memory(title, prepared.content, match):
             item.match_id, item.match_revision_id, item.match_title = match.memory_id, match.revision_id, match.title
             self._set(item, EXISTS, ("BIO CE already has this in the destination space",))
             return
@@ -743,6 +747,17 @@ def _score(left: str, right: str) -> float:
     if matcher.real_quick_ratio() < CONFLICT_LOW or matcher.quick_ratio() < CONFLICT_LOW:
         return 0.0
     return matcher.ratio()
+
+
+def _same_memory(title: str, content: str | None, revision) -> bool:
+    """v0.5 (owner 2026-11-24): the same text under memory_policy.normalize_same — as a title and content, or as
+    the one line an export writes ("title: content", or the content alone when it starts with the title)."""
+    if same_text(title, content, revision.title, revision.content):
+        return True
+    mine = normalize_same(content or title)
+    lines = {normalize_same(revision.content), normalize_same(f"{revision.title}: {revision.content or ''}"),
+             normalize_same(revision.title)}
+    return bool(mine) and mine in lines
 
 
 def _contained(content: str, revision) -> bool:

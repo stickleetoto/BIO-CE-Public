@@ -103,6 +103,7 @@ class Decision:
     reasons: tuple[str, ...] = ()
     duplicate_of: str | None = None
     secret_kinds: tuple[str, ...] = field(default=())
+    similar: tuple[str, ...] = field(default=())  # v0.5: ids of similar (not the same) memories, a notice only
 
     @property
     def summary(self) -> str:
@@ -225,6 +226,29 @@ def normalize(text: str) -> str:
 # left to the v0.4.5 capture design.
 
 
+_TRAILING = re.compile(r"[.。!?！？…]+$")
+
+
+def normalize_same(text: str | None) -> str:
+    """The narrow "same text" rule (owner 2026-11-24, BIO_CE_V05_MODEL.md §1.4): NFKC, runs of whitespace and the
+    surrounding whitespace, and full stops / question and exclamation marks / ellipses at the very end are ignored.
+    Case and every other symbol or digit count: "port 8080" and "port 8081", "-R" and "-r", "C++" and "C",
+    "1.0" and "10" are different texts."""
+    value = " ".join(unicodedata.normalize("NFKC", str(text or "")).split())
+    return _TRAILING.sub("", value).rstrip()
+
+
+def same_text(title: str, content: str | None, other_title: str, other_content: str | None) -> bool:
+    """Title and content both the same under ``normalize_same``."""
+    return (normalize_same(title), normalize_same(content)) == (normalize_same(other_title),
+                                                                normalize_same(other_content))
+
+
+def _split(text: str) -> tuple[str, str]:
+    title, _sep, content = str(text or "").partition(chr(10))
+    return title, content
+
+
 def similarity(left: str, right: str) -> float:
     a, b = normalize(left), normalize(right)
     if not a or not b:
@@ -254,18 +278,23 @@ def decide_create(
     if category not in CATEGORIES:
         return Decision(REJECT, (f"category must be one of: {', '.join(CATEGORIES)}",))
     candidate = f"{title}\n{content}"
+    # v0.5 (owner 2026-11-24): only the same text is "already there"; a similar one (the old 0.82 / containment
+    # test) is stored and named as a notice, never refused.
+    similar = []
     for memory_id, text in existing:
+        if same_text(title, content, *_split(text)):
+            return Decision(DUPLICATE, ("an equivalent memory already exists",), duplicate_of=memory_id)
         if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
-            return Decision(DUPLICATE, ("an equivalent memory already exists; update it instead if the user "
-                                        "changed something",), duplicate_of=memory_id)
+            similar.append(memory_id)
+    similar_ids = tuple(similar)
     if category == "correction":
         return Decision(REVIEW, ("a correction should update the memory it corrects; it was kept for the user "
-                                 "to review because no matching memory was given",))
+                                 "to review because no matching memory was given",), similar=similar_ids)
     if evidence not in TRUSTED_EVIDENCE or confidence != "high":
-        return Decision(REVIEW, ("not stated or confirmed by the user with high confidence",))
+        return Decision(REVIEW, ("not stated or confirmed by the user with high confidence",), similar=similar_ids)
     if _CREDENTIAL_WORDS.search(f"{title} {content}"):
-        return Decision(REVIEW, ("mentions credentials or sensitive identifiers",))
-    return Decision(STORE, ("user-stated durable information",))
+        return Decision(REVIEW, ("mentions credentials or sensitive identifiers",), similar=similar_ids)
+    return Decision(STORE, ("user-stated durable information",), similar=similar_ids)
 
 
 def decide_collect(
@@ -329,7 +358,9 @@ def decide_update(
         return common
     if change_type not in CHANGE_TYPES:
         return Decision(REJECT, (f"change_type must be one of: {', '.join(CHANGE_TYPES)}",))
-    if similarity(f"{title}\n{content}", current_text) >= 0.999:
+    # v0.5 (owner 2026-11-24): "unchanged" only for the same text (normalize_same); a number, case or symbol that
+    # differs is a change ("port 8080" -> "port 8081" is updated).
+    if same_text(title, content, *_split(current_text)):
         return Decision(DUPLICATE, ("the memory already says this",))
     if change_type == "conflict":
         return Decision(REVIEW, ("conflicting information is never overwritten automatically",))

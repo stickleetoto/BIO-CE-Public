@@ -44,8 +44,9 @@ ALLOWED_SERVICE_CALLS = {
     # v0.4.5 LLM-only stage 2 (owner approval 2026-11-24, item F, a rule change): undo what one AI connection wrote
     # in a period, as one batch that can itself be undone (Community-only; the batches live in the connection file)
     "bulk_revert_preview", "bulk_revert_apply", "bulk_revert_undo", "bulk_revert_batches",
-    # v0.5 V3 (owner 2026-11-24, a rule change): the one-time migration of what waited outside the memories
-    # (Community-only; its batch lives in the connection file)
+    # v0.5 V3, a rule change made without the owner's approval at the time (the commit wrapper found the dialog
+    # using the store); approved by the owner after the report on 2026-11-24 evening: the one-time migration of
+    # what waited outside the memories (Community-only; its batch lives in the connection file)
     "migration_counts", "migrate_to_memories", "migrate_clear_all", "undo_migration",
     # v0.4.4 Forget completely, also for retracted memories, which only it lists (Community-only; gated by retract)
     "forget", "retracted", "retracted_count",

@@ -33,13 +33,7 @@ from bio_ce.desktop import DesktopMemoryService
 from bio_ce.mcp_server import create_mcp_server
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
-# Distinct sentences, so today's duplicate check (similarity 0.82) does not join them.
-TOPICS = ["drinks green tea in the morning", "keeps a paper notebook for meetings", "runs on Tuesday evenings",
-          "reads science fiction on trains", "plays the cello on weekends", "grows basil on the balcony",
-          "prefers aisle seats on flights", "writes code reviews before lunch", "collects old postcards"]
-CHANGES = ["switched to black coffee", "moved meetings to a tablet", "now cycles instead", "listens to podcasts now",
-           "took up the violin", "grows mint now", "now prefers window seats", "reviews code after lunch",
-           "gave the postcards away"]
+
 
 
 def payload(result) -> dict:
@@ -55,8 +49,8 @@ class _Fixture(unittest.TestCase):
         self.database = Path(temp.name) / "data" / "memories.sqlite3"
         self.service = DesktopMemoryService(self.database)
         self.addCleanup(self.service.close)
-        self.users = [self.service.add(title=f"Habit {n}", content=f"The user {TOPICS[n]}.", source_ref="t")
-                      for n in range(8)]
+        self.users = [self.service.add(title=f"Fact {n}", content=f"The user said fact number {n} today.",
+                                       source_ref="t") for n in range(8)]
         self.control = ControlStore(control_database_for(self.database))
         self.addCleanup(self.control.close)
         self.grant, self.token = self.control.create_grant("codex")
@@ -65,7 +59,7 @@ class _Fixture(unittest.TestCase):
                                        connection_id=self.grant.connection_id)
 
     def own(self, n: int) -> dict:
-        made = self.writer.create(title=f"Own {n}", content=f"Own note: the user {CHANGES[n]}.",
+        made = self.writer.create(title=f"Own {n}", content=f"The user stated own preference number {n} clearly.",
                                   category="preference", confidence="high", evidence="user_stated")
         self.assertEqual(made["status"], "created", made)
         return made
@@ -106,7 +100,7 @@ class DirectRetractTests(_Fixture):
         with self.assertRaises(MemoryNotFoundError):
             self.current(made["memory_id"])
         back = self.service.restore_retracted(made["memory_id"])
-        self.assertIn(CHANGES[1], back.content)
+        self.assertIn("own preference number 1", back.content)
         self.assertEqual(len(self.audit("retracted")), 1)
 
     def test_a_marked_memory_is_retracted_only_through_resolving(self):
@@ -162,32 +156,32 @@ class RetractBrakeTests(_Fixture):
 class EditBrakeTests(_Fixture):
     def test_five_changes_of_other_authors_memories_then_refused(self):
         for n in range(5):
-            result = self.update(self.users[n].memory_id, f"Changed: the user {CHANGES[n]}, no longer {TOPICS[n]}.")
+            result = self.update(self.users[n].memory_id, f"The user now says fact number {n} changed.")
             self.assertEqual(result["status"], "updated", result)
-        refused = self.update(self.users[5].memory_id, f"Changed: the user {CHANGES[5]}.")
+        refused = self.update(self.users[5].memory_id, "The user now says fact number 5 changed.")
         self.assertEqual((refused["status"], refused["code"]), ("rejected", "brake"))
         self.assertEqual(self.current(self.users[5].memory_id).revision_id, self.users[5].revision_id)
         # Retracting another author's memory is refused too; its own memories it can still change.
         self.assertEqual(self.retract(self.users[6].memory_id)["code"], "brake")
         own = self.own(1)
-        self.assertEqual(self.update(own["memory_id"], "Own note changed: the user sold the violin.")["status"],
+        self.assertEqual(self.update(own["memory_id"], "The user stated own preference one, changed.")["status"],
                          "updated")
         self.assertEqual(set(self.control.brakes(self.grant.connection_id)), {"edit"})
         self.control.release_brakes(self.grant.connection_id, released_by="user_app")
-        self.assertEqual(self.update(self.users[5].memory_id, f"Changed: the user {CHANGES[5]}.")["status"],
+        self.assertEqual(self.update(self.users[5].memory_id, "The user now says fact five changed.")["status"],
                          "updated")
 
     def test_its_own_memories_do_not_count(self):
         made = [self.own(n) for n in range(7)]
         for number, item in enumerate(made):
-            changed = self.update(item["memory_id"], f"Own note changed again, entry {number} is different now.")
+            changed = self.update(item["memory_id"], f"The user stated own preference number {number} changed.")
             self.assertEqual(changed["status"], "updated", changed)
         self.assertEqual(self.control.brakes(self.grant.connection_id), {})
 
     def test_the_refusals_are_recorded_with_their_code(self):
         for n in range(5):
-            self.update(self.users[n].memory_id, f"Changed: the user {CHANGES[n]}, no longer {TOPICS[n]}.")
-        self.update(self.users[5].memory_id, f"Changed: the user {CHANGES[5]}.")
+            self.update(self.users[n].memory_id, f"The user now says fact number {n} changed.")
+        self.update(self.users[5].memory_id, "The user now says fact number 5 changed.")
         (row,) = self.audit("rejected")
         self.assertEqual(json.loads(row["detail_json"])["code"], "brake")
 
