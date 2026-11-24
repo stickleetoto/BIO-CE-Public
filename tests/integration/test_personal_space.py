@@ -91,13 +91,16 @@ class PersonalSpaceTests(_SpaceFixture):
             ("bio_memory_search", {"query": "cycles", "space": "Personal", "include_inbox": True}),
             ("bio_memory_search", {"query": "blood"}),
         )
-        self.assertEqual(titles(personal), ["Blood type"])
+        # Rule change, v0.5 V2 (owner 2026-11-24): after the named space come the "always" spaces and the rest, each
+        # hit naming its space; only Personal's hits are marked personal.
+        self.assertEqual(titles(personal)[0], "Blood type")
         self.assertTrue(personal.structured_content["personal"])
         self.assertEqual(personal.structured_content["space"], {"id": "personal", "name": "Personal"})
-        self.assertTrue(all(hit["personal"] for hit in personal.structured_content["results"]))
+        for hit in personal.structured_content["results"]:
+            self.assertEqual(bool(hit.get("personal")), hit["space"]["name"] == "Personal", hit["title"])
         self.assertEqual(titles(default), ["Cycling"])
         self.assertNotIn("personal", default.structured_content)
-        self.assertEqual(titles(with_inbox), ["Blood type", "Personal inbox note"])
+        self.assertEqual({"Blood type", "Personal inbox note"} - set(titles(with_inbox)), set())
         self.assertEqual(titles(read), [])  # a Personal-only word is not found without space="Personal"
         memory_id = personal.structured_content["results"][0]["memory_id"]
         (opened,) = self.calls(("bio_memory_read", {"memory_id": memory_id, "space": "Personal"}))

@@ -521,7 +521,22 @@ def create_mcp_server(
                                                                       limit=min(50, limit + len(flagged))))
         hits = [hit for hit in hits if hit.memory_id not in flagged][:limit]
         mark = {"personal": True} if resolution.space.is_personal else {}
-        results = [{**_search_hit_dict(hit), "stage": "curated", **mark} for hit in hits]
+        here = _hit_space(resolution.space)
+        results = [{**_search_hit_dict(hit), "stage": "curated", **mark, **here} for hit in hits]
+        # v0.5 V2 (owner 2026-11-24; §6.1): then the "always" spaces, then every other space this connection may
+        # read, Personal only when named; each hit names its space.
+        if resolution.space.space_id != "bound" and len(results) < limit:
+            seen = {item["memory_id"] for item in results}
+            for other in guarded_read("bio_memory_search", lambda: _further_spaces(resolution.space)):
+                if len(results) >= limit:
+                    break
+                more = guarded_read("bio_memory_search", lambda o=other: store.search(
+                    o.curated, query, limit=min(50, limit - len(results) + len(flagged))))
+                for hit in more:
+                    if hit.memory_id in flagged or hit.memory_id in seen or len(results) >= limit:
+                        continue
+                    seen.add(hit.memory_id)
+                    results.append({**_search_hit_dict(hit), "stage": "curated", **_hit_space(other)})
         if include_inbox and resolution.space.space_id != "bound" and len(results) < limit:
             inbox_hits = guarded_read("bio_memory_search", lambda: store.search(
                 resolution.space.inbox, query, limit=limit - len(results)))
@@ -662,6 +677,16 @@ def create_mcp_server(
         return guarded_write("bio_memory_retract", lambda writer: writer.request_retract(
             memory_id=memory_id, expected_revision_id=expected_revision_id, reason=reason,
         ), space=space, project=project, namespace=namespace)
+
+    def _further_spaces(first: Space) -> list[Space]:
+        """After ``first``: the "always" spaces, then the other project spaces, that this connection may read;
+        never Personal (it is searched only when named)."""
+        control_store = access.control
+        if control_store is None:
+            return []
+        readable = [item for item in control_store.spaces()
+                    if item.space_id != first.space_id and control_store.space_access(connection_id, item)[0]]
+        return sorted(readable, key=lambda item: (item.recall_kind != "always", item.display_name.casefold()))
 
     @server.tool()
     def bio_space_list(project: OptionalProject = None, namespace: OptionalNamespace = None) -> dict[str, Any]:
@@ -935,6 +960,13 @@ def _stage(stage: str, access: "_Access") -> dict[str, Any]:
 
 def _curated(resolution: Resolution, bound: MemoryScope) -> MemoryScope:
     return bound if resolution.space.space_id == "bound" else resolution.space.curated
+
+
+def _hit_space(space: Space) -> dict[str, Any]:
+    """The space a search hit comes from (v0.5 V2); nothing for a fixed-scope (v0.2) connection."""
+    if space.space_id == "bound":
+        return {}
+    return {"space": {"id": space.space_id, "name": space.display_name}}
 
 
 def _space_fields(resolution: Resolution, access: "_Access") -> dict[str, Any]:

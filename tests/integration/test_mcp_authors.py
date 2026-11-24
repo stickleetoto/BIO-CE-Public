@@ -142,7 +142,8 @@ class McpAuthorTests(unittest.TestCase):
             return found, read, old
         found, read, old = self.call(steps)
         hit = found["results"][0]
-        self.assertEqual(set(hit), EARLIER_SEARCH_FIELDS | {"author"})
+        # Rule change, v0.5 V2 (owner 2026-11-24): every hit also names its space.
+        self.assertEqual(set(hit), EARLIER_SEARCH_FIELDS | {"author", "space"})
         self.assertEqual(hit["author"], "codex")
         self.assertFalse({"author", "handled_by", "origin"} & set(hit["source"]["metadata"]), hit["source"])
         self.assertNotIn("gpt-5.5-codex", json.dumps(found))
