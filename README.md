@@ -13,7 +13,7 @@ BIO CE v0.3.0-rc1 is a Windows desktop memory manager backed by a local SQLite/F
 | v0.2.0-rc1 installer, wizard and CRUD driven through the real GUI | Verified on the developer's account |
 | Same flow on a clean Windows 11 VM or account without Python/Git | **NOT VERIFIED** (no VM or Windows Sandbox available; Windows 11 Home) |
 | Codex CLI / Claude Code registration, packaged MCP server, official SDK search/read, disconnect | Verified with isolated host profiles |
-| A real AI model using Auto memory | Claude Code: saved, deduplicated, corrected, and recalled memories in one short synthetic run. Codex CLI: **limited**, its code-mode models are not shown MCP tools ([Codex support](docs/codex-support.md)) |
+| A real AI model using Auto memory | Claude Code: saved, deduplicated, corrected, and recalled memories in one short synthetic run. Codex CLI: its code-mode models are not shown MCP tools unless BIO CE sets Codex's code-mode option (Codex 0.166 and later; [Codex support](docs/codex-support.md)) |
 | Windows 10, 125%/150% display scaling on real hardware | **NOT VERIFIED** (scaling is covered only by simulated-scale UI tests) |
 | GitHub Actions CI on a hosted runner | **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally |
 | Code signing | **Not signed** |
@@ -24,7 +24,7 @@ Release gates (source publication and installer pre-release are approved separat
 > host can save, update, and recall lasting memories on its own, per host and only after you turn it on. BIO CE's
 > server refuses secrets and document-sourced content, sends uncertain changes and every retraction to your review,
 > and lets you pause or revoke a host at any time. **Claude Code: available** (verified with a real model).
-> **Codex CLI: limited**: Codex's code-mode models are not shown MCP tools ([Codex support](docs/codex-support.md)).
+> **Codex CLI:** Codex's code-mode models are not shown MCP tools unless BIO CE sets Codex's code-mode option ([Codex support](docs/codex-support.md)).
 > See [Auto Memory](docs/auto-memory.md) and the [v0.3.0-rc1 report](docs/release-v0.3-rc1-report.md).
 
 ## What BIO CE does

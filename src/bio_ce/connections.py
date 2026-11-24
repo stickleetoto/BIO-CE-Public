@@ -92,62 +92,32 @@ class SkillResult:
     backup_file: Path | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class AutoMemorySupport:
-    """Whether a host's model can actually use BIO CE's tools, separate from being connected.
-
-    ``level`` is ``available`` (verified with a real model), ``limited`` (the server and
-    tools work but the host often does not show them to its model), or ``unverified``.
-    """
-
-    host: str
-    level: str
-    summary: str
-    detail: str
-
-
-AUTO_MEMORY_SUPPORT = {
-    "claude": AutoMemorySupport(
-        "claude", "available", "Available",
-        "Verified with Claude Code 2.1.306: the model found BIO CE's tools on its own and saved, deduplicated, "
-        "corrected, and recalled memories.",
+# v0.5 V1 (owner 2026-11-24; BIO_CE_V05_MODEL.md §7): every connection looks the same. The ratings shown before
+# ("Available", "Limited", "Not verified") are gone; what really differs between hosts is stated as facts, and
+# only in the diagnostics (Advanced → Diagnose). Facts are what BIO CE itself sets up (host_setup.SUPPORTED,
+# host_hooks, memory_skill), not judgements of a host's model.
+HOST_FACTS = {
+    "claude": (
+        "Claude Code: BIO CE recalls memories at the start of a conversation and with each prompt (session hooks) "
+        "and installs the memory skill in Claude Code's skills folder."
     ),
-    DESKTOP: AutoMemorySupport(
-        DESKTOP, "limited", "Limited",
-        "The Claude desktop app has no session hooks, so nothing is recalled automatically at the start of a chat. "
-        "Its model uses BIO CE's tools when you ask it to, and may use them on its own; that has not been verified "
-        "yet. Saving and searching from a chat were verified on 2026-11-14.",
+    DESKTOP: (
+        "Claude app: it has no session hooks, so nothing is recalled automatically at the start of a chat; its model "
+        "uses BIO CE's tools when it calls them. The memory skill is added by uploading a ZIP in Claude "
+        "(Customize → Skills)."
     ),
-    "codex": AutoMemorySupport(
-        "codex", "limited", "Limited",
-        "Codex runs its standard models in code mode, which may not show MCP tools or their instructions to the "
-        "model directly. Codex 0.166 and later have an option that shows them; BIO CE adds it when you connect "
-        "(or select Apply below). BIO CE's server and tools work, and calls succeed when the model uses them. "
-        "The Codex desktop app reads the same settings as the command-line tool.",
+    "codex": (
+        "Codex: BIO CE recalls memories at the start of a conversation and with each prompt (session hooks; Codex "
+        "asks you to approve new hooks with /hooks) and installs the memory skill and an AGENTS.md block. Codex runs "
+        "its standard models in code mode; with Codex 0.166 and later BIO CE sets the omit_tools_from option so "
+        "the model sees BIO CE's tools."
     ),
 }
 
-_CODEX_CODE_MODE_SHOWN = (
-    "Codex runs its standard models in code mode. BIO CE set Codex's omit_tools_from = [\"code_mode\"] option "
-    "for its server, so the model sees BIO CE's tools and instructions (verified with Codex 0.166). Calls work "
-    "when the model uses them; whether it uses memory on its own has not been verified yet. The Codex desktop "
-    "app reads the same settings as the command-line tool."
-)
-_CODEX_CODE_MODE_USER_SET = (
-    "Codex runs its standard models in code mode, which may not show MCP tools or their instructions to the "
-    "model directly. Your Codex settings already set omit_tools_from for bio-ce in another way, so BIO CE left "
-    "it as it is. BIO CE's server and tools work, and calls succeed when the model uses them."
-)
 
-
-def auto_memory_support(host: str, code_mode: str | None = None) -> AutoMemorySupport:
-    """How well a host's model can use BIO CE. For Codex, ``code_mode`` is HostStatus.code_mode."""
-    support = AUTO_MEMORY_SUPPORT.get(host) or AutoMemorySupport(host, "unverified", "Not verified", "")
-    if host == "codex" and code_mode == codex_options.APPLIED:
-        return AutoMemorySupport(host, support.level, support.summary, _CODEX_CODE_MODE_SHOWN)
-    if host == "codex" and code_mode == codex_options.USER_SET:
-        return AutoMemorySupport(host, support.level, support.summary, _CODEX_CODE_MODE_USER_SET)
-    return support
+def host_facts(host: str) -> str:
+    """What BIO CE sets up for this host, as facts (diagnostics only)."""
+    return HOST_FACTS.get(host, f"{host}: BIO CE registers its server; no session hooks or skill are set up.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -926,11 +896,7 @@ class MCPConnectionManager:
                 "The server started locally and answered a search/read check without changing anything. "
                 "No AI model was called.",
             ))
-        support = auto_memory_support(host)
-        checks.append(DiagnosticCheck(
-            "Model access", "pass" if support.level == "available" else "info",
-            f"Auto memory: {support.summary.lower()}. {support.detail}",
-        ))
+        checks.append(DiagnosticCheck("Host", "info", host_facts(host)))
         if cli_found and not entry_ok:
             checks.append(DiagnosticCheck(
                 "Next step", "info", "Select Connect to register BIO CE with this host.",

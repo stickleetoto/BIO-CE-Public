@@ -8,8 +8,7 @@
 > own `[mcp_servers.bio-ce]` entry when the Codex CLI is 0.166 or later: the settings file is backed up, the
 > result is checked with `codex mcp get bio-ce`, and the previous file is restored if Codex rejects it. A value
 > the user set, an older or unknown Codex, or an unusual file layout is left unchanged; the Connections page
-> then offers *Apply* or explains why. The support level stays **Limited** until a real model is shown to use
-> BIO CE on its own.
+> then offers *Apply* or explains why. Whether a real model uses BIO CE on its own in Codex has not been run.
 >
 > **The Codex desktop app uses the same settings** (`CODEX_HOME`, by default `%USERPROFILE%\.codex`) as the
 > command-line tool, so one connection covers both. The app bundles its own Codex version, which BIO CE cannot
@@ -17,16 +16,17 @@
 >
 > BIO CE 0.4.1 can also install a **memory skill** (`skills/bio-ce-memory/SKILL.md` under the Codex settings
 > folder) that tells the model when to search and save, and, only if the user asks, the same text as a marked
-> block in Codex's `AGENTS.md`. The sections below describe the 0.162 measurements behind the original
-> "Limited" status.
+> block in Codex's `AGENTS.md`. The sections below describe the 0.162 measurements.
+>
+> **v0.5:** the app no longer shows a support level for any host; every connection looks the same. The facts below
+> are listed under a connection's Advanced → Diagnose.
 
 Date of the original measurements: 2026-10-24 · Codex CLI 0.162.1
 
-**Status: Connected — Auto memory LIMITED.** BIO CE registers with Codex, Codex starts BIO CE's server and lists
-its tools, and tool calls succeed. Codex's standard (catalog) models, however, run in *code mode*, which shows the
-model neither BIO CE's tools nor BIO CE's server instructions. A model that is not told the tools exist rarely uses
-them, so Auto memory cannot be relied on in Codex today. The desktop app shows this as **Auto memory: Limited**,
-separately from the connection state.
+**Measured with Codex 0.162.1:** BIO CE registers with Codex, Codex starts BIO CE's server and lists its tools,
+and tool calls succeed. Codex's standard (catalog) models, however, run in *code mode*, which shows the model neither
+BIO CE's tools nor BIO CE's server instructions (without the option above). A model that is not told the tools
+exist rarely uses them.
 
 ## Four stages, measured separately
 
@@ -86,9 +86,8 @@ deferred tools, or tool search.
    (`/hooks`), the session-start context now tells the model where BIO CE's tools are
    (`tools.mcp__bio_ce__bio_memory_search`, `ALL_TOOLS`). Hook context is the only BIO CE text a code-mode model
    still receives. **Not verified with a real model** (needs user-trusted hooks and a paid model run).
-3. **Honest status in the app.** The Connections page shows *Auto memory in this host: Limited* for Codex, with the
-   reason. The dashboard pill reads "Auto memory (limited)". Turning Auto memory on for Codex says so before asking
-   for consent, and diagnostics include a "Model access" line.
+3. **Status in the app (until v0.4.5).** The Connections page showed a support level for Codex and the dashboard
+   pill said so. v0.5 removed every host rating; the facts are in a connection's Advanced → Diagnose ("Host").
 
 ## Deliberately not applied
 

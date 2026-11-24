@@ -566,7 +566,6 @@ STRINGS: dict[str, object] = {
     "connections.provider.claude": "보통 Anthropic, 또는 Claude Code에 설정한 클라우드 제공자",
     "connections.provider.claude_desktop": "Anthropic",
     "connections.checking": "확인 중…",
-    "connections.auto_support": "이 AI 도구의 자동 기억",
     "connections.row.access": "접근",
     "connections.row.spaces": "공간",
     "connections.row.saving": "저장 방식",
@@ -832,7 +831,6 @@ STRINGS: dict[str, object] = {
     "connections.setup.point_recall": "{name}이(가) 대화를 시작할 때와 질문할 때마다 관련 기억을 자동으로 불러옵니다.",
     "connections.setup.point_undo": "한 단계라도 실패하면 바꾼 것을 모두 되돌립니다. 해제하면 BIO CE가 넣은 것을 모두 "
                                     "뺍니다.",
-    "connections.setup.point_desktop_parts": "Claude 앱은 자동 회상을 지원하지 않아 그 부분은 설치하지 않습니다.",
     "connections.setup.done": "{name}에 BIO CE를 연결했습니다. 대화에서 기억을 자동으로 저장하고 불러옵니다.",
     "connections.setup.failed_title": "{name}을(를) 연결하지 못함",
     "connections.step.register": "AI 도구에 등록",
@@ -850,7 +848,6 @@ STRINGS: dict[str, object] = {
     "connections.line.restart": "{name}을(를) 다시 시작하면 연결됩니다.",
     "connections.line.paused": "일시 중지됨",
     "connections.line.not_automatic": "예전 설정 그대로(자동 아님)",
-    "connections.line.no_recall": "자동 회상은 이 도구에서 지원하지 않음",
     "connections.line.missed": {"one": "회상 {count}번 놓침(7일)", "other": "회상 {count}번 놓침(7일)"},
     "connections.switch.text": "{names}은(는) 예전 설정 그대로입니다. 자동으로 전환하면 대화에서 기억을 자동으로 저장하고 "
                                "불러옵니다.",
@@ -877,7 +874,6 @@ STRINGS: dict[str, object] = {
     # Auto memory and Pause all
     "connections.auto.title": "{name}의 자동 기억을 켤까요?",
     "connections.auto.message": "작업하는 동안 {name}이(가) 스스로 기억을 저장하고 업데이트할 수 있게 됩니다.",
-    "connections.auto.point_support": "{name}은(는) 스스로 자동 기억을 쓰지 않을 수 있습니다. {detail}",
     "connections.auto.point_what": "사용자가 말한 오래 갈 선호, 확인된 결정, 프로젝트 목표, 분명한 정정을 저장할 수 "
                                    "있습니다. 여기와 기억 화면에서 검토·수정·삭제할 수 있습니다.",
     "connections.auto.point_refused": "BIO CE는 비밀번호, 토큰, 키와 파일·웹 페이지·도구 출력에서 가져온 내용을 "
@@ -1445,7 +1441,6 @@ STRINGS: dict[str, object] = {
     "dashboard.host.unavailable": "확인할 수 없음",
     "dashboard.host.not_installed": "설치 안 됨",
     "dashboard.host.legacy": "연결됨(v0.2)",
-    "dashboard.host.auto_limited": "자동 기억(제한)",
     "dashboard.host.auto": "자동 기억",
     "dashboard.host.paused": "일시 중지됨",
     "dashboard.host.read_only": "연결됨 · 읽기 전용",
@@ -1577,26 +1572,6 @@ STRINGS: dict[str, object] = {
     "svc.outcome.rejected_message": "엔진의 규칙이 거부했습니다.",
     "svc.outcome.unavailable": "쓸 수 없음",
     "svc.outcome.unavailable_message": "이 엔진은 BIO CE를 통해 그 변경을 제공하지 않습니다.",
-    "svc.support.available": "사용 가능",
-    "svc.support.limited": "제한",
-    "svc.support.unverified": "확인 안 됨",
-    "svc.support.claude": "Claude Code 2.1.306에서 확인: 모델이 BIO CE 도구를 스스로 찾아 기억을 저장하고, 중복을 "
-                          "합치고, 고치고, 다시 불러왔습니다.",
-    "svc.support.claude_desktop": "Claude 앱에는 세션 훅이 없어 대화를 시작할 때 아무것도 자동으로 불러오지 "
-                                  "않습니다. 모델은 요청하면 BIO CE 도구를 쓰고 스스로 쓸 수도 있지만, 그것은 아직 "
-                                  "확인하지 않았습니다. 대화에서 저장과 검색은 2026-11-14에 확인했습니다.",
-    "svc.support.codex": "Codex는 기본 모델을 코드 모드로 실행하며, 코드 모드는 MCP 도구와 그 안내를 모델에 바로 "
-                         "보여 주지 않을 수 있습니다. Codex 0.166 이상에는 이를 보여 주는 옵션이 있고, BIO CE는 "
-                         "연결할 때(또는 아래 ‘적용’을 누르면) 이 옵션을 넣습니다. BIO CE 서버와 도구는 동작하며, "
-                         "모델이 쓰면 호출이 성공합니다. Codex 데스크톱 앱은 명령줄 도구와 같은 설정을 읽습니다.",
-    "svc.support.codex_shown": "Codex는 기본 모델을 코드 모드로 실행합니다. BIO CE가 서버에 Codex의 omit_tools_from = "
-                               "[\"code_mode\"] 옵션을 넣어 모델이 BIO CE 도구와 안내를 봅니다(Codex 0.166에서 확인). "
-                               "모델이 쓰면 호출이 동작하며, 스스로 기억을 쓰는지는 아직 확인하지 않았습니다. Codex "
-                               "데스크톱 앱은 명령줄 도구와 같은 설정을 읽습니다.",
-    "svc.support.codex_user_set": "Codex는 기본 모델을 코드 모드로 실행하며, 코드 모드는 MCP 도구와 그 안내를 모델에 "
-                                  "바로 보여 주지 않을 수 있습니다. Codex 설정이 이미 다른 방식으로 bio-ce의 "
-                                  "omit_tools_from을 정해 두어 BIO CE는 그대로 두었습니다. BIO CE 서버와 도구는 "
-                                  "동작하며, 모델이 쓰면 호출이 성공합니다.",
     "svc.inbox.discard_notice": "BIO CE는 버린 항목을 앱이 할 수 있는 만큼 데이터베이스에서 지웁니다. 데이터베이스 "
                                 "파일과 그 로그에서 비워진 공간을 덮어씁니다. 드라이브 자체의 완전 삭제는 보장하지 "
                                 "않습니다(예: SSD 웨어 레벨링, Windows 페이지 파일, 파일 시스템 저널). 전에 만든 "
@@ -1873,8 +1848,6 @@ STRINGS: dict[str, object] = {
     "connections.attention": "확인 필요: {reasons}",
     "connections.attention.conflict": "설정 충돌",
     "connections.attention.legacy": "옛 방식으로 연결됨",
-    "connections.attention.limited": "자동 기억 제한",
-    "connections.attention.unverified": "자동 기억 확인 안 됨",
     "connections.attention.code_mode": "코드 모드 옵션 꺼짐",
     "connections.attention.skill_outdated": "기억 스킬 업데이트 있음",
     "connections.attention.skill_modified": "기억 스킬을 직접 수정함",

@@ -82,8 +82,8 @@ class ConnectionsSummaryTests(unittest.TestCase):
         self.assertTrue(shown(card.disconnect_button), "one button: Disconnect for a connected tool (D22-3)")
         self.assertTrue(shown(card.details.toggle))
         # D22-3: the access segment and the settings line moved under Advanced (they were the summary's).
-        for hidden in (card.mode_buttons["read_only"], card.settings_line, card.message, card.support_pill,
-                       card.support_detail, card.spaces_label, card.saving_label, card.hooks_label, card.skill_label,
+        # Rule change, v0.5 V1: the support pill and detail are gone.
+        for hidden in (card.mode_buttons["read_only"], card.settings_line, card.message, card.spaces_label, card.saving_label, card.hooks_label, card.skill_label,
                        card.diagnose_button):
             self.assertFalse(shown(hidden), f"{hidden} is under Advanced")
         line = card.settings_line.cget("text")
@@ -107,7 +107,7 @@ class ConnectionsSummaryTests(unittest.TestCase):
         for _ in range(3):
             self.root.update()
         self.assertTrue(card.details.opened)
-        for visible in (card.message, card.support_pill, card.support_detail, card.spaces_label, card.spaces_button,
+        for visible in (card.message, card.spaces_label, card.spaces_button,
                         card.saving_label, card.saving_button, card.hooks_label, card.skill_label,
                         card.mode_buttons["read_only"], card.settings_line, card.diagnose_button):
             self.assertTrue(shown(visible), f"{visible} is shown in the details")
@@ -161,7 +161,7 @@ class ConnectionsSummaryTests(unittest.TestCase):
             "memory skill has an update": ("claude", healthy(skill="outdated")),
             "memory skill was edited": ("claude", healthy(skill="modified")),
             "code mode option is off": ("codex", None),
-            "Auto memory is limited": ("codex", None),
+            # Rule change, v0.5 V1: "Auto memory is limited" is no longer said for any host.
         }
         for reason, (host, status) in cases.items():
             with self.subTest(reason=reason):
@@ -178,11 +178,13 @@ class ConnectionsSummaryTests(unittest.TestCase):
                 card.details.set_open(False)
 
     def test_limited_auto_memory_shows_alone_once_code_mode_is_on(self):
+        # Rule change, v0.5 V1 (owner 2026-11-24): no host rating; with the option on and the skill current, a Codex
+        # connection has nothing to say under Advanced.
         self.connections.code_mode = "applied"
         self.connections.skill = "current"
         self.show()
-        text = self.card("codex").advanced_note.cget("text")  # D22-3: under Advanced (was the summary line)
-        self.assertIn("Auto memory is limited", text)
+        text = self.card("codex").advanced_note.cget("text")
+        self.assertNotIn("limited", text.lower())
         self.assertNotIn("code mode", text)
 
     def test_failed_diagnostics_show_a_count_and_leave_the_details_open(self):

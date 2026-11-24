@@ -76,7 +76,9 @@ class StopDecisionTests(unittest.TestCase):
             self.assertFalse(stop_decision(self.request("codex"), payload, env=ON, now=T0))
         with ControlStore(control_database_for(self.database)) as control:
             control.set_connection_settings(self.grant.connection_id, save_mode="curated")
-        self.assertEqual(self.stops(10), [False] * 10)
+        # Rule change, v0.5 V1 (owner 2026-11-24): the hook is no longer tied to the inbox (Collect); Auto memory is
+        # enough, so a Curated connection is asked at the 8th stop too.
+        self.assertEqual(self.stops(10), [False] * 7 + [True] + [False] * 2)
         with ControlStore(control_database_for(self.database)) as control:
             control.set_connection_settings(self.grant.connection_id, save_mode=SAVE_COLLECT)
             control.set_mode(self.grant.connection_id, "read_only")

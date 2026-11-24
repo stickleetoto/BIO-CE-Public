@@ -19,7 +19,6 @@ from bio_ce.connections import (
     MCPConnectionConflict,
     MCPConnectionError,
     SkillResult,
-    auto_memory_support,
 )
 from bio_ce.control_store import (
     MODE_AUTO_MEMORY,
@@ -283,20 +282,7 @@ class HostCard(Card):
         self.message = WrapLabel(details, font=theme.font("body"), foreground=c.text_secondary)
         self.message.pack(fill="x", pady=(theme.px(SPACE_S), 0))
 
-        # Being connected and the host's model being able to use Auto memory are shown separately.
-        support = auto_memory_support(host)
-        self.support = support
-        capability = tk.Frame(details, background=c.surface)
-        capability.pack(fill="x", pady=(theme.px(SPACE_M), 0))
-        self.capability = capability
-        tk.Label(capability, text=t("connections.auto_support"), font=theme.font("caption_strong"),
-                 background=c.surface, foreground=c.text_muted, anchor="w").pack(side="left")
-        self.support_pill = Pill(capability, theme, say(support.summary),
-                                 {"available": "success", "limited": "warning"}.get(support.level, "neutral"))
-        self.support_pill.pack(side="left", padx=(theme.px(SPACE_S), 0))
-        self.support_detail = WrapLabel(details, say(support.detail), font=theme.font("caption"),
-                                        foreground=c.text_muted)
-        self.support_detail.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
+        # v0.5 V1 (owner 2026-11-24): no rating of the host here; the facts are in the diagnostics.
 
         self.rows = tk.Frame(details, background=c.surface)
         spaces = tk.Frame(self.rows, background=c.surface)
@@ -486,15 +472,12 @@ class HostCard(Card):
             self.release_button.pack_forget()
 
     def advanced_reasons(self) -> list[str]:
-        """What needs a look under "Advanced" (D22-3: these name parts the summary doesn't): limited Auto memory,
-        Codex's code-mode option off, an outdated or edited skill."""
+        """What needs a look under "Advanced" (D22-3: these name parts the summary doesn't): Codex's code-mode
+        option off, an outdated or edited skill. (v0.5 V1: no host rating.)"""
         status = self.status
         reasons: list[str] = []
         if status is None or not status.connected or status.legacy or not status.connection_id:
             return reasons
-        if self.support.level != "available":
-            reasons.append(t("connections.attention.limited") if self.support.level == "limited"
-                           else t("connections.attention.unverified"))
         if self.host == "codex" and status.code_mode == codex_options.MISSING:
             reasons.append(t("connections.attention.code_mode"))
         if self.host != DESKTOP and status.skill == memory_skill.OUTDATED:
@@ -549,14 +532,12 @@ class HostCard(Card):
 
     def apply(self, status: HostStatus | None) -> None:
         self.status = status
-        self.support = auto_memory_support(self.host, status.code_mode if status is not None else None)
-        self.support_detail.configure(text=say(self.support.detail))
         text, kind = host_pill(status)
         self.pill.set(text, kind)
         self.message.configure(text=host_message(self.host, status))
         managed = status is not None and status.connected and not status.legacy and status.connection_id
         if managed:
-            self.rows.pack(fill="x", pady=(self.page.theme.px(SPACE_XS), 0), after=self.support_detail)
+            self.rows.pack(fill="x", pady=(self.page.theme.px(SPACE_XS), 0), after=self.message)
             self.details.set_hint(t("connections.details.hint_connected"))
             for mode, button in self.mode_buttons.items():
                 button.set_variant("primary" if status.mode == mode else "secondary")
@@ -846,8 +827,6 @@ class ConnectionsPage(Page):
 
     def status_text(self, host: str, status: HostStatus | None, records, failure=None) -> str:
         """The card's one status line (D22-3), exact for each tool."""
-        from bio_ce.host_setup import RECALL, SUPPORTED
-
         name = host_name(host)
         if failure is not None and not failure.ok:
             return t("connections.line.failed", step=t(f"connections.step.{failure.failed_step}"),
@@ -872,8 +851,6 @@ class ConnectionsPage(Page):
             parts.append(t("connections.line.paused"))
         elif not self.automatic(host, status):
             parts.append(t("connections.line.not_automatic"))
-        if RECALL not in SUPPORTED.get(host, ()):
-            parts.append(t("connections.line.no_recall"))
         missed = self.missed_recalls(status)
         if missed:  # D-111 (owner 2026-11-22): recalls a hook gave up because another program held a file
             parts.append(t("connections.line.missed", count=missed))
@@ -1154,7 +1131,6 @@ class ConnectionsPage(Page):
                 t("connections.desktop.point_backup"),
                 t("connections.desktop.point_read", provider=PROVIDER_EXAMPLES[host]),
                 t("connections.connect.point_auto_on", name=name),  # R2 D22: Auto memory from the start
-                t("connections.setup.point_desktop_parts"),
                 t("connections.setup.point_undo"),
                 t("connections.desktop.point_check"),
                 desktop_restart(),
@@ -1201,8 +1177,6 @@ class ConnectionsPage(Page):
                 t("connections.connect.point_read", name=name),
                 t("connections.connect.point_provider", name=name, provider=PROVIDER_EXAMPLES[host]),
                 # R2 D22 (owner 2026-11-21): connecting sets up everything; what each part does is said here.
-                *((t("connections.auto.point_support", name=name, detail=say(auto_memory_support(host).detail)),)
-                  if auto_memory_support(host).level != "available" else ()),
                 t("connections.connect.point_auto_on", name=name),
                 t("connections.setup.point_recall", name=name),
                 t("connections.auto.point_approval", name=name),
@@ -1303,8 +1277,6 @@ class ConnectionsPage(Page):
             title=t("connections.auto.title", name=name),
             message=t("connections.auto.message", name=name),
             points=(
-                *((t("connections.auto.point_support", name=name, detail=say(auto_memory_support(host).detail)),)
-                  if auto_memory_support(host).level != "available" else ()),
                 t("connections.auto.point_what"),
                 t("connections.auto.point_refused"),
                 t("connections.auto.point_approval", name=name),

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from bio_ce.connections import HostStatus, auto_memory_support
+from bio_ce.connections import HostStatus
 from bio_ce.engine.contract import EngineUnavailable
 from bio_ce.ui.format import HOSTS, body_without_title, host_name, preview, relative_time
 from bio_ce.ui.hub.data import INBOX
@@ -40,9 +40,7 @@ def host_pill(status: HostStatus | None) -> tuple[str, str]:
         return t("dashboard.needs_attention"), "warning"
     if status.connected and status.legacy:
         return t("dashboard.host.legacy"), "success"
-    if status.connected and status.mode == "auto_memory":
-        if auto_memory_support(status.host).level != "available":
-            return t("dashboard.host.auto_limited"), "warning"
+    if status.connected and status.mode == "auto_memory":  # v0.5 V1: the same for every host
         return t("dashboard.host.auto"), "success"
     if status.connected and status.mode == "paused":
         return t("dashboard.host.paused"), "warning"

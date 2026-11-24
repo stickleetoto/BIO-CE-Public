@@ -180,7 +180,8 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         with patch.object(app, "confirm", return_value=False) as declined:
             app.connections.set_mode("codex", MODE_AUTO_MEMORY)
         self.assertIn("Auto memory", declined.call_args.kwargs["title"])
-        self.assertIn("may not use Auto memory", declined.call_args.kwargs["points"][0])
+        # Rule change, v0.5 V1 (owner 2026-11-24): no host is rated; Codex is asked like any other host.
+        self.assertFalse(any("may not use Auto memory" in point for point in declined.call_args.kwargs["points"]))
         self.assertEqual(self.connections.grant.mode, "read_only")
         self.assertEqual(self.connections.status("codex").mode, "read_only")
         with patch.object(app, "confirm", return_value=True):
@@ -189,11 +190,9 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         self.assertEqual(self.connections.status("codex").mode, MODE_AUTO_MEMORY)
         self.assertEqual(codex.mode_buttons[MODE_AUTO_MEMORY].variant, "primary")
         self.assertIn("Auto memory", codex.pill.cget("text"))
-        # Connected is not the same as "the host's model can use Auto memory": Codex is shown as limited.
-        self.assertIn("limited", codex.pill.cget("text"))
-        self.assertEqual(codex.support_pill.kind, "warning")
-        self.assertIn("code mode", codex.support_detail.cget("text"))
-        self.assertEqual(claude.support_pill.kind, "success")
+        # Rule change, v0.5 V1: every connection looks the same (no "limited", no support pill).
+        self.assertNotIn("limited", codex.pill.cget("text").lower())
+        self.assertFalse(hasattr(codex, "support_pill"))
         with patch.object(app, "confirm", return_value=False) as warned:
             app.connections.set_mode("claude", MODE_AUTO_MEMORY)
         self.assertFalse(any("may not use Auto memory" in point for point in warned.call_args.kwargs.get("points", ())))
@@ -220,7 +219,7 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         self.assertIn("You can close the BIO CE app: connected hosts keep using your memories.", texts)
         self.assertIn("The Claude desktop chat app has its own card below.", texts)
         self.assertIn("Codex", texts)  # one name on every screen (rc3); its card says the CLI and the app share it
-        self.assertNotIn("0.164", codex.support_detail.cget("text"))
+        self.assertNotIn("0.164", texts)
 
         self.assertEqual(codex.code_mode_label.cget("text"), "Off")
         self.assertTrue(codex.code_mode_button.winfo_manager(), "Apply is offered while the option is missing")
@@ -233,8 +232,8 @@ class AutoMemoryConnectionsPageTests(unittest.TestCase):
         self.assertIn(("apply_code_mode", "codex"), self.connections.calls)
         self.assertTrue(codex.code_mode_label.cget("text").startswith("On"))
         self.assertFalse(codex.code_mode_button.winfo_manager())
-        self.assertIn("verified with Codex 0.166", codex.support_detail.cget("text"))
-        self.assertTrue(codex.support_pill.cget("text").endswith("Limited"), "Codex stays Limited (decision F1)")
+        # Rule change, v0.5 V1: no support level is shown (decision F1's "Limited" is gone); the facts are in Diagnose.
+        self.assertFalse(hasattr(codex, "support_pill"))
 
         self.assertEqual(codex.skill_label.cget("text"), "Not installed")
         self.assertEqual(codex.skill_button.text, "Install")

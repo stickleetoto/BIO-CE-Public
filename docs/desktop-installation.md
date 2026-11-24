@@ -114,7 +114,7 @@ On **Connections**, select **Connect** for a host and read the confirmation. Whe
 A new connection is **Read only**: the host can search and read your active memories. You can switch it to
 **Auto memory** (it may also save and update lasting memories; secrets and document content are refused, and
 uncertain changes and all retractions wait for your review) or **Paused**, and optionally install session
-hooks. In Codex CLI, Auto memory is currently limited; see [Codex support](codex-support.md). Memories a host
+hooks. For Codex's code mode, see [Codex support](codex-support.md). Memories a host
 reads or writes become part of your conversation and **may be sent to the AI model provider that host uses**
 (for example OpenAI for Codex CLI or Anthropic for Claude Code) under that provider's terms. BIO CE itself
 never calls an AI model. **Disconnect** revokes the connection and removes only BIO CE's entries, after another

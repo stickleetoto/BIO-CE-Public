@@ -40,7 +40,6 @@ from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
     DEFAULT_PROJECT,
     MODE_AUTO_MEMORY,
-    SAVE_COLLECT,
     AccessDenied,
     ControlStore,
     control_database_for,
@@ -57,8 +56,8 @@ USER_PROMPT = "user-prompt"
 HOOK_EVENTS = {SESSION_START: "SessionStart", USER_PROMPT: "UserPromptSubmit"}
 
 # Stage CS of design R2 (§5.6): the (c) spike. Claude Code's Stop hook may ask the host AI to save what the user
-# stated or confirmed, through the existing Collect path (the inbox). A spike for the owner's 12/5-6 comparison,
-# not a feature: without BIO_CE_STOP_EXTRACT=1 nothing is registered and the hook prints nothing.
+# stated or confirmed, with bio_memory_create (v0.5 V1: no longer through the inbox). Not a feature: without
+# BIO_CE_STOP_EXTRACT=1 nothing is registered and the hook prints nothing.
 STOP = "stop"
 STOP_EVENT_NAME = "Stop"
 STOP_EXTRACT_ENV = "BIO_CE_STOP_EXTRACT"
@@ -168,7 +167,7 @@ def _note_missed(request: HookRequest, payload: Mapping[str, Any], reason: str) 
 def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapping[str, str],
                   now: datetime | None = None) -> bool:
     """Whether this Stop asks the host AI to save memories first (design R2 §5.6). Only for Claude Code with the
-    spike turned on (``BIO_CE_STOP_EXTRACT=1``), a connection in Auto memory + Collect, not while the host is
+    spike turned on (``BIO_CE_STOP_EXTRACT=1``), a connection in Auto memory, not while the host is
     already continuing because of a Stop hook (``stop_hook_active``), and at most once per ``STOP_EVERY`` stops of a
     session, or ``STOP_SOONER`` stops and ``STOP_WAIT_SECONDS`` since the last time. The count is kept per session
     in ``runtime/extract/<hash>.json`` beside the database: a number and a time, never conversation text."""
@@ -184,8 +183,9 @@ def stop_decision(request: HookRequest, payload: Mapping[str, Any], *, env: Mapp
             grant = control.authenticate(request.connection_id, request.token)
         except AccessDenied:
             return False
-        if grant.mode != MODE_AUTO_MEMORY or \
-                control.connection_settings(grant.connection_id)["save_mode"] != SAVE_COLLECT:
+        # v0.5 V1 (owner 2026-11-24): no longer tied to the inbox (Collect); Auto memory on is enough. Still off
+        # unless BIO_CE_STOP_EXTRACT=1; turning it on is decided after the C3 cost evaluation (outside v0.5).
+        if grant.mode != MODE_AUTO_MEMORY:
             return False
     finally:
         control.close()

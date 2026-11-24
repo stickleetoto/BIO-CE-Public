@@ -155,13 +155,12 @@ Evidence: `user_stated`, `user_confirmed`, `inferred`, `external_content`, `tool
 | Hook trust | Each new or changed hook must be approved once with `/hooks` | No separate trust step |
 | How the model reaches BIO tools | Function-tool models: an `mcp__bio_ce` namespace. Catalog models run in **code mode**, which shows the model neither BIO CE's tools nor its server instructions (see below) | Deferred behind `ToolSearch` (the model loads them on demand) |
 | First-turn tool availability | Optional servers get `mcp_optional_startup_grace_ms` (default 1000 ms). Measured server `initialize` reply: see [Codex support](codex-support.md) | Not observed |
-| Auto memory in practice | **Limited** (shown as such in the app) | **Available** (verified with a real model) |
+| Verified with a real model | Server start, tool listing and calls; a model using memory on its own was not run | Saved, deduplicated, corrected and recalled memories in one synthetic run |
 
-**Connected is not the same as Auto memory available.** The Connections page shows each host's connection state
-and, separately, whether its model can actually use Auto memory. Claude Code is *Available*: a real-model run saved,
-deduplicated, corrected, and recalled memories. Codex CLI is *Limited*: BIO CE's server starts, lists its tools, and
-executes calls, but Codex's code-mode models are not told the tools exist (an open Codex issue). Turning on Auto
-memory for Codex shows this before asking for consent. Details: [Codex support](codex-support.md).
+**Every connection looks the same in the app** (v0.5). What differs between hosts is listed above and, in the app,
+under a connection's Advanced → Diagnose. In Codex CLI, BIO CE's server starts, lists its tools, and executes calls;
+Codex's code-mode models are told the tools exist only with the code-mode option BIO CE sets for Codex 0.166 and
+later. Details: [Codex support](codex-support.md).
 
 **What the hooks do.** At session start they add the BIO CE memory policy (Auto memory only), a short description
 of the connection, and up to ten memories related to the working folder or most recent ones. With each prompt

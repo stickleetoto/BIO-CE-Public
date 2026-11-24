@@ -608,7 +608,6 @@ STRINGS: dict[str, object] = {
     "connections.provider.claude": "usually Anthropic, or the cloud provider you configured in Claude Code",
     "connections.provider.claude_desktop": "Anthropic",
     "connections.checking": "Checking…",
-    "connections.auto_support": "Auto memory in this host",
     "connections.row.access": "Access",
     "connections.row.spaces": "Spaces",
     "connections.row.saving": "Saving",
@@ -885,7 +884,6 @@ STRINGS: dict[str, object] = {
                                       "prompt.",
     "connections.setup.point_undo": "If any step fails, everything changed is put back. Disconnecting takes out "
                                     "everything BIO CE added.",
-    "connections.setup.point_desktop_parts": "The Claude app has no automatic recall, so that part is not set up.",
     "connections.setup.done": "BIO CE is connected to {name}. It saves and recalls memories from your conversations "
                               "automatically.",
     "connections.setup.failed_title": "Couldn't connect {name}",
@@ -906,7 +904,6 @@ STRINGS: dict[str, object] = {
     "connections.line.restart": "Restart {name} to finish connecting.",
     "connections.line.paused": "Paused",
     "connections.line.not_automatic": "earlier settings (not automatic)",
-    "connections.line.no_recall": "automatic recall isn't supported by this tool",
     "connections.line.missed": {"one": "{count} recall missed (7 days)", "other": "{count} recalls missed (7 days)"},
     "connections.switch.text": "{names} keep their earlier settings. Switch to automatic to save and recall memories "
                                "from your conversations automatically.",
@@ -937,7 +934,6 @@ STRINGS: dict[str, object] = {
     # Auto memory and Pause all
     "connections.auto.title": "Turn on Auto memory for {name}?",
     "connections.auto.message": "{name} will be able to save and update memories on its own while you work.",
-    "connections.auto.point_support": "{name} may not use Auto memory on its own. {detail}",
     "connections.auto.point_what": "It may store lasting preferences, confirmed decisions, project goals, and clear "
                                    "corrections that you state. You can review, edit, and retract them here and on the "
                                    "Memories page.",
@@ -1530,7 +1526,6 @@ STRINGS: dict[str, object] = {
     "dashboard.host.unavailable": "Unavailable",
     "dashboard.host.not_installed": "Not installed",
     "dashboard.host.legacy": "Connected (v0.2)",
-    "dashboard.host.auto_limited": "Auto memory (limited)",
     "dashboard.host.auto": "Auto memory",
     "dashboard.host.paused": "Paused",
     "dashboard.host.read_only": "Connected · Read only",
@@ -1665,29 +1660,6 @@ STRINGS: dict[str, object] = {
     "svc.outcome.rejected_message": "The engine's policy refused it.",
     "svc.outcome.unavailable": "Not available",
     "svc.outcome.unavailable_message": "This engine does not offer that change through BIO CE.",
-    "svc.support.available": "Available",
-    "svc.support.limited": "Limited",
-    "svc.support.unverified": "Not verified",
-    "svc.support.claude": "Verified with Claude Code 2.1.306: the model found BIO CE's tools on its own and saved, "
-                          "deduplicated, corrected, and recalled memories.",
-    "svc.support.claude_desktop": "The Claude desktop app has no session hooks, so nothing is recalled automatically "
-                                  "at the start of a chat. Its model uses BIO CE's tools when you ask it to, and may "
-                                  "use them on its own; that has not been verified yet. Saving and searching from a "
-                                  "chat were verified on 2026-11-14.",
-    "svc.support.codex": "Codex runs its standard models in code mode, which may not show MCP tools or their "
-                         "instructions to the model directly. Codex 0.166 and later have an option that shows them; "
-                         "BIO CE adds it when you connect (or select Apply below). BIO CE's server and tools work, "
-                         "and calls succeed when the model uses them. The Codex desktop app reads the same settings "
-                         "as the command-line tool.",
-    "svc.support.codex_shown": "Codex runs its standard models in code mode. BIO CE set Codex's omit_tools_from = "
-                               "[\"code_mode\"] option for its server, so the model sees BIO CE's tools and "
-                               "instructions (verified with Codex 0.166). Calls work when the model uses them; "
-                               "whether it uses memory on its own has not been verified yet. The Codex desktop app "
-                               "reads the same settings as the command-line tool.",
-    "svc.support.codex_user_set": "Codex runs its standard models in code mode, which may not show MCP tools or "
-                                  "their instructions to the model directly. Your Codex settings already set "
-                                  "omit_tools_from for bio-ce in another way, so BIO CE left it as it is. BIO CE's "
-                                  "server and tools work, and calls succeed when the model uses them.",
     "svc.inbox.discard_notice": "BIO CE removes discarded items from its database as far as the app can: it "
                                 "overwrites the freed space in the database file and its log. It cannot guarantee "
                                 "erasure from the drive itself (for example SSD wear leveling, the Windows page "
@@ -1974,8 +1946,6 @@ STRINGS: dict[str, object] = {
     "connections.attention": "Needs attention: {reasons}",
     "connections.attention.conflict": "settings conflict",
     "connections.attention.legacy": "connected the old way",
-    "connections.attention.limited": "Auto memory is limited",
-    "connections.attention.unverified": "Auto memory is not verified",
     "connections.attention.code_mode": "code mode option is off",
     "connections.attention.skill_outdated": "memory skill has an update",
     "connections.attention.skill_modified": "memory skill was edited",
