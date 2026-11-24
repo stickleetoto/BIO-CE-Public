@@ -193,46 +193,35 @@ class InboxOverMcpTests(_Fixture):
 
 
 class ExpiryTests(_Fixture):
+    # Rule change, v0.5 model (owner 2026-11-24, stage V1): the inbox expiry is off. The 30 + 7 days no longer
+    # propose or discard anything; items wait for the migration question (tests/integration/test_inbox_expiry_off.py).
     def test_thirty_days_unused_then_seven_days_to_keep(self):
-        item = self.create()
-        saved = datetime.now(timezone.utc)
-        store = SQLiteMemoryStore(self.database)
-        try:
-            day29 = run_expiry(store, self.control, now=saved + timedelta(days=29, hours=23))
-            self.assertEqual(day29.proposed, 0)
-            day30 = run_expiry(store, self.control, now=saved + timedelta(days=30, minutes=1))
-            self.assertEqual(day30.proposed, 1)
-            self.assertEqual(self.control.pending_cleanup_count(), 1)
-            again = run_expiry(store, self.control, now=saved + timedelta(days=31))
-            self.assertEqual(again.proposed, 0)  # already waiting
-            early = run_expiry(store, self.control, now=saved + timedelta(days=36, hours=23))
-            self.assertEqual(early.discarded, 0)
-            due = run_expiry(store, self.control, now=saved + timedelta(days=37, minutes=2))
-            self.assertEqual(due.discarded, 1)
-        finally:
-            store.close()
-        self.assertNotIn("Editor theme", self.titles(INBOX))
-        self.assertEqual(self.control.curation_items(statuses=(CURATION_DISCARDED,))[0]["memory_ids"],
-                         [item["memory_id"]])
-
-    def test_keeping_an_item_resets_its_clock_and_settings_change_the_periods(self):
         self.create()
         saved = datetime.now(timezone.utc)
         store = SQLiteMemoryStore(self.database)
         try:
-            run_expiry(store, self.control, now=saved + timedelta(days=31))
-            item_id = self.control.curation_items()[0]["item_id"]
-            self.control.keep_items(item_id)
-            self.assertEqual(self.control.curation_items(statuses=(CURATION_KEPT,))[0]["item_id"], item_id)
-            # Kept today: nothing is proposed again until it is unused for another 30 days.
-            self.assertEqual(run_expiry(store, self.control, now=datetime.now(timezone.utc) + timedelta(days=29)
-                                        ).proposed, 0)
-            self.control.set_inbox_setting("inbox_expire_days", 7)
-            self.control.set_inbox_setting("inbox_wait_days", 1)
-            soon = run_expiry(store, self.control, now=datetime.now(timezone.utc) + timedelta(days=8))
-            self.assertEqual(soon.proposed, 1)
-            gone = run_expiry(store, self.control, now=datetime.now(timezone.utc) + timedelta(days=9, minutes=1))
-            self.assertEqual(gone.discarded, 1)
+            for days in (30, 37, 60):
+                result = run_expiry(store, self.control, now=saved + timedelta(days=days, minutes=2))
+                self.assertEqual((result.proposed, result.discarded), (0, 0), days)
+        finally:
+            store.close()
+        self.assertIn("Editor theme", self.titles(INBOX))
+        self.assertEqual(self.control.curation_items(statuses=(CURATION_DISCARDED,)), ())
+
+    def test_keeping_an_item_resets_its_clock_and_settings_change_the_periods(self):
+        # The keep action and the period settings stay until the migration (V3-V5); the periods no longer act.
+        item = self.create()
+        due = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        self.control.propose_discard([item["memory_id"]], due_at=due)
+        item_id = self.control.curation_items()[0]["item_id"]
+        self.control.keep_items(item_id)
+        self.assertEqual(self.control.curation_items(statuses=(CURATION_KEPT,))[0]["item_id"], item_id)
+        self.control.set_inbox_setting("inbox_expire_days", 7)
+        self.control.set_inbox_setting("inbox_wait_days", 1)
+        store = SQLiteMemoryStore(self.database)
+        try:
+            later = run_expiry(store, self.control, now=datetime.now(timezone.utc) + timedelta(days=30))
+            self.assertEqual((later.proposed, later.discarded), (0, 0))
         finally:
             store.close()
         for key, bad in (("inbox_expire_days", 6), ("inbox_expire_days", 366), ("inbox_wait_days", 0),

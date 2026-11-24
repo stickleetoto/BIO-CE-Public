@@ -25,7 +25,7 @@ another memory still names (an Undo gave it back and it was used again) stays un
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 from bio_ce.control_store import (
     CURATION_CLEANUP_PENDING,
@@ -288,20 +288,6 @@ def finish_pending_cleanups(store: SQLiteMemoryStore, control: ControlStore) -> 
     return len(waiting)
 
 
-def _parse(stamp: str | None) -> datetime | None:
-    if not stamp:
-        return None
-    try:
-        value = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
-def _stamp(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
-
-
 @dataclass(frozen=True, slots=True)
 class ExpiryResult:
     proposed: int
@@ -310,46 +296,18 @@ class ExpiryResult:
 
 
 def run_expiry(store: SQLiteMemoryStore, control: ControlStore, *, now: datetime | None = None) -> ExpiryResult:
-    """The daily inbox pass (D7).
+    """The daily inbox pass.
 
-    1. Items unused for ``inbox_expire_days`` (last use, or when they were saved) are proposed for discarding,
-       due after ``inbox_wait_days``. Items already waiting are left alone.
-    2. Proposals the user did not answer by their due time are discarded.
-    3. Discards whose final clean-up was blocked earlier are retried.
+    v0.5 model (owner 2026-11-24, stage V1): **the inbox expiry is off.** Items left in the inbox wait for the
+    one-time migration question, so this pass proposes no discard (D7's 30 days unused) and carries out none that
+    falls due (D7's 7 days to keep), also when an earlier version proposed it. It only retries the clean-up of a
+    discard or a "forget completely" the person already chose, whose final step was held back earlier.
+    ``now`` stays for the callers and tests that pass it.
     """
-    now = now or datetime.now(timezone.utc)
-    settings = control.inbox_settings()
-    usage = control.inbox_usage()
-    items = store.inbox_items()
-    cutoff = now - timedelta(days=settings["inbox_expire_days"])
-    stale = []
-    for memory_id, _project, _namespace, created_at in items:
-        row = usage.get(memory_id, {})
-        last = _parse(row.get("last_used_at")) or _parse(row.get("first_seen")) or _parse(created_at)
-        if last is not None and last <= cutoff:
-            stale.append(memory_id)
-    proposed = 0
-    if stale and control.propose_discard(stale, due_at=_stamp(now + timedelta(days=settings["inbox_wait_days"]))):
-        proposed = len(stale)
-    where = {memory_id: MemoryScope(project, namespace) for memory_id, project, namespace, _ in items}
-    discarded = 0
-    for item in control.curation_items():
-        due = _parse(item.get("due_at"))
-        if due is None or due > now:
-            continue
-        ids = [memory_id for memory_id in item["memory_ids"] if memory_id in where]
-        by_scope: dict[MemoryScope, list[str]] = {}
-        for memory_id in ids:
-            by_scope.setdefault(where[memory_id], []).append(memory_id)
-        if not by_scope:
-            control.set_curation_status(int(item["item_id"]), CURATION_DISCARDED)
-            continue
-        for scope, scoped in by_scope.items():
-            result = discard_inbox_items(store, control, scope, scoped, item_id=int(item["item_id"]))
-            discarded += result.deleted
+    del now  # nothing here depends on the time any more
     finish_pending_cleanups(store, control)
     waiting = bool(control.curation_items(statuses=(CURATION_CLEANUP_PENDING,)))
-    return ExpiryResult(proposed, discarded, waiting)
+    return ExpiryResult(0, 0, waiting)
 
 
 __all__ = ["DISCARD_NOTICE", "kept_to_forget", "ExpiryResult", "run_expiry", "DiscardResult", "discard_inbox_items", "finish_pending_cleanups", "inbox_scope",
