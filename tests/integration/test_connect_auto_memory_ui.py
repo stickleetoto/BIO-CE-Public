@@ -75,7 +75,9 @@ class ConnectSetupUiTests(_ScreenCase):
             self.page.connect_host("claude_desktop")
         points = " ".join(asked.call_args.kwargs["points"])
         self.assertIn("자동 기억이 켜진 채로 시작합니다(바로 저장)", points)
-        self.assertIn("자동 회상을 지원하지 않아", points)
+        # Rule change, v0.5 V1 (owner 2026-11-24): no host is rated in the app; the Claude app's lack of session hooks
+        # is stated only in Diagnose.
+        self.assertNotIn("자동 회상을 지원하지 않아", points)
         self.assertIn("한 단계라도 실패하면 바꾼 것을 모두 되돌립니다", points)
         self.assertEqual(self.connections.calls, [], "nothing changes when the dialog is cancelled")
 
