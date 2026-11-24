@@ -67,10 +67,10 @@ from bio_ce.inbox import (
     run_expiry,
 )
 from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
-from bio_ce.storage.sidecars import LeftoverSidecarsError
+from bio_ce.storage.sidecars import DiskSpaceError, LeftoverSidecarsError
 from bio_ce.storage.sqlite_store import RetractedMemory, SQLiteMemoryStore
 from bio_ce.ui.app import BIOCEDesktop
-from bio_ce.ui.dialogs import ask_privacy_consent, explain_leftover_sidecars
+from bio_ce.ui.dialogs import ask_privacy_consent, explain_disk_space, explain_leftover_sidecars
 from bio_ce.ui.i18n import resolve, set_language
 from bio_ce.ui.theme import Theme, app_icon, apply_window_chrome, enable_windows_dpi_awareness
 
@@ -725,10 +725,19 @@ def run_desktop(argv: list[str] | None = None) -> int:
         root.destroy()
         return 2
 
+    def no_space(exc: DiskSpaceError) -> int:
+        # Owner 2026-11-24 item B: not opened for writing without its record (a full drive); nothing was written.
+        set_language(resolve(None))
+        explain_disk_space(root, exc, theme)
+        root.destroy()
+        return 2
+
     try:
         service = DesktopMemoryService(paths.user_database)
     except LeftoverSidecarsError as exc:
         return refused(exc)
+    except DiskSpaceError as exc:
+        return no_space(exc)
     except Exception:
         messagebox.showerror(
             "BIO CE cannot start",
@@ -742,6 +751,9 @@ def run_desktop(argv: list[str] | None = None) -> int:
     except LeftoverSidecarsError as exc:  # the control file's check, when the app opens it
         service.close()
         return refused(exc)
+    except DiskSpaceError as exc:
+        service.close()
+        return no_space(exc)
     root.deiconify()
     # Design R2 D22-3: the first start with AI tools found offers to connect them all (asked once).
     root.after(600, app.offer_first_setup)

@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """A live database opens only over a -wal that BIO CE wrote for that very file (D-127 fix, owner 2026-11-22).
 
 SQLite applies whatever ``<file>-wal`` lies beside a database when it opens it. Another database's -wal there (a hand
@@ -62,6 +65,25 @@ class LeftoverSidecarsError(RuntimeError):
                          "explains it. First, copy the whole data folder to another place; then either move "
                          f"{name}-wal and {name}-shm out of it (if that -wal was BIO CE's own, its last changes are "
                          f"lost and stay only in the copy) or put back the {name} it belongs to.")
+
+
+class DiskSpaceError(RuntimeError):
+    """A writable connection was not opened because its session record couldn't be written (owner 2026-11-24 item B:
+    without the record, a crash would leave frames the next start can't tell are BIO CE's own). Nothing was written;
+    read-only connections still open. ``disk_full``: the drive is full (otherwise another write error)."""
+
+    def __init__(self, database: str | Path, *, disk_full: bool, reason: str = "") -> None:
+        self.database = Path(database)
+        self.disk_full = disk_full
+        name = self.database.name
+        why = ("there is not enough space on the drive for the record it keeps before writing" if disk_full
+               else f"it could not write in the data folder ({reason or 'write error'})")
+        super().__init__(f"BIO CE did not open {name} for writing: {why}. Nothing was written; reading still works. "
+                         + ("Free some space on the drive, then try again." if disk_full else "Then try again."))
+
+
+def _disk_full(exc: OSError) -> bool:
+    return exc.errno == 28 or getattr(exc, "winerror", None) in (39, 112)  # ENOSPC, HANDLE_DISK_FULL, DISK_FULL
 
 
 @dataclass(frozen=True)
@@ -404,12 +426,15 @@ class Session:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             _write_json(self.path, self._data)
-            if header is None and not has_frames(database):
-                # No frames: the next log may start afresh (new salts), and a crash before its first record must
-                # still find it is its own; the header record restarts with it.
+        except OSError as exc:  # owner 2026-11-24 item B: no writable connection without its record
+            raise DiskSpaceError(database, disk_full=_disk_full(exc), reason=exc.strerror or str(exc)) from exc
+        if header is None and not has_frames(database):
+            # No frames: the next log may start afresh (new salts), and a crash before its first record must still
+            # find it is its own; the header record restarts with it.
+            try:
                 (self.folder / f"{self.name}.wal.json").unlink(missing_ok=True)
-        except OSError:
-            pass
+            except OSError:
+                pass
 
     def opened(self, connection: sqlite3.Connection) -> None:
         """After connecting: give the file its token if it has none, and note the -wal."""
@@ -437,9 +462,10 @@ class Session:
         elif not has_frames(self.database):
             self._record_base(quick=True)  # the file the frames of this session will be written for
 
-    def _record_base(self, *, pending: bool = False, before: dict | None = None, quick: bool = False) -> None:
+    def _record_base(self, *, pending: bool = False, before: dict | None = None, quick: bool = False) -> bool:
         """Write the file's state now (``pending``: a checkpoint is about to change it). Under the lock. ``quick``:
-        a recorded state with the same identity, size and modified time is taken as it is (a stat, no read)."""
+        a recorded state with the same identity, size and modified time is taken as it is (a stat, no read).
+        False when it couldn't be written."""
         target = self.folder / f"{self.name}.base.json"
         try:
             if quick:
@@ -448,18 +474,19 @@ class Session:
                 state = (known or {}).get("state", {})
                 if known and not known.get("pending") and state.get("size") == status.st_size and \
                         state.get("mtime_ns") == status.st_mtime_ns and state.get("identity") == self._data["identity"]:
-                    return
+                    return True
                 with _Lock(self.folder, self.name):
                     if not has_frames(self.database):  # still none: another session didn't start writing meanwhile
                         _write_json(target, {"pending": False, "state": _state(self.database)}, durable=False)
-                return
+                return True
             if pending:
                 _write_json(target, {"pending": True, "since": time.time_ns(), "before": before,
                                      "state": before})
-                return
+                return True
             _write_json(target, {"pending": False, "state": _state(self.database)}, durable=False)
+            return True
         except OSError:
-            pass
+            return False
 
     def checkpoint(self, connection: sqlite3.Connection, mode: str = "PASSIVE", *, wait: bool = True) -> bool:
         """A checkpoint BIO CE records: the state before ("pending"), then the state after. ``wait=False`` doesn't
@@ -470,7 +497,8 @@ class Session:
         try:
             with _Lock(self.folder, self.name):
                 known = _read_json(self.folder / f"{self.name}.base.json") or {}
-                self._record_base(pending=True, before=known.get("state") or _state(self.database))
+                if not self._record_base(pending=True, before=known.get("state") or _state(self.database)):
+                    return False  # item B: no change to the file it couldn't record (a full drive); frames stay
                 previous = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
                 if not wait:
                     connection.execute("PRAGMA busy_timeout = 0")

@@ -1507,6 +1507,15 @@ STRINGS: dict[str, object] = {
     "app.sidecars.leave_result": "결과: 파일은 지금 그대로이고 BIO CE는 열리지 않습니다. 연결된 AI 도구도 이 "
                                  "상태에서는 BIO CE의 기억을 쓰지 못하고 오류를 받습니다.",
     "app.sidecars.folder": "데이터 폴더: {folder}",
+    # Owner 2026-11-24 item B: a writable connection is not opened without its record (a full drive).
+    "app.diskspace.title": "디스크 공간이 부족합니다",
+    "app.diskspace.full": "데이터 폴더가 있는 드라이브에 공간이 없어서 BIO CE가 {name}을(를) 쓰기용으로 열지 "
+                          "않았습니다. BIO CE는 쓰기 전에 짧은 기록을 남기는데 그 기록을 쓸 수 없었습니다. 아무것도 "
+                          "쓰지 않았고 기억은 그대로입니다. 연결된 AI 도구는 기억을 계속 읽을 수 있지만, 저장은 공간이 "
+                          "생길 때까지 멈춥니다.",
+    "app.diskspace.other": "BIO CE가 데이터 폴더에 쓸 수 없어서({reason}) {name}을(를) 쓰기용으로 열지 않았습니다. "
+                           "아무것도 쓰지 않았고 기억은 그대로입니다. 연결된 AI 도구는 기억을 계속 읽을 수 있습니다.",
+    "app.diskspace.next": "드라이브에 공간을 만든 뒤(또는 폴더에 쓸 수 있게 한 뒤) BIO CE를 다시 시작하세요.",
     "app.sidecars.open_folder": "데이터 폴더 열기",
     "app.restore.replace_failed": "데이터베이스를 바꾸지 못했습니다. 지금 기억과 백업 파일은 그대로 있습니다.",
     "app.restore.done": "이제 이 백업이 사용 중인 기억 데이터베이스입니다.",

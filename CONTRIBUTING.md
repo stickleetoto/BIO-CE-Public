@@ -1,3 +1,4 @@
+<!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # Contributing to BIO CE
 
 Thank you for helping. Before you open an issue or a pull request:

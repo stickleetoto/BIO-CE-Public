@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """The owner's license decision (2026-11-22): Apache-2.0, copyright "stickleetoto", the product name "BIO CE".
 
 LICENSE is the Apache License 2.0 text unchanged; NOTICE has two lines; the README says the license grants no right
@@ -7,8 +10,10 @@ every bundled component, and its About card opens LICENSE and NOTICE."""
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tomllib
 import unittest
@@ -81,15 +86,24 @@ class ThirdPartyTableTests(unittest.TestCase):
                 self.assertTrue(rows[0][2])
 
     def test_components_outside_the_lock_have_rows(self):
-        for name in ("CPython", "Tcl/Tk", "Microsoft Visual C++ runtime", "PyInstaller bootloader", "Inno Setup",
-                     "autocommand (inside setuptools)"):
+        # Rule change (owner 2026-11-24 item D): setuptools is left out of the executables, so the components that
+        # came inside it (autocommand, validate-pyproject) are no longer listed as shipped.
+        for name in ("CPython", "Tcl/Tk", "Microsoft Visual C++ runtime", "PyInstaller bootloader", "Inno Setup"):
             with self.subTest(name=name):
                 self.assertIn(name.lower(), self.rows)
+        self.assertNotIn("autocommand (inside setuptools)", self.rows)
 
     def test_the_licenses_that_need_the_owner_are_listed_first(self):
         first = self.text.split("\n## ", 2)[1]
-        for name in ("autocommand", "validate-pyproject", "PyInstaller bootloader"):
+        for name in ("PyInstaller bootloader", "Microsoft Visual C++ runtime"):
             self.assertIn(name, first)
+        for name in ("autocommand", "validate-pyproject"):  # rule change: not shipped since item D
+            self.assertNotIn(f"| {name}", first)
+
+    def test_setuptools_is_listed_as_not_shipped(self):
+        shipped = self.text.split("\n## Build tools, not shipped", 1)[0]
+        self.assertNotIn("| setuptools |", shipped, "not among the bundled packages")
+        self.assertIn("left out of the executables", self.rows["setuptools"][0][2].lower())
 
     def test_the_installed_notices_start_with_the_same_table(self):
         import collect_runtime_notices as notices
@@ -115,6 +129,41 @@ class InstalledFilesTests(unittest.TestCase):
         import verify_release
 
         self.assertEqual(verify_release.LEGAL_FILES, ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"))
+
+    def test_setuptools_is_left_out_of_the_build_and_the_release_check_fails_on_it(self):
+        """Owner 2026-11-24 item D: nothing BIO CE runs imports setuptools; it carried LGPL-3.0 and MPL-2.0 files."""
+        import collect_runtime_notices
+        import verify_release
+
+        build = (PACKAGING / "build_windows.ps1").read_text(encoding="utf-8")
+        for module in ("setuptools", "pkg_resources", "_distutils_hack", "distutils"):
+            with self.subTest(module=module):
+                self.assertIn(f"'--exclude-module', '{module}'", build)
+                self.assertIn(module, verify_release.NOT_BUNDLED)
+        self.assertTrue(set(verify_release.COPYLEFT_MODULES) <= set(verify_release.NOT_BUNDLED))
+        self.assertEqual(collect_runtime_notices.NOT_BUNDLED, {"setuptools"})
+        summary = "\n".join(collect_runtime_notices.summary_lines(REPOSITORY / "requirements-mcp.lock.txt"))
+        self.assertRegex(summary, r"(?m)^setuptools\s+\S+\s+.*not in the executables")
+
+    def test_nothing_bio_ce_runs_imports_setuptools(self):
+        """Every bio_ce module imports, and a store, a backup and an MCP session work, with setuptools,
+        pkg_resources and distutils unimportable (as in the executables now)."""
+        script = (
+            "import sys\n"
+            "for name in ('setuptools', 'pkg_resources', 'distutils', '_distutils_hack'): sys.modules[name] = None\n"
+            "import importlib, pkgutil, bio_ce\n"
+            "bad = []\n"
+            "for m in pkgutil.walk_packages(bio_ce.__path__, 'bio_ce.'):\n"
+            "    try: importlib.import_module(m.name)\n"
+            "    except ImportError as exc: bad.append(f'{m.name}: {exc}')\n"
+            "print('BAD', bad)\n"
+            "import cryptography.hazmat.bindings._rust, mcp.server, uvicorn, pydantic_core\n"
+            "print('OK')\n")
+        completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=180,
+                                   env=dict(os.environ, PYTHONPATH=str(REPOSITORY / "src")))
+        self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
+        self.assertIn("BAD []", completed.stdout)
+        self.assertIn("OK", completed.stdout)
 
 
 if __name__ == "__main__":

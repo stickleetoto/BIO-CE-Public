@@ -1,3 +1,4 @@
+<!-- Copyright 2026 stickleetoto | Apache-2.0 for BIO CE annotations; each component keeps its own license -->
 # Third-party notices
 
 BIO CE is licensed under Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). The installer also carries the
@@ -7,7 +8,10 @@ same table, built from the installed packages at build time. More detail (source
 texts): [Third-party license inventory](docs/THIRD_PARTY_LICENSES.md).
 
 Checked 2026-11-22 against `requirements-mcp.lock.txt`, `requirements-build.lock.txt`, the installed package
-metadata, and the file list of the 0.4.5-dev9 build (release qualification run 44973624070).
+metadata, and the file list of the 0.4.5-dev9 build (release qualification run 44973624070). Since 2026-11-24
+(owner's decision) **setuptools is left out of the executables**: it carried LGPL-3.0 (`autocommand`) and MPL-2.0
+(validate-pyproject) files, and nothing BIO CE runs imports it. The release check fails if it, or any of those
+files, is found in a build.
 
 ## Licenses that are not permissive, listed first
 
@@ -15,8 +19,6 @@ None of these was changed. Whether they fit how BIO CE is distributed is the own
 
 | Component | Version | License | Where it is | What it means |
 |---|---|---|---|---|
-| autocommand (inside setuptools) | 2.2.2 | LGPL-3.0 | vendored in `setuptools/_vendor`; setuptools is bundled because the build pulls it in, BIO CE never imports it | Weak copyleft. Only two command-line scripts of `jaraco.text` import it, and their file names (`show-newlines.py`, `strip-prefix.py`) can't be imported, so it is probably not in the executables. The build's module list does not record this yet: not confirmed |
-| validate-pyproject (generated code and schemas inside setuptools) | as vendored in setuptools 84.0.0 | MPL-2.0 | `setuptools/config/_validate_pyproject`; the `*.schema.json` files are not in the build's file list | File-level weak copyleft: those files stay under MPL-2.0 and their source must stay available. They are unchanged upstream files |
 | PyInstaller bootloader | 6.22.3 | GPL-2.0-or-later WITH Bootloader-exception | embedded in `BIO-CE.exe` and `MCP\BIO-CE-MCP.exe` | The exception allows distributing the combined executables under any terms. PyInstaller's run-time hooks, also embedded, are Apache-2.0 |
 | Microsoft Visual C++ runtime | from CPython 3.12.10 | Microsoft Distributable Code terms (proprietary, redistributable) | `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` | May be redistributed with the app; not open source |
 
@@ -51,7 +53,6 @@ From `requirements-mcp.lock.txt`. The license is the one the installed package d
 | rpds-py | 2026.9.1 | MIT |
 | sse-starlette | 3.5.0 | BSD-3-Clause |
 | starlette | 1.9.0 | BSD-3-Clause |
-| setuptools | 84.0.0 | MIT (vendored packages below) |
 | truststore | 0.10.5 | MIT |
 | typing-extensions | 4.16.0 | PSF-2.0 |
 | typing-inspection | 0.4.4 | MIT |
@@ -59,23 +60,6 @@ From `requirements-mcp.lock.txt`. The license is the one the installed package d
 
 `pydantic-core`, `rpds-py`, and `cryptography` are Rust extensions that link crates statically; those crates'
 licenses are represented only by the packages' own license files.
-
-### Vendored inside setuptools 84.0.0
-
-| Package | Version | License |
-|---|---|---|
-| autocommand (inside setuptools) | 2.2.2 | LGPL-3.0 (see the first table) |
-| backports.tarfile | 1.2.0 | MIT |
-| importlib_metadata | 8.7.1 | Apache-2.0 |
-| jaraco.context | 6.1.0 | MIT |
-| jaraco.functools | 4.4.0 | MIT |
-| jaraco.text | 4.0.0 | MIT |
-| more-itertools | 10.8.0 | MIT |
-| packaging | 26.0 | Apache-2.0 OR BSD-2-Clause |
-| platformdirs | 4.4.0 | MIT |
-| tomli | 2.4.0 | MIT |
-| wheel | 0.46.3 | MIT |
-| zipp | 3.23.0 | MIT |
 
 ## Runtime and installer components
 
@@ -97,10 +81,12 @@ The library versions inside CPython were read from the developer PC's CPython 3.
 
 ## Build tools, not shipped
 
-From `requirements-build.lock.txt`; they build the executables and are not copied into the app.
+From `requirements-build.lock.txt`, and setuptools from `requirements-mcp.lock.txt` (the package's build backend);
+they build the executables and are not copied into the app.
 
 | Package | Version | License |
 |---|---|---|
+| setuptools | 84.0.0 | MIT; vendors autocommand 2.2.2 (LGPL-3.0) and validate-pyproject code (MPL-2.0). Left out of the executables since 2026-11-24 |
 | altgraph | 0.17.5 | MIT |
 | packaging | 25.0 | Apache-2.0 OR BSD-2-Clause |
 | pefile | 2024.8.26 | MIT |

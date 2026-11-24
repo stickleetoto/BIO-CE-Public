@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """The screen for a refused data file (D-127; owner 2026-11-24 item 1), in Korean and English."""
 
 from __future__ import annotations

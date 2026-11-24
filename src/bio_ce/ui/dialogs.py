@@ -765,6 +765,30 @@ class LeftoverSidecarsDialog(Dialog):
         return self
 
 
+def disk_space_text(error) -> tuple[str, str]:
+    """(title, text) for a writable open refused on a full drive (owner 2026-11-24 item B)."""
+    values = {"name": error.database.name, "reason": str(getattr(error, "__cause__", "") or "")[:80]}
+    body = t("app.diskspace.full" if error.disk_full else "app.diskspace.other", **values)
+    return t("app.diskspace.title"), "\n\n".join(
+        (body, t("app.sidecars.folder", folder=str(error.database.parent)), t("app.diskspace.next")))
+
+
+def explain_disk_space(parent: tk.Misc, error, theme: Theme | None = None) -> None:
+    """The app's screen when its data file can't be opened for writing (a full drive); it waits until closed."""
+    title, text = disk_space_text(error)
+    theme = theme or Theme(parent.winfo_toplevel())
+    dialog = Dialog(parent, theme, title)
+    if not dialog.parent_window.winfo_viewable():
+        dialog.transient("")
+    c = theme.colors
+    tk.Label(dialog.content, text=title, font=theme.font("title"), background=c.surface, foreground=c.text,
+             anchor="w").pack(fill="x", pady=(0, theme.px(SPACE_M)))
+    tk.Frame(dialog.content, width=theme.px(560), height=0, background=c.surface).pack()
+    WrapLabel(dialog.content, text, font=theme.font("body"), max_width=theme.px(560), foreground=c.text).pack(fill="x")
+    close = dialog.add_button(t("common.close"), dialog.cancel, variant="primary")
+    dialog.present(focus=close)
+
+
 def explain_leftover_sidecars(parent: tk.Misc, error, theme: Theme | None = None) -> None:
     """Show the screen for a refused data file and wait until it is closed (D-127)."""
     LeftoverSidecarsDialog(parent, theme or Theme(parent.winfo_toplevel()), error).show()

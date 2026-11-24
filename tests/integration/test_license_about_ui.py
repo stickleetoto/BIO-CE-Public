@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """The About card opens LICENSE and NOTICE (owner's license decision, 2026-11-22), in Korean and English."""
 
 from __future__ import annotations

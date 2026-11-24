@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """D-127 fix (owner 2026-11-22): a -wal that BIO CE did not write for this database file is never laid over it.
 
 Before the fix (and in v0.4.4-rc4), another database's -wal beside an idle memories.sqlite3 was applied by any open:

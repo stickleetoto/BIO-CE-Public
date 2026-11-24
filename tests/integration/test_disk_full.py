@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """A full drive (owner 2026-11-24 item 6 ③): save, revise, import, backup, capture, and the D-127 checkpoint path.
 
 The invariants: the action fails with a clear error; the memories and their revision history are as they were; once
@@ -181,10 +184,12 @@ class CaptureTests(_Fixture):
             {"version": 1, "at": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "backfill_days": 30}))
         before = history(self.database)
         with full_drive(self.folder, self.service._store._connection, control._connection):
+            from bio_ce.storage.sidecars import DiskSpaceError
+
             try:
                 run_pass(self.database, {"claude-code": fixture.claude_dir}, ["claude-code"])
-            except (sqlite3.OperationalError, OSError):
-                pass  # a clear error is fine; what matters is below
+            except (sqlite3.OperationalError, OSError, DiskSpaceError):
+                pass  # a clear error is fine (since item B, the disk-space one); what matters is below
         self.assertEqual(history(self.database), before)
         run_pass(self.database, {"claude-code": fixture.claude_dir}, ["claude-code"])
         with closing(sqlite3.connect(control.path)) as raw:
@@ -201,8 +206,13 @@ from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from tests.integration.test_disk_full import full_drive
 database = Path(sys.argv[2])
-with full_drive(database.parent):  # the session record can't be written; the -wal it already has takes the frames
-    store = SQLiteMemoryStore(database)
+with full_drive(database.parent):  # the session record can't be written; the -wal it already has has room
+    try:
+        store = SQLiteMemoryStore(database)
+    except Exception as exc:  # the fix: refused before connecting
+        print(type(exc).__name__, exc)
+        sys.stdout.flush()
+        os._exit(7)
     store.add(MemoryScope('bio-ce-personal', 'default'), title='On a full drive', content='Small enough to fit.',
               source=SourceProvenance('user-entered', 't'))
     os._exit(9)
@@ -219,12 +229,11 @@ class CheckpointPathTests(_Fixture):
         self.addCleanup(self.service.close)
         self.assertEqual(sorted(m.title for m in self.service.list(limit=10)), before_titles)
 
-    @unittest.expectedFailure  # owner 2026-11-24 item 6: found here, not fixed (report top)
     def test_a_crash_after_the_session_record_could_not_be_written_still_opens_once_there_is_room(self):
-        """When the drive is full, the session record (written before connecting) fails, but SQLite still writes
-        frames into the -wal file it already has (the space is there). After a crash, once there is room again, the
-        -wal has no BIO CE session record, so the next start refuses it: its own memories wait behind the refusal
-        screen. Expected failure until the owner decides."""
+        """Found 2026-11-24 (an expected failure until the owner approved the fix, item B): on a full drive the session
+        record failed, SQLite still wrote frames into the -wal it had, and after a crash the next start refused that
+        -wal as not BIO CE's own. Now a writable connection whose record can't be written is not opened at all
+        (a disk-space error), so no frame is written without its record."""
         self.service.add(title="Grow the -wal", content=BIG, source_ref="t")  # a -wal with room in it
         self.service._store._connection.execute("PRAGMA wal_checkpoint(PASSIVE)")
         reader = sqlite3.connect(f"file:{self.database.as_posix()}?mode=ro", uri=True)
@@ -232,12 +241,105 @@ class CheckpointPathTests(_Fixture):
         reader.execute("SELECT COUNT(*) FROM memories").fetchone()
         self.service.close()  # the reader keeps the -wal there
         reader.close()
+        before = history(self.database)
         completed = subprocess.run([sys.executable, "-c", KILLED_ON_A_FULL_DRIVE, str(SRC), str(self.database),
                                     str(SRC.parent)], capture_output=True, text=True, timeout=60)
-        self.assertEqual(completed.returncode, 9, completed.stderr)
+        self.assertEqual(completed.returncode, 7, completed.stdout + completed.stderr)  # refused, nothing written
+        self.assertIn("not enough space", completed.stdout)
         self.service = DesktopMemoryService(self.database)
         self.addCleanup(self.service.close)
-        self.assertIn("On a full drive", [m.title for m in self.service.list(limit=10)])
+        self.assertEqual(history(self.database), before)
+        self.assertIn("Grow the -wal", [m.title for m in self.service.list(limit=10)])
+
+
+class FullDriveOpenTests(_Fixture):
+    """Owner 2026-11-24 item B: no writable connection without its session record; reading goes on."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.service.close()
+
+    def test_a_writable_open_is_refused_with_a_disk_space_error_and_reads_go_on(self):
+        from bio_ce.storage.sidecars import DiskSpaceError
+
+        before = history(self.database)
+        with full_drive(self.folder):
+            opens = {"memory store": lambda: SQLiteMemoryStore(self.database),
+                     "app service": lambda: DesktopMemoryService(self.database),
+                     "control file": lambda: ControlStore(control_database_for(self.database))}
+            for name, open_it in opens.items():  # a string label: parallel runs send subtest labels between workers
+                with self.subTest(opened=name), self.assertRaises(DiskSpaceError) as caught:
+                    open_it()
+                self.assertTrue(caught.exception.disk_full)
+                self.assertIn("not enough space", str(caught.exception))
+            reader = SQLiteMemoryStore(self.database, read_only=True)
+            self.assertEqual([r.title for r in reader.list_current(SCOPE, limit=5)], ["Kept"])
+            reader.close()
+        self.assertEqual(history(self.database), before)
+        self.service = DesktopMemoryService(self.database)  # room again
+        self.addCleanup(self.service.close)
+        self.service.add(title="After", content="Written once there was room.", source_ref="t")
+
+    def test_ai_tools_read_and_get_a_disk_space_error_for_a_write(self):
+        import asyncio
+        import json
+        from mcp import Client
+        from bio_ce.control_store import MODE_AUTO_MEMORY
+        from bio_ce.mcp_server import create_mcp_server
+
+        with closing(ControlStore(control_database_for(self.database))) as control:
+            grant, token = control.create_grant("codex")
+            control.set_mode(grant.connection_id, MODE_AUTO_MEMORY)
+
+        async def steps():
+            server, close = create_mcp_server(self.database, connection_id=grant.connection_id, token=token)
+            try:
+                async with Client(server) as client:
+                    found = await client.call_tool("bio_memory_search", {"query": "memory"})
+                    made = await client.call_tool("bio_memory_create", {
+                        "title": "New", "content": "The user likes tea.", "category": "preference",
+                        "confidence": "high", "evidence": "user_stated"})
+                    return found, made
+            finally:
+                close()
+        with full_drive(self.folder):
+            found, made = asyncio.run(steps())
+        self.assertFalse(found.is_error)
+        self.assertIn("Kept", json.dumps([getattr(c, "text", "") for c in found.content]))
+        self.assertTrue(made.is_error)
+        self.assertIn("not enough space", " ".join(getattr(c, "text", "") for c in made.content))
+
+    def test_a_hook_recalls_on_a_full_drive_and_exits_0(self):
+        import json
+        from io import StringIO
+        from bio_ce.control_store import MODE_AUTO_MEMORY
+        from bio_ce.host_hooks import SESSION_START, HookRequest, run_hook
+
+        with closing(ControlStore(control_database_for(self.database))) as control:
+            grant, token = control.create_grant("claude")
+            control.set_mode(grant.connection_id, MODE_AUTO_MEMORY)
+        out = StringIO()
+        with full_drive(self.folder):
+            code = run_hook(HookRequest(SESSION_START, "claude", self.database, grant.connection_id, token),
+                            StringIO(json.dumps({"session_id": "s1", "cwd": str(self.root)})), out)
+        self.assertEqual(code, 0)
+        self.assertIn("Kept", out.getvalue())
+
+    def test_the_app_says_the_drive_is_full_in_both_languages(self):
+        from bio_ce.storage.sidecars import DiskSpaceError
+        from bio_ce.ui.dialogs import disk_space_text
+        from bio_ce.ui.i18n import language, set_language
+
+        before = language()
+        try:
+            for code, word in (("ko", "공간"), ("en", "space")):
+                set_language(code)
+                title, text = disk_space_text(DiskSpaceError(self.database, disk_full=True))
+                self.assertTrue(title)
+                self.assertIn(word, text)
+                self.assertIn(str(self.database.parent), text)
+        finally:
+            set_language(before)
 
 
 if __name__ == "__main__":

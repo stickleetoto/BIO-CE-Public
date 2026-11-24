@@ -135,7 +135,7 @@ class _Connections:
         with self._lock:
             if self.managed and self._control is None:
                 try:
-                    self._control = ControlStore(control_database_for(self.database))
+                    self._control = _open_control(control_database_for(self.database))
                 except sidecars.LeftoverSidecarsError as exc:
                     raise ToolError(str(exc)) from None
             return self._control
@@ -154,6 +154,15 @@ class _Connections:
             if self._control is not None:
                 self._control.close()
                 self._control = None
+
+
+def _open_control(path: Path) -> ControlStore:
+    """The control file for this server. On a full drive (owner 2026-11-24 item B) it is opened read-only: the
+    connection is still checked and memories still read; what would write to it answers with an error."""
+    try:
+        return ControlStore(path)
+    except sidecars.DiskSpaceError:
+        return ControlStore(path, read_only=True)
 
 
 def _checkpoint(path: Path) -> None:
@@ -254,7 +263,7 @@ def create_mcp_server(
     database_path = database_path.resolve()
     control: ControlStore | None = None
     if connection_id is not None:
-        control = ControlStore(control_database_for(database_path))
+        control = _open_control(control_database_for(database_path))
         try:
             grant = control.authenticate(connection_id, token or "")
             if (project is not None and project != grant.project) or (
@@ -433,6 +442,8 @@ def create_mcp_server(
             raise ToolError("Memory is unavailable in the requested scope.") from None
         except ValidationError as exc:
             raise ToolError(f"The request is invalid: {exc}") from None
+        except (sidecars.DiskSpaceError, sidecars.LeftoverSidecarsError) as exc:  # D-127 / item B: says why
+            raise ToolError(str(exc)) from None
         except (sqlite3.Error, ControlStoreError):
             _logger.error("%s storage error", name)
             raise ToolError("Memory storage is unavailable; nothing was changed.") from None

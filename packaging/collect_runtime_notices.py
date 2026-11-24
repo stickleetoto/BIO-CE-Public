@@ -22,6 +22,11 @@ CPYTHON_INCORPORATED_SHA256 = "341832873fd316a37927e79385093fbbfd40a467428480835
 CPYTHON_INCORPORATED_SOURCE = "https://github.com/python/cpython/blob/v3.12.10/Doc/license.rst"
 
 
+# Owner 2026-11-24 item D: in requirements-mcp.lock.txt (the build backend) but left out of the executables
+# (build_windows.ps1 --exclude-module); its license text stays below, marked so.
+NOT_BUNDLED = {"setuptools"}
+
+
 def _locked_names(lock_path: Path) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
@@ -74,7 +79,10 @@ def summary_lines(lock_path: Path, *, inno_version: str = "6") -> list[str]:
             distribution = metadata.distribution(name)
         except metadata.PackageNotFoundError:
             continue  # collect() reports it as missing
-        rows.append((name, distribution.version, _declared_license(distribution)))
+        license_name = _declared_license(distribution)
+        if name.lower() in NOT_BUNDLED:
+            license_name += " (pinned for the build only; not in the executables)"
+        rows.append((name, distribution.version, license_name))
     runtime = sys.version.split()[0]
     try:
         bootloader = metadata.distribution("pyinstaller").version

@@ -116,7 +116,11 @@ $common = @(
     '--collect-all', 'mcp.client', '--collect-all', 'mcp.server',
     '--collect-all', 'mcp.shared', '--collect-all', 'mcp.types',
     '--collect-all', 'mcp_types', '--collect-all', 'pydantic', '--noupx',
-    '--icon', $icon, '--specpath', (Join-Path $BuildRoot 'specs')
+    '--icon', $icon, '--specpath', (Join-Path $BuildRoot 'specs'),
+    # Owner 2026-11-24 item D: setuptools is not in the executables. Nothing BIO CE runs imports it (cffi's build
+    # helpers and pywin32's demos do, and neither runs); it carried LGPL-3.0 and MPL-2.0 files (THIRD_PARTY_NOTICES.md).
+    '--exclude-module', 'setuptools', '--exclude-module', 'pkg_resources',
+    '--exclude-module', '_distutils_hack', '--exclude-module', 'distutils'
 )
 if (-not $PackageOnly) {
     & $Python -m PyInstaller @common '--windowed' '--name' 'BIO-CE' '--version-file' (Join-Path $assets 'gui-version.txt') '--distpath' $guiDist '--workpath' $guiWork (Join-Path $repo 'src\bio_ce\gui_entry.py')

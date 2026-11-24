@@ -1592,6 +1592,17 @@ STRINGS: dict[str, object] = {
     "app.sidecars.leave_result": "Result: the files stay as they are and BIO CE doesn't open. Connected AI tools "
                                  "can't use your BIO CE memories meanwhile; they get an error.",
     "app.sidecars.folder": "Data folder: {folder}",
+    # Owner 2026-11-24 item B: a writable connection is not opened without its record (a full drive).
+    "app.diskspace.title": "Not enough disk space",
+    "app.diskspace.full": "There isn't enough space on the drive with the data folder, so BIO CE did not open {name} "
+                          "for writing: it keeps a short record before it writes, and that record couldn't be written. "
+                          "Nothing was "
+                          "written and your memories are as they were. Connected AI tools can still read them; "
+                          "saving waits until there is room.",
+    "app.diskspace.other": "BIO CE couldn't write in the data folder ({reason}), so it did not open {name} for "
+                           "writing. Nothing was written and your memories are as they were. Connected AI tools "
+                           "can still read them.",
+    "app.diskspace.next": "Make some room on the drive (or let BIO CE write in the folder), then start BIO CE again.",
     "app.sidecars.open_folder": "Open data folder",
     "app.restore.replace_failed": "BIO CE couldn't replace the database. Your current memories and the backup file were kept.",
     "app.restore.done": "The backup is now your active memory database.",

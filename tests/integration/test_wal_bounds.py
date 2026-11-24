@@ -1,3 +1,6 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
 """BIO CE checkpoints its own -wal (D-127 follow-up: ``wal_autocheckpoint`` 0). Owner 2026-11-24: is that safe?
 
 - a long write session keeps the -wal bounded, and each checkpoint's numbers (bytes before and after, frames folded,

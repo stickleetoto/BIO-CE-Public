@@ -49,6 +49,8 @@ LEGAL_FILES = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES")
 # Bundled code under a weak-copyleft license (THIRD_PARTY_NOTICES.md, first table): recorded, not failed, so the
 # report says whether the executables contain it.
 COPYLEFT_MODULES = ("autocommand", "setuptools._vendor.autocommand", "setuptools.config._validate_pyproject")
+# Owner 2026-11-24 item D: setuptools is left out of the executables; any of these inside fails the check.
+NOT_BUNDLED = ("setuptools", "pkg_resources", "_distutils_hack", "distutils", *COPYLEFT_MODULES)
 TEXT_SUFFIXES = {".py", ".txt", ".md", ".json", ".toml", ".cfg", ".ini", ".tcl", ".tm", ".html", ".xml", ""}
 
 
@@ -174,6 +176,12 @@ def verify(repo: Path, build: Path, dist: Path, private: set[str] | None) -> dic
               absolute_paths=absolute[:5], leaks=sorted(code_leaks),
               copyleft_modules=sorted(n for n in pyz.toc if any(n == m or n.startswith(m + ".")
                                                                for m in COPYLEFT_MODULES)))
+        unwanted = sorted(n for n in pyz.toc if any(n == m or n.startswith(m + ".") for m in NOT_BUNDLED))
+        check(f"{exe.name} without setuptools", not unwanted, found=unwanted[:10], count=len(unwanted))
+
+    left_in = sorted(p.relative_to(payload).as_posix() for p in payload.rglob("*")
+                     if p.is_file() and any(part in NOT_BUNDLED for part in p.relative_to(payload).parts))
+    check("payload without setuptools files", not left_in, found=left_in[:10], count=len(left_in))
 
     absent = [name for name in LEGAL_FILES if not (payload / name).is_file()]
     check("license files beside the app", not absent, missing=absent)

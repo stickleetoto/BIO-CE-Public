@@ -66,6 +66,11 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
 
 ## Changed
 
+- **setuptools is no longer in the installed programs.** Nothing BIO CE runs uses it, and it carried files under
+  LGPL-3.0 and MPL-2.0; the release check now fails if it comes back. It stays the package's build backend.
+- **On a full drive BIO CE doesn't open its files for writing** (it couldn't record the connection first): the app
+  says the disk is full, an AI tool's save gets an error, recall goes on. Reading works throughout; once there is
+  room, saving works again.
 - The memory screen opens faster with many memories (a list index; the database keeps its version).
 - Search finds more Korean words in their other forms (stems), and Korean text written in decomposed form.
 - Imported text: line breaks and tabs are kept; other control characters become blanks, and the preview says how many.
