@@ -1062,6 +1062,15 @@ class ControlStore:
         with self._write():
             self._connection.execute("DELETE FROM space_aliases WHERE space_id = ? AND alias = ?", (space_id, alias))
 
+    def spaces_created_since(self, connection_id: str, since: timedelta) -> int:
+        """Spaces this connection created in the window (v0.5 V2, M4: at most 5 a day)."""
+        cutoff = (datetime.now(timezone.utc) - since).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) FROM audit_log WHERE connection_id = ? AND action = 'space-create' "
+                "AND outcome = 'created' AND recorded_at >= ?", (connection_id, cutoff)).fetchone()
+        return int(row[0])
+
     def space_aliases(self) -> dict[str, list[str]]:
         """space_id -> its aliases (empty when the file predates v0.5)."""
         try:

@@ -23,6 +23,7 @@ the bound scope exactly. A scope string never grants access by itself.
 
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 import os
 import sys
@@ -64,7 +65,9 @@ from bio_ce.spaces import (
     RESOLVED_FALLBACK,
     Resolution,
     Space,
+    close_spaces,
     is_personal_request,
+    normalize_space_name,
     resolve_space,
 )
 from bio_ce import space_list
@@ -105,7 +108,9 @@ TOOL_NAMES = (
     "bio_memory_pending",  # LLM-only stage 1 (owner 2026-11-22)
     "bio_memory_resolve_flag",
     "bio_space_list",  # v0.5 V2 (owner 2026-11-24): the spaces with description, kind and count
+    "bio_space_create",  # v0.5 V2: a project space, refused only for the same normalized name, 5 a day
 )
+SPACE_CREATE_DAILY = 5  # M4 (owner 2026-11-24): new spaces per connection per day
 _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
 
@@ -677,6 +682,64 @@ def create_mcp_server(
         return guarded_write("bio_memory_retract", lambda writer: writer.request_retract(
             memory_id=memory_id, expected_revision_id=expected_revision_id, reason=reason,
         ), space=space, project=project, namespace=namespace)
+
+    @server.tool()
+    def bio_space_create(
+        name: Annotated[str, Field(max_length=80, description="The new space's name")],
+        description: Annotated[str, Field(max_length=200, description=(
+            "One line: what belongs in this space"))],
+        project: OptionalProject = None,
+        namespace: OptionalNamespace = None,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        """Create a project space when no space in bio_space_list fits what the user wants saved (Auto memory only).
+
+        It is always a project space (recalled when it applies); only the user makes a space recalled in every
+        conversation, in the app. Refused when a space already has this name or alias (ignoring case, spaces,
+        hyphens and underscores): use that space. A close name is created and reported in similar_spaces. At most
+        5 new spaces per connection per day.
+        """
+        _require_exact_scope(scope, project, namespace)
+
+        def create_it(writer: AutoMemoryWriter) -> dict[str, Any]:
+            host = writer._authorize_write()
+            control_store = writer.control
+            wanted = " ".join(str(name or "").split())
+            key = normalize_space_name(wanted)
+            spaces = control_store.spaces()
+            aliases = control_store.space_aliases()
+            same = next((item for item in spaces
+                         if normalize_space_name(item.display_name) == key
+                         or key in {normalize_space_name(alias) for alias in aliases.get(item.space_id, ())}),
+                        PERSONAL_SPACE if is_personal_request(wanted) else None)
+
+            def refused(code: str, message: str, next_step: str, **extra: Any) -> dict[str, Any]:
+                control_store.record(host=host, connection_id=connection_id, action="space-create",
+                                     outcome="rejected", detail={"code": code})
+                return {"status": "rejected", "code": code, "reasons": [message], "next_step": next_step, **extra}
+
+            if same is not None:
+                return refused("space_exists", f"A space called {same.display_name!r} already exists.",
+                               f"Use it: pass space={same.display_name!r}.",
+                               space={"id": same.space_id, "name": same.display_name, "kind": same.recall_kind})
+            if control_store.spaces_created_since(connection_id, timedelta(days=1)) >= SPACE_CREATE_DAILY:
+                return refused("daily_limit", f"This connection created {SPACE_CREATE_DAILY} spaces in the last day.",
+                               "Use an existing space (bio_space_list) or General; the user can add spaces in "
+                               "BIO CE (Settings → Spaces).")
+            made = control_store.create_space(wanted)
+            if str(description or "").strip():
+                control_store.set_space_description(made.space_id, description)
+            control_store.record(host=host, connection_id=connection_id, action="space-create", outcome="created",
+                                 detail={"space_id": made.space_id})
+            close = [item for item in close_spaces(spaces, wanted, aliases)]
+            result: dict[str, Any] = {"status": "created",
+                                      "space": {"id": made.space_id, "name": made.display_name, "kind": "project"}}
+            if close:
+                result["similar_spaces"] = close
+                result["note"] = ("Spaces with close names exist; save into this one only when it really is a "
+                                  "different subject.")
+            return result
+        return guarded_write("bio_space_create", create_it, space=None, project=None, namespace=None, ctx=ctx)
 
     def _further_spaces(first: Space) -> list[Space]:
         """After ``first``: the "always" spaces, then the other project spaces, that this connection may read;

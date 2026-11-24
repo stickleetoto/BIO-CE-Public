@@ -68,7 +68,7 @@ class ContractSnapshotTests(unittest.TestCase):
                                       "bio_memory_create", "bio_memory_update", "bio_memory_retract",
                                       "bio_memory_pending", "bio_memory_resolve_flag",
                                       # v0.5 V2 (owner 2026-11-24, a contract change): the space list
-                                      "bio_space_list"))
+                                      "bio_space_list", "bio_space_create"))
 
     def test_read_and_history_fields_are_pinned(self):
         payload = _revision_dict(self.revision)
