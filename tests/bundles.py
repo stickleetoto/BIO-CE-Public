@@ -65,6 +65,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_foreign_sidecars.py": None,
     # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
     "tests/integration/test_disk_full.py": None,
+    # BIO CE checkpoints itself (owner 2026-11-24): the -wal stays bounded; rc4 and other programs on the same file
+    "tests/integration/test_wal_bounds.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     "tests/integration/test_stabilization_paths_and_reviews.py": ("backup_and_restore",),

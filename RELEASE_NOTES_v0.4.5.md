@@ -59,6 +59,8 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
   carries `NOTICE`, and **Settings → About BIO CE** opens it beside the license. The third-party notices start with
   a table of every bundled component, its version and license (also `THIRD_PARTY_NOTICES.md` in the source).
   The license does not grant permission to use the "BIO CE" name or logo.
+- **The write-ahead log's size is recorded** after each checkpoint BIO CE makes (bytes before and after, frames
+  folded in, whether a reader held it back; numbers only) in `runtime/diagnostics/wal.jsonl` in the data folder.
 - **Database errors are recorded** (error code, the database files' sizes and times; no memory text) in
   `runtime/diagnostics` in the data folder, to tell later what went wrong.
 

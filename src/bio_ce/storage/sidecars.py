@@ -149,6 +149,31 @@ if sys.platform == "win32":
         _kernel32.CloseHandle(handle)
         return False
 
+    class _OVERLAPPED(ctypes.Structure):
+        _fields_ = [("Internal", ctypes.c_void_p), ("InternalHigh", ctypes.c_void_p), ("Offset", wintypes.DWORD),
+                    ("OffsetHigh", wintypes.DWORD), ("hEvent", wintypes.HANDLE)]
+
+    _kernel32.LockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                                     wintypes.DWORD, ctypes.POINTER(_OVERLAPPED))
+    _kernel32.UnlockFileEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+                                       ctypes.POINTER(_OVERLAPPED))
+    _SHM_DMS = 128  # SQLite's Windows wal-index: every open connection holds a shared lock on this byte
+
+    def sqlite_connection_open(database: str | Path) -> bool:
+        """A live SQLite connection (any program's) has this database open in WAL mode: it holds SQLite's own lock
+        in the -shm. A scanner or a sync program that merely holds a file open never takes it."""
+        handle = _kernel32.CreateFileW(f"{database}-shm", 0xC0000000, 7, None, 3, 0x80, None)
+        if handle == _INVALID:
+            return False  # no -shm (or not openable): no connection is using it
+        try:
+            overlapped = _OVERLAPPED(Offset=_SHM_DMS)
+            if _kernel32.LockFileEx(handle, 3, 0, 1, 0, ctypes.byref(overlapped)):  # exclusive, don't wait
+                _kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
+                return False
+            return ctypes.get_last_error() == 33  # ERROR_LOCK_VIOLATION: a connection holds it
+        finally:
+            _kernel32.CloseHandle(handle)
+
     def _started(handle) -> int:
         times = [wintypes.FILETIME() for _ in range(4)]
         if not _kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
@@ -168,6 +193,9 @@ if sys.platform == "win32":
     _THIS_STARTED = _started(_kernel32.GetCurrentProcess())
 else:  # BIO CE runs on Windows; elsewhere (tests on other systems) a held -wal can't be told apart
     def wal_in_use(database: str | Path) -> bool:
+        return False
+
+    def sqlite_connection_open(database: str | Path) -> bool:
         return False
 
     def _process_started(pid: int) -> int | None:
@@ -280,9 +308,10 @@ def check(database: str | Path, *, writable: bool) -> "Session | None":
     header = None
     if path.is_file() and has_frames(path):
         header = wal_header(path)
-        # Owner 2026-11-24: "a BIO CE process is writing it" is a live session record (its process still runs),
-        # never the file being in use: an antivirus scanner or a sync program holds files open too.
-        if header is not None and not _live_writer(path):
+        # Owner 2026-11-24: a live log is a running BIO CE session (its process still runs) or a live SQLite
+        # connection (SQLite's own lock in the -shm: another program that has the file open, such as a database
+        # browser); never the file merely being in use: an antivirus scanner or a sync program holds files open too.
+        if header is not None and not _live_writer(path) and not sqlite_connection_open(path):
             _verdict(path, header)
     return Session(path, header) if writable else None
 
@@ -324,7 +353,9 @@ def _verdict(path: Path, header: WalHeader) -> None:
 # left, the file is that state, or a checkpoint was cut off (pending: the file may be either).
 _AFTER_CHECKPOINT = None  # tests: called between a checkpoint and its record
 AUTO_CHECKPOINT_PAGES = 1000  # SQLite's own default, kept: the -wal is folded in once it grew this many pages
-CHECKPOINT_COMMITS = 100  # or after this many commits of one session (each BIO CE write is a few pages)
+CHECKPOINT_COMMITS = 40  # or after this many commits of one session: a memory with its search rows is ~25 pages,
+# so about SQLite's own 1,000 pages (measured 2026-11-24: 100 commits let the -wal reach 9.6 MB, SQLite's 4.0 MB)
+CHECKPOINT_RETRY_COMMITS = 10  # sooner while a reader held the last one back, so the -wal is reused once it lets go
 
 
 def _state(path: Path) -> dict:
@@ -364,6 +395,7 @@ class Session:
         self._at_start = header  # the -wal's header before connecting (None: no frames)
         self._commits = 0  # since this session's last checkpoint
         self._wal_size = 0  # the -wal's size then
+        self._held_back = False  # a reader kept the last one from folding everything in
         self._data = {"db": self.name, "pid": os.getpid(), "started": _THIS_STARTED, "closed": False,
                       "identity": None, "tokens": []}
         if database.is_file():
@@ -442,6 +474,7 @@ class Session:
                 previous = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
                 if not wait:
                     connection.execute("PRAGMA busy_timeout = 0")
+                size_before = _wal_size(self.database)
                 try:
                     row = connection.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
                 finally:
@@ -450,6 +483,8 @@ class Session:
                 if _AFTER_CHECKPOINT is not None:
                     _AFTER_CHECKPOINT()
                 self._record_base()
+            _log_wal(self.database, mode, size_before, _wal_size(self.database), row)
+            self._held_back = row is not None and (int(row[0]) != 0 or int(row[2]) < int(row[1]))
             return row is not None and int(row[0]) == 0
         except (OSError, sqlite3.Error):
             return False
@@ -465,7 +500,8 @@ class Session:
         except OSError:
             return
         grown = (size - self._wal_size) // max(1, _page_size(connection))
-        if self._commits >= CHECKPOINT_COMMITS or grown >= AUTO_CHECKPOINT_PAGES:
+        due = CHECKPOINT_RETRY_COMMITS if self._held_back else CHECKPOINT_COMMITS
+        if self._commits >= due or grown >= AUTO_CHECKPOINT_PAGES:
             self.checkpoint(connection, "PASSIVE", wait=False)
             try:
                 self._wal_size = os.stat(f"{self.database}-wal").st_size
@@ -502,6 +538,35 @@ class Session:
                     path.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+WAL_LOG = "wal.jsonl"  # runtime/diagnostics: one line per checkpoint BIO CE makes (numbers only)
+WAL_LOG_LIMIT = 256 * 1024  # then it starts again in wal.jsonl, the earlier lines kept once in wal.jsonl.1
+
+
+def _wal_size(database: Path) -> int:
+    try:
+        return os.stat(f"{database}-wal").st_size
+    except OSError:
+        return 0
+
+
+def _log_wal(database: Path, mode: str, before: int, after: int, row) -> None:
+    """The -wal's size around a checkpoint (owner 2026-11-24): bytes before and after, its frames, how many were
+    folded in, and whether a reader held it back. Never raises."""
+    try:
+        target = database.parent / "runtime" / "diagnostics" / WAL_LOG
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_file() and target.stat().st_size > WAL_LOG_LIMIT:
+            os.replace(target, target.with_name(WAL_LOG + ".1"))
+        busy, frames, folded = (int(value) for value in (row or (-1, -1, -1)))
+        line = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "file": database.name, "mode": mode.lower(),
+                "wal_bytes_before": int(before), "wal_bytes_after": int(after), "frames": frames, "folded": folded,
+                "busy": busy, "pid": os.getpid()}
+        with open(target, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(line) + "\n")
+    except Exception:  # noqa: BLE001 - the log never changes what the checkpoint did
+        pass
 
 
 def _page_size(connection: sqlite3.Connection) -> int:
