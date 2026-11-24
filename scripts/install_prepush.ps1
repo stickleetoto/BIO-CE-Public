@@ -6,7 +6,8 @@
 Install the pre-push check for every worktree of this repository (owner decision 2026-11-24).
 
 .DESCRIPTION
-Copies .githooks/pre-push and scripts/prepush_check.py into -Target, a folder outside every checkout, and points
+Copies .githooks/pre-push, scripts/prepush_check.py and the positive control tests/fixtures/boundary_canary.txt
+into -Target, a folder outside every checkout, and points
 the repository's core.hooksPath at it. Worktrees share that setting, so a push from any of them is checked, also
 from a branch older than the hook. Records where gitleaks (the pinned 8.30.1 executable) and the private-name hash
 file are (bioce.gitleaks, bioce.privateHashes). Run it again after the hook changes.
@@ -37,6 +38,8 @@ New-Item -ItemType Directory -Force $full | Out-Null
 $hook = [IO.File]::ReadAllText((Join-Path $repo '.githooks\pre-push')) -replace "`r`n", "`n"
 [IO.File]::WriteAllText((Join-Path $full 'pre-push'), $hook, [Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $repo 'scripts\prepush_check.py') -Destination (Join-Path $full 'prepush_check.py') -Force
+# The positive control's public made-up identifier (the hash list's canary line must find it on every run).
+Copy-Item -LiteralPath (Join-Path $repo 'tests\fixtures\boundary_canary.txt') -Destination (Join-Path $full 'boundary_canary.txt') -Force
 git -C $repo config core.hooksPath ($full -replace '\\', '/')
 git -C $repo config bioce.gitleaks $Gitleaks
 git -C $repo config bioce.privateHashes $PrivateHashes

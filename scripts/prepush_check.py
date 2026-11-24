@@ -11,9 +11,12 @@ annotated tag:
    (``gitleaks stdin``), because ``gitleaks git`` skips merge commits;
 2. the boundary scan, over the added lines and the full messages, author and committer of each commit:
    * private names, by SHA-256 only, from a file outside the repository (git config ``bioce.privateHashes`` or the
-     environment variable BIO_CE_PRIVATE_HASHES_FILE). A line ``<sha256>`` matches a whole word or e-mail address,
-     lower-cased; a line ``<sha256> <n>`` matches any n characters inside a word, lower-cased (for a name that is
-     written joined to other words). The names themselves are never in this repository;
+     environment variable BIO_CE_PRIVATE_HASHES_FILE). The file starts with ``# bio-ce private hashes v1
+     lines=N``; a line ``<sha256>`` matches a whole word or e-mail address, lower-cased; a line ``<sha256> <n>``
+     matches any n characters inside a word, lower-cased (for a name that is written joined to other words);
+     exactly one line ``<sha256> canary`` is the positive control: before anything else the scan must find that
+     made-up public identifier in boundary_canary.txt (beside this script, else tests/fixtures/ of the checkout).
+     A damaged list or a canary not found refuses the push. The names themselves are never in this repository;
    * this machine's Windows user name and profile path, and the folder above this checkout, read at run time;
    * an author or committer e-mail that is not a GitHub or Anthropic noreply address.
 
@@ -45,10 +48,16 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 SHARED_NAMES = {"runneradmin", "user", "admin", "administrator", "runner"}
 
 
+HASH_LIST_HEADER = re.compile(r"# bio-ce private hashes v1 lines=(\d+)")
+HASH_LINE = re.compile(r"([0-9a-f]{64})(?: (canary|[1-9][0-9]?))?")
+CANARY_NAME = "boundary_canary.txt"
+
+
 @dataclass
 class Settings:
     gitleaks: Path | None
     private_hashes: Path | None
+    canary_fixture: Path | None = None
     gitleaks_sha256: str = GITLEAKS_SHA256
     user_names: list[str] = field(default_factory=list)
     local_paths: list[str] = field(default_factory=list)
@@ -87,22 +96,58 @@ def default_settings(repo: Path) -> Settings:
     inside_profile = bool(profile) and str(root).lower().startswith(str(Path(profile).resolve()).lower())
     if len(root.parts) >= 3 and not inside_profile and root.parts[1].lower() not in {"users", "home"}:
         paths.append(str(Path(*root.parts[:2])))
+    beside = Path(__file__).resolve().parent / CANARY_NAME
+    canary = beside if beside.is_file() else root / "tests" / "fixtures" / CANARY_NAME
     return Settings(gitleaks=Path(gitleaks) if gitleaks else None, private_hashes=Path(hashes) if hashes else None,
-                    user_names=sorted(n for n in names if n), local_paths=paths)
+                    canary_fixture=canary, user_names=sorted(n for n in names if n), local_paths=paths)
 
 
-def load_hashes(path: Path) -> tuple[set[str], dict[int, set[str]]]:
+class HashListError(ValueError):
+    pass
+
+
+def load_hashes(path: Path) -> tuple[set[str], dict[int, set[str]], str]:
+    """(whole-word hashes, n-character hashes by n, the canary hash), or HashListError."""
+    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    if not lines:
+        raise HashListError("the hash file is empty")
+    header = HASH_LIST_HEADER.fullmatch(lines[0])
+    if not header:
+        raise HashListError("the first line is not '# bio-ce private hashes v1 lines=N'")
+    if len(lines) - 1 != int(header.group(1)):
+        raise HashListError(f"the header says {header.group(1)} lines, the file has {len(lines) - 1}")
     whole: set[str] = set()
     parts: dict[int, set[str]] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        fields = line.split()
-        if not fields or not re.fullmatch(r"[0-9a-fA-F]{64}", fields[0]):
-            continue
-        if len(fields) >= 2 and fields[1].isdigit() and int(fields[1]) > 0:
-            parts.setdefault(int(fields[1]), set()).add(fields[0].lower())
+    canaries = []
+    for number, line in enumerate(lines[1:], start=2):
+        match = HASH_LINE.fullmatch(line)
+        if not match:
+            raise HashListError(f"line {number} is not '<sha256>', '<sha256> <n>' or '<sha256> canary'")
+        if match.group(2) == "canary":
+            canaries.append(match.group(1))
+        elif match.group(2):
+            parts.setdefault(int(match.group(2)), set()).add(match.group(1))
         else:
-            whole.add(fields[0].lower())
-    return whole, parts
+            whole.add(match.group(1))
+    if len(canaries) != 1:
+        raise HashListError(f"the file has {len(canaries)} canary lines, not 1")
+    return whole, parts, canaries[0]
+
+
+def ready_hashes(settings: Settings) -> tuple[set[str], dict[int, set[str]], str | None]:
+    """The lists to scan with, after the positive control; (empty, empty, why) when they may not be trusted."""
+    if settings.private_hashes is None or not settings.private_hashes.is_file():
+        return set(), {}, "hash file not found (git config bioce.privateHashes)"
+    try:
+        whole, parts, canary = load_hashes(settings.private_hashes)
+    except (HashListError, UnicodeDecodeError) as error:
+        return set(), {}, str(error)
+    fixture = settings.canary_fixture
+    if fixture is None or not fixture.is_file():
+        return set(), {}, f"no {CANARY_NAME} for the positive control"
+    if not private_hits(fixture.read_text(encoding="utf-8"), {canary}, {}):
+        return set(), {}, "the positive control failed: the canary was not found"
+    return whole, parts, None
 
 
 def digest(text: str) -> str:
@@ -185,13 +230,9 @@ def run_gitleaks(settings: Settings, repo: Path, remote: str, heads: list[str], 
 
 def check(repo: Path, remote: str, updates: list[tuple[str, str, str, str]], settings: Settings) -> list[Finding]:
     found: list[Finding] = []
-    if settings.private_hashes is None or not settings.private_hashes.is_file():
-        found.append(Finding("private names", "hash file not found (git config bioce.privateHashes)"))
-        whole, parts = set(), {}
-    else:
-        whole, parts = load_hashes(settings.private_hashes)
-        if not whole and not parts:
-            found.append(Finding("private names", "the hash file holds no hash"))
+    whole, parts, problem = ready_hashes(settings)
+    if problem:
+        found.append(Finding("private names", problem))
     commits, tags = commits_to_push(repo, remote, updates)
     patterns = identity_patterns(settings)
     everything = []

@@ -1,0 +1,3 @@
+Boundary scan positive control (owner decision 2026-11-24). The made-up identifier below is public on purpose. Its
+SHA-256 is the "canary" line of the private hash list, so every scan (the pre-push hook, release qualification)
+first shows it can find it, and fails when it cannot: bioce_boundary_canary_q7x2

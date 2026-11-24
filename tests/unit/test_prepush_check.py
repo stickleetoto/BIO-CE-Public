@@ -29,10 +29,17 @@ log = subprocess.run(["git", "-C", sys.argv[-1], "log", "-p", *opts], capture_ou
 sys.exit(1 if MARK in log else 0)
 '''
 SECRET = "FAKE" + "-SECRET-7731"
+CANARY = "bioce_boundary_canary_q7x2"
+CANARY_FIXTURE = ROOT / "tests" / "fixtures" / "boundary_canary.txt"
 
 
 def sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def hash_list(*lines: str, count: int | None = None) -> str:
+    header = f"# bio-ce private hashes v1 lines={len(lines) if count is None else count}"
+    return "\n".join([header, *lines]) + "\n"
 
 
 class Repo:
@@ -74,12 +81,13 @@ class PrePushTests(unittest.TestCase):
         self.repo = Repo(self.base)
         self.fake = self.base / "fake_gitleaks.py"
         self.fake.write_text(FAKE_GITLEAKS, encoding="utf-8")
+        # Rule change 2026-11-24 (W1 positive control): the list has a header with its line count and one canary.
         self.hashes = self.base / "hashes.txt"
-        self.hashes.write_text("\n".join([sha("zorblax"), f"{sha('qwvz')} 4", f"{sha('흑룡')} 2",
-                                          sha("someone.private@mail.test")]) + "\n", encoding="utf-8")
+        self.hashes.write_text(hash_list(f"{sha(CANARY)} canary", sha("zorblax"), f"{sha('qwvz')} 4",
+                                         f"{sha('흑룡')} 2", sha("someone.private@mail.test")), encoding="utf-8")
 
     def settings(self, **change) -> hook.Settings:
-        values = dict(gitleaks=self.fake, private_hashes=self.hashes,
+        values = dict(gitleaks=self.fake, private_hashes=self.hashes, canary_fixture=CANARY_FIXTURE,
                       gitleaks_sha256=hashlib.sha256(self.fake.read_bytes()).hexdigest(),
                       user_names=["tester9"], local_paths=[r"Q:\Projects-Of-Tester"])
         values.update(change)
@@ -177,6 +185,33 @@ class PrePushTests(unittest.TestCase):
         empty.write_text("not a hash\n", encoding="utf-8")
         self.assertNotEqual(self.check(private_hashes=empty), [])
 
+    def test_a_damaged_list_or_a_canary_not_found_refuses(self):
+        # W1 positive control (owner 2026-11-24): the check proves on every run that it finds the canary.
+        self.repo.commit("a.txt", "plain\n", "plain")
+        lists = {
+            "empty": "",
+            "no header": f"{sha(CANARY)} canary\n{sha('zorblax')}\n",
+            "fewer lines than the header": hash_list(f"{sha(CANARY)} canary", sha("zorblax"), count=3),
+            "malformed line": hash_list(f"{sha(CANARY)} canary", "zorblax"),
+            "no canary": hash_list(sha("zorblax")),
+            "a canary that matches nothing": hash_list(f"{sha('other')} canary", sha("zorblax")),
+        }
+        for label, text in lists.items():
+            with self.subTest(case=label):
+                path = self.base / "bad.txt"
+                path.write_text(text, encoding="utf-8")
+                found = self.check(private_hashes=path)
+                self.assertTrue(any(item.startswith("private names") for item in found), found)
+        no_fixture = self.check(canary_fixture=self.base / "missing.txt")
+        self.assertTrue(any(item.startswith("private names") for item in no_fixture), no_fixture)
+        without = self.base / "plain.txt"
+        without.write_text("nothing to find\n", encoding="utf-8")
+        self.assertNotEqual(self.check(canary_fixture=without), [])
+
+    def test_the_canary_itself_is_not_a_finding(self):
+        self.repo.commit("canary.txt", CANARY_FIXTURE.read_text(encoding="utf-8"), "add the positive control")
+        self.assertEqual(self.check(), [])
+
     def test_the_hook_refuses_a_real_push_and_has_no_way_around(self):
         # Through git itself, with the repository's hook: the stand-in gitleaks is not the pinned executable, so
         # the push is refused whatever is in the environment or on the command line.
@@ -187,6 +222,7 @@ class PrePushTests(unittest.TestCase):
         self.assertNotIn("\r", hook_text)
         (hooks / "pre-push").write_text(hook_text, encoding="utf-8", newline="\n")
         shutil.copy(ROOT / "scripts" / "prepush_check.py", hooks / "prepush_check.py")
+        shutil.copy(CANARY_FIXTURE, hooks / "boundary_canary.txt")
         self.repo.git("config", "core.hooksPath", hooks.as_posix())
         self.repo.git("config", "bioce.gitleaks", str(self.fake))
         self.repo.git("config", "bioce.privateHashes", str(self.hashes))
@@ -214,7 +250,9 @@ class PrePushTests(unittest.TestCase):
         for folder in ("scripts", ".githooks"):
             shutil.copytree(ROOT / folder, self.repo.path / folder,
                             ignore=shutil.ignore_patterns("__pycache__"))
-        install = self.repo.path / "scripts" / "install_prepush.ps1"
+        (self.repo.path / "tests" / "fixtures").mkdir(parents=True)
+        shutil.copy(CANARY_FIXTURE, self.repo.path / "tests" / "fixtures" / "boundary_canary.txt")
+        install =self.repo.path / "scripts" / "install_prepush.ps1"
         real = os.environ["BIO_CE_GITLEAKS"]
 
         def run(target: Path, gitleaks: str) -> subprocess.CompletedProcess:
@@ -230,6 +268,7 @@ class PrePushTests(unittest.TestCase):
         self.assertEqual(self.repo.git("config", "--get", "core.hooksPath"), (self.base / "installed").as_posix())
         self.assertNotIn(b"\r", (self.base / "installed" / "pre-push").read_bytes())
         self.assertTrue((self.base / "installed" / "prepush_check.py").is_file())
+        self.assertEqual((self.base / "installed" / "boundary_canary.txt").read_bytes(), CANARY_FIXTURE.read_bytes())
 
     @unittest.skipUnless(os.environ.get("BIO_CE_GITLEAKS"), "the real gitleaks is not configured here")
     def test_with_the_real_gitleaks(self):

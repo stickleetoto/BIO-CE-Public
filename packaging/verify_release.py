@@ -9,16 +9,17 @@ Checks (each reported as PASS, FAIL, or NOT RUN in the JSON report):
   payload file still matches the manifest;
 * runtime: no Universal CRT DLLs; no test or pytest modules inside either executable; bundled
   BIO CE code carries only relative source paths;
-* leaks: no credential patterns, no build-machine user name, profile path, or git e-mail, and,
-  when a hash list is supplied, no identifier whose SHA-256 is on that list (private names are
-  passed only as hashes, so this public script never contains them);
+* leaks: no credential patterns, no build-machine user name, profile path, or git e-mail, and no
+  identifier whose SHA-256 is on the private hash list (private names are passed only as hashes, so
+  this public script never contains them). The list is required: it is checked first (header, line
+  count, format) and must find its canary in tests/fixtures/boundary_canary.txt, else the run fails;
 * licenses: every runtime distribution pinned in requirements-mcp.lock.txt has a notice section,
   plus the CPython, Tcl/Tk, PyInstaller bootloader, and Inno Setup notices; LICENSE, NOTICE, and
   THIRD_PARTY_NOTICES are beside the app; the report names any weak-copyleft module found in the executables.
 
 Usage:
   python verify_release.py --repo REPO --build-root BUILD --dist-root DIST --report OUT.json
-         [--private-hashes FILE]   (one lowercase-identifier SHA-256 per line; or env BIO_CE_PRIVATE_HASHES)
+         [--private-hashes FILE]   (the hash list, see HASH_LIST_HEADER; or env BIO_CE_PRIVATE_HASHES)
 
 Requires PyInstaller (the build environment) to read the executables' archives.
 """
@@ -82,11 +83,63 @@ def identity_patterns(repo: Path) -> dict[str, bytes]:
     return patterns
 
 
-def load_private_hashes(path: str | None) -> set[str] | None:
-    text = Path(path).read_text(encoding="utf-8") if path else os.environ.get("BIO_CE_PRIVATE_HASHES")
-    if not text:
-        return None
-    return {line.strip().lower() for line in text.splitlines() if re.fullmatch(r"[0-9a-fA-F]{64}", line.strip())}
+# The private-name hash list (owner 2026-11-24, W1): a header with the number of hash lines, then one SHA-256 per
+# line, lower-case. "<sha256>" is a whole identifier; "<sha256> <n>" is n characters inside a word (used by the
+# pre-push hook only); exactly one "<sha256> canary" is the positive control, the hash of the made-up identifier in
+# CANARY_FIXTURE. Every run scans that fixture first and fails when the canary is not found.
+HASH_LIST_HEADER = re.compile(r"# bio-ce private hashes v1 lines=(\d+)")
+HASH_LINE = re.compile(r"([0-9a-f]{64})(?: (canary|[1-9][0-9]?))?")
+CANARY_FIXTURE = Path("tests") / "fixtures" / "boundary_canary.txt"
+
+
+class HashListError(ValueError):
+    pass
+
+
+def load_private_hashes(path: str | None) -> str | None:
+    """The list's text: from a file, else from the BIO_CE_PRIVATE_HASHES secret."""
+    return Path(path).read_text(encoding="utf-8") if path else os.environ.get("BIO_CE_PRIVATE_HASHES")
+
+
+def parse_private_hashes(text: str | None) -> tuple[set[str], str]:
+    """(whole-identifier hashes, the canary hash), or HashListError. Nothing is guessed from a damaged list."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if not lines:
+        raise HashListError("the hash list is empty")
+    header = HASH_LIST_HEADER.fullmatch(lines[0])
+    if not header:
+        raise HashListError("the first line is not '# bio-ce private hashes v1 lines=N'")
+    body = lines[1:]
+    if len(body) != int(header.group(1)):
+        raise HashListError(f"the header says {header.group(1)} lines, the list has {len(body)}")
+    whole, canaries = set(), []
+    for number, line in enumerate(body, start=2):
+        match = HASH_LINE.fullmatch(line)
+        if not match:
+            raise HashListError(f"line {number} is not '<sha256>', '<sha256> <n>' or '<sha256> canary'")
+        if match.group(2) == "canary":
+            canaries.append(match.group(1))
+        elif match.group(2) is None:
+            whole.add(match.group(1))
+    if len(canaries) != 1:
+        raise HashListError(f"the list has {len(canaries)} canary lines, not 1")
+    return whole, canaries[0]
+
+
+def private_scan_self_test(repo: Path, text: str | None) -> dict:
+    """{"check": the check's result, "hashes": the list to scan with, or None when it may not be trusted}."""
+    try:
+        whole, canary = parse_private_hashes(text)
+    except HashListError as error:
+        return {"check": {"result": "FAIL", "reason": str(error)}, "hashes": None}
+    fixture = repo / CANARY_FIXTURE
+    if not fixture.is_file():
+        return {"check": {"result": "FAIL", "reason": f"no {CANARY_FIXTURE.as_posix()}"}, "hashes": None}
+    found = any(hashlib.sha256(token.lower()).hexdigest() == canary
+                for token in IDENTIFIER.findall(fixture.read_bytes()))
+    if not found:
+        return {"check": {"result": "FAIL", "reason": "the canary was not found in the fixture"}, "hashes": None}
+    return {"check": {"result": "PASS", "hashes": len(whole), "canary": "found"}, "hashes": whole}
 
 
 def scan_bytes(data: bytes, patterns: dict[str, re.Pattern], private: set[str] | None) -> list[str]:
@@ -117,11 +170,16 @@ def code_strings(code) -> list[str]:
     return values
 
 
-def verify(repo: Path, build: Path, dist: Path, private: set[str] | None) -> dict:
+def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
     checks: dict[str, dict] = {}
 
     def check(name: str, ok: bool | None, **detail) -> None:
         checks[name] = {"result": "NOT RUN" if ok is None else ("PASS" if ok else "FAIL"), **detail}
+
+    # First, so a missing or damaged list fails the run instead of a scan that silently finds nothing.
+    self_test = private_scan_self_test(repo, hash_list)
+    checks["private identifier self-test"] = self_test["check"]
+    private = self_test["hashes"]
 
     manifest = json.loads((build / "build-manifest.json").read_text(encoding="utf-8-sig"))
     installer = dist / manifest["installer"]["name"]
@@ -152,9 +210,7 @@ def verify(repo: Path, build: Path, dist: Path, private: set[str] | None) -> dic
             for hit in hits:
                 leaks.setdefault(hit, []).append(path.relative_to(payload).as_posix())
     check("payload leak scan", not leaks, findings={k: v[:5] for k, v in leaks.items()},
-          private_hash_list="used" if private else "not supplied")
-    if private is None:
-        checks["private identifier scan"] = {"result": "NOT RUN", "reason": "no hash list supplied"}
+          private_hash_list="used" if private is not None else "not usable (see the self-test)")
 
     for exe in (payload / "BIO-CE.exe", payload / "MCP" / "BIO-CE-MCP.exe"):
         pyz = archive_modules(exe)
@@ -215,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--private-hashes")
     args = parser.parse_args(argv)
     checks = verify(args.repo.resolve(), args.build_root.resolve(), args.dist_root.resolve(),
-                    load_private_hashes(args.private_hashes))
+                    load_private_hashes(args.private_hashes))  # the list's text; parsed and self-tested in verify
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(checks, indent=2, ensure_ascii=False), encoding="utf-8")
     for name, result in checks.items():
