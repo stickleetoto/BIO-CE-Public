@@ -59,6 +59,12 @@ nothing changes. What it reads, keeps, and never does: [Conversation capture](do
   carries `NOTICE`, and **Settings → About BIO CE** opens it beside the license. The third-party notices start with
   a table of every bundled component, its version and license (also `THIRD_PARTY_NOTICES.md` in the source).
   The license does not grant permission to use the "BIO CE" name or logo.
+- **Undo what one AI tool wrote.** Connections → the tool's details → "Undo what this tool wrote…": choose a period
+  (last hour, today, last 7 days, last 30 days) and see a preview first: each memory that tool changed then goes back
+  to the version right before its first change in the period, and one it made is retracted (it can be brought
+  back). A memory someone else changed afterwards is left as it is and listed, as are inbox items. Nothing changes
+  until you confirm; every change is a new version, and the whole batch can be undone again ("Undo this batch").
+  Revisions from before authors were recorded are never picked.
 - **The write-ahead log's size is recorded** after each checkpoint BIO CE makes (bytes before and after, frames
   folded in, whether a reader held it back; numbers only) in `runtime/diagnostics/wal.jsonl` in the data folder.
 - **Database errors are recorded** (error code, the database files' sizes and times; no memory text) in

@@ -41,6 +41,9 @@ ALLOWED_SERVICE_CALLS = {
     # v0.4.5 LLM-only stage 1 (owner 2026-11-22, a rule change): the "wrong" mark, bringing a deleted memory back,
     # back to a version, revision authors (Community-only; the mark lives in the connection file)
     "flag_of", "flag_wrong", "clear_flag", "restore_retracted", "revert_to", "undo_by_retracting", "authors",
+    # v0.4.5 LLM-only stage 2 (owner approval 2026-11-24, item F, a rule change): undo what one AI connection wrote
+    # in a period, as one batch that can itself be undone (Community-only; the batches live in the connection file)
+    "bulk_revert_preview", "bulk_revert_apply", "bulk_revert_undo", "bulk_revert_batches",
     # v0.4.4 Forget completely, also for retracted memories, which only it lists (Community-only; gated by retract)
     "forget", "retracted", "retracted_count",
     # v0.4.4 move table: undo "To memories"; a proposed change added as a new memory (Community-only)

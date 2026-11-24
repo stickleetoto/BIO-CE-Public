@@ -470,6 +470,34 @@ class SQLiteMemoryStore:
         self._verify_active_snapshot(scope, ((memory_id, current_revision_id),))
         return history
 
+    def memories_by_author(self, connection_id: str, *, start: str, end: str) -> list[str]:
+        """Ids of memories (any space, current or retracted) with a revision an AI connection wrote, recorded in
+        ``start`` <= recorded_at < ``end`` (LLM-only stage 2). Only the recorded author counts: revisions from before
+        authors were recorded are never picked."""
+        with self._read_transaction():
+            rows = self._connection.execute(
+                "SELECT DISTINCT memory_id FROM revisions WHERE recorded_at >= ? AND recorded_at < ? "
+                "AND json_extract(source_metadata_json, '$.author.kind') = 'ai' "
+                "AND json_extract(source_metadata_json, '$.author.connection_id') = ? ORDER BY memory_id",
+                (start, end, str(connection_id)),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def timeline(self, memory_id: str) -> tuple[MemoryScope, tuple[MemoryRevision, ...], str]:
+        """A memory's space, every revision oldest first (a retraction included), and its current revision id."""
+        memory_id = validate_memory_id(memory_id)
+        with self._read_transaction():
+            memory = self._connection.execute(
+                "SELECT project, namespace, current_revision_id FROM memories WHERE memory_id = ?", (memory_id,)
+            ).fetchone()
+            if memory is None or memory["current_revision_id"] is None:
+                raise MemoryNotFoundError("memory is unavailable in the requested scope")
+            scope = MemoryScope(str(memory["project"]), str(memory["namespace"]))
+            rows = self._connection.execute(
+                "SELECT * FROM revisions WHERE memory_id = ? ORDER BY revision_number ASC", (memory_id,)
+            ).fetchall()
+        return scope, tuple(_row_to_revision(row, scope) for row in rows), str(memory["current_revision_id"])
+
     def retracted_history(self, scope: MemoryScope, memory_id: str) -> tuple[MemoryRevision, ...]:
         """Every revision of a retracted memory, the retraction last; only for forgetting it completely (v0.4.4).
 

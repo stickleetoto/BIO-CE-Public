@@ -282,6 +282,32 @@ CREATE TABLE IF NOT EXISTS memory_flags (
 );
 CREATE INDEX IF NOT EXISTS memory_flags_open ON memory_flags(status, memory_id);
 """
+# LLM-only stage 2 (owner approval 2026-11-24, item F; design §9 lists these tables): one row per bulk revert (or
+# its undo) and one per memory it changed, so the batch can be undone as a whole. Ids and actions only, no text.
+_SCHEMA_BULK = """
+CREATE TABLE IF NOT EXISTS bulk_reverts (
+    batch_id TEXT PRIMARY KEY,
+    connection_id TEXT,
+    period_start TEXT,
+    period_end TEXT,
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running', 'done')),
+    undoes TEXT,
+    undone_by TEXT,
+    skipped INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bulk_revert_items (
+    batch_id TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('revert', 'retract', 'restore')),
+    before_revision_id TEXT NOT NULL,
+    made_revision_id TEXT NOT NULL,
+    target_revision_id TEXT,
+    PRIMARY KEY (batch_id, memory_id)
+);
+"""
 FLAG_CLOSINGS = ("cleared", "kept", "fixed", "retracted")
 CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
 CAPTURE_OPEN = ("held", "pending")
@@ -474,6 +500,7 @@ class ControlStore:
         self._connection.executescript(_SCHEMA_V043)
         self._connection.executescript(_SCHEMA_V045)
         self._connection.executescript(_SCHEMA_FLAGS)
+        self._connection.executescript(_SCHEMA_BULK)
         with self._write():
             self._connection.execute(
                 "INSERT OR IGNORE INTO spaces (space_id, kind, project, display_name, created_at) "
@@ -1538,6 +1565,52 @@ class ControlStore:
             self._connection.execute("UPDATE memory_flags SET asked_at = ?, asked_by = ? WHERE flag_id = ?",
                                      (_now(), connection_id, int(flag_id)))
 
+    # Bulk reverts (LLM-only stage 2) ------------------------------------------------------------------------------
+
+    def start_bulk_revert(self, batch_id: str, *, connection_id: str | None, period_start: str | None,
+                          period_end: str | None, undoes: str | None = None) -> None:
+        """A batch begins (written first, so one cut off by a crash still lists what it changed)."""
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO bulk_reverts (batch_id, connection_id, period_start, period_end, created_at, status, "
+                "undoes) VALUES (?, ?, ?, ?, ?, 'running', ?)",
+                (batch_id, connection_id, period_start, period_end, _now(), undoes))
+
+    def add_bulk_revert_item(self, batch_id: str, *, memory_id: str, project: str, namespace: str, action: str,
+                             before_revision_id: str, made_revision_id: str,
+                             target_revision_id: str | None = None) -> None:
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO bulk_revert_items (batch_id, memory_id, project, namespace, action, before_revision_id, "
+                "made_revision_id, target_revision_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (batch_id, memory_id, project, namespace, action, before_revision_id, made_revision_id,
+                 target_revision_id))
+
+    def finish_bulk_revert(self, batch_id: str, *, skipped: int) -> None:
+        with self._write():
+            self._connection.execute("UPDATE bulk_reverts SET status = 'done', skipped = ? WHERE batch_id = ?",
+                                     (int(skipped), batch_id))
+            row = self._connection.execute("SELECT undoes FROM bulk_reverts WHERE batch_id = ?",
+                                           (batch_id,)).fetchone()
+            if row is not None and row["undoes"]:
+                self._connection.execute("UPDATE bulk_reverts SET undone_by = ? WHERE batch_id = ?",
+                                         (batch_id, row["undoes"]))
+
+    def bulk_reverts(self) -> tuple[dict[str, Any], ...]:
+        """Every batch, newest first, with how many memories it changed."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT b.*, (SELECT COUNT(*) FROM bulk_revert_items i WHERE i.batch_id = b.batch_id) AS changed "
+                "FROM bulk_reverts b ORDER BY b.created_at DESC, b.batch_id DESC").fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def bulk_revert(self, batch_id: str) -> tuple[dict[str, Any] | None, tuple[dict[str, Any], ...]]:
+        with self._lock:
+            batch = self._connection.execute("SELECT * FROM bulk_reverts WHERE batch_id = ?", (batch_id,)).fetchone()
+            items = self._connection.execute(
+                "SELECT * FROM bulk_revert_items WHERE batch_id = ? ORDER BY memory_id", (batch_id,)).fetchall()
+        return (dict(batch) if batch is not None else None), tuple(dict(item) for item in items)
+
     def forget_memories(self, memory_ids: list[str] | tuple[str, ...]) -> None:
         """Drop every text this file keeps about discarded inbox items (and forgotten memories): audit titles and
         details, usage rows, suggestion drafts.
@@ -1555,6 +1628,8 @@ class ControlStore:
             self._connection.execute(f"DELETE FROM inbox_usage WHERE memory_id IN ({marks})", ids)
             # A "wrong" flag's note may quote the memory (LLM-only stage 1): it goes with the memory.
             self._connection.execute(f"DELETE FROM memory_flags WHERE memory_id IN ({marks})", ids)
+            # A forgotten memory leaves no trace in a bulk revert either (ids only, but forgetting means gone).
+            self._connection.execute(f"DELETE FROM bulk_revert_items WHERE memory_id IN ({marks})", ids)
             # A suggestion's draft repeats its items' text (found 2026-11-16: it outlived a discard). An undo needs
             # only the ids, so the text goes; the row stays as the record of what was decided.
             for memory_id in ids:

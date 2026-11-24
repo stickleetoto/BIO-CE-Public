@@ -419,6 +419,29 @@ class DesktopMemoryService:
         flags = [flag for flag in control.open_flags() if flag["memory_id"] == memory_id]
         return in_force(control, self._store, flags).get(memory_id) if flags else None
 
+    # LLM-only stage 2 (owner approval 2026-11-24, item F): undo what one AI connection wrote in a period.
+
+    def bulk_revert_preview(self, control: ControlStore, connection_id: str, start, end):
+        """What undoing ``connection_id``'s changes in [start, end) would do, memory by memory; changes nothing."""
+        from bio_ce import bulk_revert
+
+        return bulk_revert.preview(self._store, connection_id, start, end)
+
+    def bulk_revert_apply(self, control: ControlStore, plan):
+        """Carry out a previewed plan as one batch (new revisions only); returns what was done and skipped."""
+        from bio_ce import bulk_revert
+
+        return bulk_revert.apply(self._store, control, plan)
+
+    def bulk_revert_undo(self, control: ControlStore, batch_id: str):
+        """Put a batch's memories back as they were before it (itself a batch that can be undone)."""
+        from bio_ce import bulk_revert
+
+        return bulk_revert.undo(self._store, control, batch_id)
+
+    def bulk_revert_batches(self, control: ControlStore) -> tuple[dict, ...]:
+        return control.bulk_reverts()
+
     def undo_by_retracting(self, memory_id: str, *, expected_revision_id: str) -> MemoryRevision:
         """An undo that retracts the memory a step made (owner A3: the Undo after approving a new memory); the
         author is a revert naming the revision it undid. For a memory an approval made: it keeps no inbox items, so

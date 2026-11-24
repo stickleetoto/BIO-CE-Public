@@ -378,6 +378,14 @@ class HostCard(Card):
         Button(skill, theme, t("connections.skill.preview"), variant="link",
                command=lambda: page.preview_skill(host)).pack(
             side="left", padx=(theme.px(SPACE_XS), 0))
+        # LLM-only stage 2 (owner approval 2026-11-24, item F): undo what this tool wrote in a period.
+        undo_row = tk.Frame(self.rows, background=c.surface)
+        undo_row.pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        tk.Label(undo_row, text=t("connections.row.undo"), font=theme.font("body_strong"), background=c.surface,
+                 foreground=c.text, width=12, anchor="w").pack(side="left")
+        self.bulk_button = Button(undo_row, theme, t("connections.bulk.open"), variant="link",
+                                  command=lambda: page.bulk_revert(host))
+        self.bulk_button.pack(side="left")
         # v0.4.4 §9.2: the BIO CE MCP servers this connection's host keeps running (one per conversation or session).
         self.servers_row = tk.Frame(self.rows, background=c.surface)
         tk.Label(self.servers_row, text=t("connections.servers.label"), font=theme.font("body_strong"),
@@ -1263,6 +1271,17 @@ class ConnectionsPage(Page):
         self.app.hosts_changed()
         self.app.notify("success", host_message(host, self.app.host_statuses(refresh=False).get(host)),
                         title=t("connections.mode.changed_title", name=name, mode=MODE_TEXTS[mode]))
+
+    def bulk_revert(self, host: str):
+        """Open "Undo what this tool wrote" for a connected tool (LLM-only stage 2)."""
+        from bio_ce.ui.bulk_revert_dialog import BulkRevertDialog
+
+        status = self.cards[host].status
+        if status is None or not status.connection_id:
+            self.app.notify("info", t("connections.bulk.not_connected", name=host_name(host)))
+            return None
+        return BulkRevertDialog(self.app, self.theme, connection_id=status.connection_id,
+                                name=host_name(host)).show()
 
     def connection_settings(self, host: str) -> dict | None:
         manager = self.app.connection_manager
