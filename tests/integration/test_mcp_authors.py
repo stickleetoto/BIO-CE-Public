@@ -32,7 +32,8 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 CREATE = {"title": "Deploy day", "content": "The user deploys only on Fridays.", "category": "decision",
-          "confidence": "high", "evidence": "user_stated", "reason": "the user said so"}
+          "confidence": "high", "evidence": "user_stated", "reason": "the user said so",
+          "space": "General"}  # rule change, v0.5 V4b (M10): bio_memory_create names its space
 EARLIER_READ_FIELDS = {"memory_id", "revision_id", "revision_number", "kind", "project", "namespace", "title",
                        "content", "source", "recorded_at", "valid_from", "valid_until", "previous_revision_id"}
 EARLIER_SEARCH_FIELDS = {"memory_id", "revision_id", "rank", "score", "title", "preview", "source", "recorded_at",

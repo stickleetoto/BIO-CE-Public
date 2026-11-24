@@ -70,6 +70,7 @@ _WRITER_STATUS = {
     "created": WriteStatus.SAVED,
     "updated": WriteStatus.SAVED,
     "duplicate": WriteStatus.DUPLICATE,
+    "already_exists": WriteStatus.DUPLICATE,  # v0.5 V4 name of "duplicate"
     "unchanged": WriteStatus.DUPLICATE,
     "rejected": WriteStatus.REJECTED,
     "queued_for_review": WriteStatus.PENDING_REVIEW,
@@ -125,6 +126,8 @@ def search_view(hit: SearchHit) -> SearchResultView:
 def writer_outcome(result: dict) -> WriteOutcome:
     """Map an :class:`AutoMemoryWriter` result to a typed outcome; anything unknown is an error."""
     status = _WRITER_STATUS.get(result.get("status"))
+    if result.get("status") == "refused":  # v0.5 V4: one refusal shape; a stale revision is the engine's conflict
+        status = WriteStatus.CONFLICT if result.get("code") == "stale_revision" else WriteStatus.REJECTED
     if status is None:
         raise EngineProtocolError("the Community Engine returned an unknown write status")
     review_id = result.get("review_id")

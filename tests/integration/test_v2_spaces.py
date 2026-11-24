@@ -135,11 +135,14 @@ class MatchingTests(_Fixture):
         search = self.call("bio_memory_search", {"query": "Alpha", "space": "Nowhere"})
         self.assertTrue(search.is_error)
 
-    def test_no_space_still_means_general_in_this_stage(self):
-        result = self.call("bio_memory_create", {
+    def test_no_space_is_refused_from_stage_v4(self):
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §6.1, M10): V2 still took a create without space as General;
+        # from V4 space is required and nothing is stored without it.
+        result = payload(self.call("bio_memory_create", {
             "title": "Tea", "content": "The user drinks green tea in the morning.", "category": "preference",
-            "confidence": "high", "evidence": "user_stated"})
-        self.assertEqual(payload(result)["status"], "created")
+            "confidence": "high", "evidence": "user_stated"}))
+        self.assertEqual((result["status"], result["code"]), ("refused", "space_required"))
+        self.assertEqual(self.count(GENERAL), 1)
 
 
 class ListTests(_Fixture):

@@ -123,9 +123,11 @@ class MCPScopeBindingTests(unittest.TestCase):
                 outcomes["read_omitted"] = await client.call_tool("bio_memory_read", {"memory_id": self.mine.memory_id})
                 outcomes["history_omitted"] = await client.call_tool("bio_memory_history",
                                                                      {"memory_id": self.mine.memory_id})
+                # Rule change, v0.5 V4b (M10): bio_memory_create names its space (project/namespace still omitted;
+                # test_v4_write_model checks that a create without space is refused).
                 outcomes["create_omitted"] = await client.call_tool("bio_memory_create", {
                     "title": "Prefers dark editor themes", "content": "The user prefers dark editor themes.",
-                    "category": "preference", "confidence": "high", "evidence": "user_stated"})
+                    "category": "preference", "confidence": "high", "evidence": "user_stated", "space": "General"})
                 outcomes["create_other"] = await client.call_tool("bio_memory_create", {
                     "project": OTHER.project, "title": "Should not land", "content": "The user likes tea.",
                     "category": "preference", "confidence": "high", "evidence": "user_stated"})

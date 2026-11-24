@@ -1852,6 +1852,8 @@ STRINGS: dict[str, object] = {
                                 "부분을 요약해 다시 저장하세요",
     "svc.policy.duplicate_update": "같은 뜻의 기억이 이미 있습니다. 사용자가 무언가 바꿨다면 대신 그 기억을 수정하세요",
     "svc.policy.duplicate": "같은 뜻의 기억이 이미 있습니다",
+    "svc.policy.conflict_refused": "어느 쪽이 맞는지 분명하지 않으면 BIO CE는 기억을 덮어쓰지 않습니다",
+    "svc.policy.needs_confirmation": "사용자가 말했거나 확인한 것만 저장합니다(근거 user_stated 또는 user_confirmed)",
     # exporter.py
     "svc.export.space": "공간을 하나 이상 고르세요.",
     "svc.export.space_gone": "고른 공간 중 하나가 더 이상 없습니다.",

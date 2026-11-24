@@ -49,19 +49,18 @@ class ReviewRerunTests(unittest.TestCase):
         self.writer = AutoMemoryWriter(self.database, self.control, scope=SCOPE, connection_id=grant.connection_id)
         self.reviews = ReviewService(self.store, self.control, SCOPE)
 
+    # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): an AI write no longer waits for review, so the waiting items
+    # are ones an earlier version queued (the migration approves them with ReviewService.approve).
     def queue_create(self) -> int:
-        # A local path sends a create to the review queue.
-        result = self.writer.create(title="Project folder", content=r"The project lives in D:\work\atlas\src.",
-                                    category="work_context", confidence="high", evidence="user_stated")
-        self.assertEqual(result["status"], "queued_for_review", result)
-        return result["review_id"]
+        return self.control.enqueue_review(
+            host="codex", connection_id=None, kind="create", title="Project folder",
+            content=r"The project lives in D:\work\atlas\src.", review_reason="contains a local path")
 
     def queue_update(self) -> int:
-        result = self.writer.update(memory_id=self.seed.memory_id, expected_revision_id=self.seed.revision_id,
-                                    title="Seed note", content="The user drinks green tea at night.",
-                                    change_type="conflict", confidence="medium", evidence="user_stated")
-        self.assertEqual(result["status"], "queued_for_review", result)
-        return result["review_id"]
+        return self.control.enqueue_review(
+            host="codex", connection_id=None, kind="update", title="Seed note",
+            content="The user drinks green tea at night.", review_reason="conflicting information",
+            memory_id=self.seed.memory_id, expected_revision_id=self.seed.revision_id)
 
     def crash_before_the_mark(self, review_id: int) -> None:
         with mock.patch.object(self.control, "resolve_review", side_effect=_Crash("stopped before the mark")):

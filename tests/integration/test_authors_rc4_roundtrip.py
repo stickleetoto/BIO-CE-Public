@@ -113,8 +113,16 @@ class AuthorsRollbackTests(unittest.TestCase):
                                   client=CLIENT)
         saved = writer.create(title="Deploy day", content="The user deploys only on Fridays.", category="decision",
                               confidence="high", evidence="user_stated", model="gpt-5.5-codex")
-        queued = writer.create(title="Theme", content="The user seems to like dark themes.", category="preference",
-                               confidence="medium", evidence="inferred")
+        # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): a guess is refused now, so the queued review is one an
+        # earlier version wrote, with its author as that version recorded it (AutoMemoryWriter._queue).
+        from bio_ce.authorship import AUTHOR, ai_author
+        queued = {"review_id": control.enqueue_review(
+            host="codex", connection_id=grant.connection_id, kind="create", title="Theme",
+            content="The user seems to like dark themes.",
+            review_reason="not stated or confirmed by the user with high confidence",
+            metadata={"category": "preference", "confidence": "medium", "evidence": "inferred",
+                      "project": GENERAL.project, "namespace": GENERAL.namespace,
+                      AUTHOR: ai_author("codex", grant.connection_id, client=CLIENT)})}
         service = DesktopMemoryService(self.database)
         first = service.read(saved["memory_id"])
         changed = service.revise(first, title=first.title, content="The user deploys on Fridays, at noon.",

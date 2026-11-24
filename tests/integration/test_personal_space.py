@@ -155,21 +155,24 @@ class PersonalSpaceTests(_SpaceFixture):
         self.assertIn("Cycling", contexts[0])  # positive control: General memories do reach the hook
 
     def test_a_path_goes_to_the_personal_inbox_only_with_personal_write_access(self):
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1, M12): a text with a local path is stored in the space the
+        # AI names, like any other text; it no longer waits for review or goes to the Personal inbox.
         path_fact = self.fact(title="Notes folder", content=r"The user keeps notes in D:\Notes\Diary.",
-                              category="preference")
-        (queued,) = self.calls(("bio_memory_create", path_fact))
-        self.assertEqual(queued.structured_content["status"], "queued_for_review", queued)
+                              category="preference", space="General")
+        (stored,) = self.calls(("bio_memory_create", path_fact))
+        self.assertEqual(stored.structured_content["status"], "created", stored)
         self.allow(read=True, write=True)
-        (moved,) = self.calls(("bio_memory_create", dict(path_fact, title="Diary folder")))
-        self.assertEqual(moved.structured_content["status"], "created", moved)
-        self.assertEqual(moved.structured_content["stage"], "inbox")
-        self.assertEqual(moved.structured_content["space"]["name"], "Personal")
+        (again,) = self.calls(("bio_memory_create", dict(path_fact, title="Diary folder")))
+        self.assertEqual(again.structured_content["status"], "created", again)
+        self.assertNotEqual(again.structured_content.get("stage"), "inbox")
+        self.assertEqual(again.structured_content["space"]["name"], "General")
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
-            self.assertIn("Diary folder", {r.title for r in store.list_current(PERSONAL_INBOX, limit=20)})
-            self.assertNotIn("Diary folder", {r.title for r in store.list_current(GENERAL, limit=20)})
-            self.assertNotIn("Diary folder", {r.title for r in store.list_current(
-                MemoryScope(GENERAL.project, "default.inbox"), limit=20)})
+            self.assertFalse({"Notes folder", "Diary folder"} & {r.title for r in store.list_current(PERSONAL_INBOX,
+                                                                                                    limit=20)})
+            self.assertTrue({"Notes folder", "Diary folder"} <= {r.title for r in store.list_current(GENERAL,
+                                                                                                    limit=20)})
+            self.assertEqual(self.control.reviews(), ())
         finally:
             store.close()
 

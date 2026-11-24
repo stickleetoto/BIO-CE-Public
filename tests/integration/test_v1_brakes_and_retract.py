@@ -107,7 +107,8 @@ class DirectRetractTests(_Fixture):
         target = self.users[0]
         self.service.flag_wrong(self.control, target.memory_id)
         result = self.retract(target.memory_id)
-        self.assertEqual((result["status"], result["code"]), ("rejected", "marked_wrong"))
+        # Rule change, V4b (BIO_CE_V05_MODEL.md §10): every refusal has status "refused" (was "rejected").
+        self.assertEqual((result["status"], result["code"]), ("refused", "marked_wrong"))
         self.assertIn("bio_memory_pending", result["next_step"])
         self.assertEqual(self.current(target.memory_id).revision_id, target.revision_id, "nothing changed")
 
@@ -135,7 +136,7 @@ class RetractBrakeTests(_Fixture):
         for item in made[:3]:
             self.assertEqual(self.retract(item["memory_id"])["status"], "retracted")
         refused = self.retract(made[3]["memory_id"])
-        self.assertEqual((refused["status"], refused["code"]), ("rejected", "brake"))
+        self.assertEqual((refused["status"], refused["code"]), ("refused", "brake"))  # V4b rule change (§10)
         self.assertIn("app", refused["next_step"])
         self.assertEqual(self.current(made[3]["memory_id"]).memory_id, made[3]["memory_id"], "not retracted")
         self.age_audit(30)  # the window passed, but the brake stays until a person releases it
@@ -159,7 +160,7 @@ class EditBrakeTests(_Fixture):
             result = self.update(self.users[n].memory_id, f"The user now says fact number {n} changed.")
             self.assertEqual(result["status"], "updated", result)
         refused = self.update(self.users[5].memory_id, "The user now says fact number 5 changed.")
-        self.assertEqual((refused["status"], refused["code"]), ("rejected", "brake"))
+        self.assertEqual((refused["status"], refused["code"]), ("refused", "brake"))  # V4b rule change (§10)
         self.assertEqual(self.current(self.users[5].memory_id).revision_id, self.users[5].revision_id)
         # Retracting another author's memory is refused too; its own memories it can still change.
         self.assertEqual(self.retract(self.users[6].memory_id)["code"], "brake")

@@ -298,7 +298,8 @@ class FullDriveOpenTests(_Fixture):
                     found = await client.call_tool("bio_memory_search", {"query": "memory"})
                     made = await client.call_tool("bio_memory_create", {
                         "title": "New", "content": "The user likes tea.", "category": "preference",
-                        "confidence": "high", "evidence": "user_stated"})
+                        "confidence": "high", "evidence": "user_stated",
+                        "space": "General"})  # rule change, v0.5 V4b (M10): create names its space
                     return found, made
             finally:
                 close()

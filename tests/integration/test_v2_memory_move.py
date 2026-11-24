@@ -152,7 +152,7 @@ class MoveTests(unittest.TestCase):
             store.close()
         self.assertEqual(len(payload(self.move(many[:30], "Alpha"))["moved"]), 30)
         refused = payload(self.move(many[30:], "Alpha"))
-        self.assertEqual((refused["status"], refused["code"]), ("rejected", "brake"))
+        self.assertEqual((refused["status"], refused["code"]), ("refused", "brake"))  # V4b rule change (§10)
         self.assertEqual(self.where(many[30]), ("bio-ce-personal", "default"))
 
 

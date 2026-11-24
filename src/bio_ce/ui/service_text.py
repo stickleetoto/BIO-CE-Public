@@ -277,6 +277,9 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("an equivalent memory already exists; update it instead if the user changed something",
      "svc.policy.duplicate_update"),
     ("an equivalent memory already exists", "svc.policy.duplicate"),
+    ("BIO CE never overwrites a memory when it is unclear which version is right", "svc.policy.conflict_refused"),
+    ("only what the user stated or confirmed is stored (evidence user_stated or user_confirmed)",
+     "svc.policy.needs_confirmation"),
     # exporter.py
     ("Choose at least one space.", "svc.export.space"),
     ("A chosen space no longer exists.", "svc.export.space_gone"),

@@ -25,7 +25,7 @@ import tempfile
 import unittest
 
 from bio_ce.auto_memory import AutoMemoryWriter, ReviewService
-from bio_ce.authorship import UNKNOWN, author_of, handled_by_of
+from bio_ce.authorship import UNKNOWN, ai_author, author_of, handled_by_of
 from bio_ce.capture.judge import NEW, USER, Judgement
 from bio_ce.capture.service import CaptureService
 from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_COLLECT, ControlStore, control_database_for
@@ -93,9 +93,14 @@ class InboxMoveTests(_Fixture):
                                                   "author": self.codex_author()})  # owner A1 2026-11-22: added
 
     def test_an_item_saved_through_the_writer_and_moved_keeps_the_connection_as_author(self):
-        result = self.writer(collect=True).create(title="Deploy day", content="The user deploys only on Fridays.",
-                                                  category="decision", confidence="high", evidence="user_stated")
-        self.assertEqual(result["stage"], "inbox")
+        # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): the writer no longer saves to the inbox; the item is one
+        # the v0.4 collect mode saved, with the source it wrote (AutoMemoryWriter._source with stage "inbox").
+        source = SourceProvenance("ai-auto-memory", f"codex:{self.grant.connection_id}",
+                                  {"host": "codex", "connection_id": self.grant.connection_id, "kind": "decision",
+                                   "confidence": "high", "evidence": "user_stated", "reason": "", "stage": "inbox",
+                                   "author": ai_author("codex", self.grant.connection_id, client=CLIENT)})
+        result = {"memory_id": self.store().add(INBOX, title="Deploy day", content="The user deploys only on Fridays.",
+                                                source=source).memory_id}
         item = self.service.read_inbox(result["memory_id"])
         self.assertEqual(author_of(item)["host"], "codex")
         moved = self.service.move_inbox(self.control, item.memory_id, title=item.title, content=item.content or "")
@@ -142,10 +147,13 @@ class InboxMoveTests(_Fixture):
 
 class ReviewTests(_Fixture):
     def queue_a_guess(self) -> int:
-        result = self.writer().create(title="Theme", content="The user seems to like dark themes.",
-                                      category="preference", confidence="medium", evidence="inferred")
-        self.assertEqual(result["status"], "queued_for_review")
-        return int(result["review_id"])
+        # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): a guess is refused now; the waiting guess is one the v0.4
+        # writer queued, with the author it recorded (the migration approves such items).
+        return self.control.enqueue_review(
+            host="codex", connection_id=self.grant.connection_id, kind="create", title="Theme",
+            content="The user seems to like dark themes.", review_reason="inferred",
+            metadata={"project": GENERAL.project, "namespace": GENERAL.namespace,
+                      "author": ai_author("codex", self.grant.connection_id, client=CLIENT)})
 
     def test_an_approved_ai_proposal_keeps_the_connection_as_author(self):
         review_id = self.queue_a_guess()

@@ -46,8 +46,9 @@ PROBE = os.environ.get("BIO_CE_DAY_MCP_PROBE")  # print every answer instead of 
 
 
 def _create(**overrides):
+    # Rule change, v0.5 V4b (M10): bio_memory_create names its space.
     values = {"title": "Prefers tea", "content": "The user prefers green tea in the afternoon.",
-              "category": "preference", "confidence": "high", "evidence": "user_stated"}
+              "category": "preference", "confidence": "high", "evidence": "user_stated", "space": "General"}
     values.update(overrides)
     return values
 
@@ -152,7 +153,12 @@ class MCPInputFuzzTests(unittest.TestCase):
         text = " ".join(getattr(part, "text", "") for part in result.content)
         folded = text.casefold()
         if not result.is_error:
-            status = (result.structured_content or {}).get("status", "")
+            content = result.structured_content or {}
+            status = content.get("status", "")
+            # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §10): every refusal is status "refused" with a code; a
+            # stale revision (code stale_revision) is what "conflict" was.
+            if status == "refused":
+                return ("conflict" if content.get("code") == "stale_revision" else REJECTED), text
             return (status if status in (REJECTED, "conflict") else f"ok:{status}"), text
         if "unknown tool" in folded or "not found" in folded and "tool" in folded:
             return "unknown-tool", text
@@ -232,7 +238,7 @@ class MCPInputFuzzTests(unittest.TestCase):
 
         first, second = asyncio.run(asyncio.wait_for(scenario(), timeout=60))
         self.assertEqual(first.structured_content["status"], "created", first)
-        self.assertEqual(second.structured_content["status"], "duplicate", second)
+        self.assertEqual(second.structured_content["status"], "already_exists", second)  # V4b rule change (§10)
         self.assertEqual(len(self.data()["memories"]), 2)
 
 

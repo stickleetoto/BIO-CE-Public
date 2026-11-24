@@ -73,6 +73,9 @@ class CaptureConnectionsUiTests(unittest.TestCase):
             self.assertFalse(self.page.toggle_capture("claude"))
         self.assertIsNone(self.control.capture_setting("capture.enabled.claude-code"))
 
+    # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §2, §9.3): the app runs no collection pass any more
+    # (ui.app.CAPTURE_CLOSED); this file is one of the test_capture_* files deleted in V5.
+    @unittest.skip("v0.5 V4: conversation capture is closed; deleted in V5 (§9.3)")
     def test_agreeing_records_the_choice_and_reads_at_once(self):
         with patch.object(self.page, "ask_capture_consent", return_value=30), patch.object(self.app, "notify"):
             self.assertTrue(self.page.toggle_capture("claude"))
@@ -96,6 +99,7 @@ class CaptureConnectionsUiTests(unittest.TestCase):
         finally:
             dialog.destroy()
 
+    @unittest.skip("v0.5 V4: conversation capture is closed (no pass finds candidates); deleted in V5 (§9.3)")
     def test_the_dashboard_lines(self):
         dashboard = self.app.dashboard
         self.assertEqual(dashboard.show_capture(), (0, 0))

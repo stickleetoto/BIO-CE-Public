@@ -76,7 +76,8 @@ class KoreanAndSpacePathTests(unittest.TestCase):
                     found = await client.call_tool("bio_memory_search", {"query": "배포 금요일"})
                     created = await client.call_tool("bio_memory_create", {
                         "title": "선호 언어", "content": "사용자는 답변을 한국어로 받는 것을 선호한다.",
-                        "category": "preference", "confidence": "high", "evidence": "user_stated"})
+                        "category": "preference", "confidence": "high", "evidence": "user_stated",
+                        "space": "General"})  # rule change, v0.5 V4b (M10): create names its space
                     return found, created
             finally:
                 errlog.close()
@@ -120,19 +121,19 @@ class DuplicateReviewRequestTests(unittest.TestCase):
         return self.writer.create(title="Standing desk", content=content, category="preference",
                                   confidence="medium", evidence="inferred")
 
+    # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): an uncertain proposal is refused ("ask the user") instead of
+    # queued, so a repeat can't fill the queue: every one is refused and nothing is queued or stored.
     def test_the_same_uncertain_proposal_is_queued_once(self):
         first, second = self.propose(), self.propose()
-        self.assertEqual(first["status"], "queued_for_review")
-        self.assertEqual(second["status"], "queued_for_review")
-        self.assertEqual(second["review_id"], first["review_id"], "the repeat points at the pending item")
-        self.assertEqual(self.control.pending_review_count(), 1)
-        ReviewService(self.service._store, self.control, SCOPE).approve(first["review_id"])
-        self.assertEqual(self.service.count(), 1)
+        for result in (first, second):
+            self.assertEqual((result["status"], result["code"]), ("refused", "needs_user_confirmation"))
+        self.assertEqual(self.control.pending_review_count(), 0)
+        self.assertEqual(self.service.count(), 0)
 
     def test_a_different_proposal_is_queued_separately(self):
         self.propose()
         self.propose(content="The user might prefer a quiet room for long calls.")
-        self.assertEqual(self.control.pending_review_count(), 2)
+        self.assertEqual(self.control.pending_review_count(), 0)
 
     def test_a_repeated_retraction_request_is_queued_once(self):
         # Rule change, v0.5 V1 (owner 2026-11-24): a retraction happens at once, so nothing is queued; the same
@@ -145,11 +146,15 @@ class DuplicateReviewRequestTests(unittest.TestCase):
         self.assertEqual(self.control.pending_review_count(), 0)
 
     def test_a_handled_proposal_can_be_proposed_again(self):
-        first = self.propose()
-        ReviewService(self.service._store, self.control, SCOPE).reject(first["review_id"])
+        # Rule change, V4b (§1.1): the handled item is one an earlier version queued; proposing it again now is
+        # refused and does not reopen it.
+        review_id = self.control.enqueue_review(host="codex", connection_id=None, kind="create",
+                                                title="Standing desk", review_reason="inferred",
+                                                content="The user might prefer a standing desk in the afternoon.")
+        ReviewService(self.service._store, self.control, SCOPE).reject(review_id)
         again = self.propose()
-        self.assertNotEqual(again["review_id"], first["review_id"], "a rejected item is not reused")
-        self.assertEqual(self.control.pending_review_count(), 1)
+        self.assertEqual(again["status"], "refused")
+        self.assertEqual(self.control.pending_review_count(), 0)
 
 
 if __name__ == "__main__":

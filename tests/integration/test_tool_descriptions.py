@@ -38,9 +38,14 @@ class ToolDescriptionTests(unittest.TestCase):
         text = " ".join(self.descriptions["bio_memory_create"].split())
         self.assertIn("When to call: the user states or confirms a fact about themselves or their project", text)
         self.assertIn("Search first", text)
-        self.assertIn("confidence high) is saved at once", text)
-        self.assertIn("waits for the user's review", text)
-        self.assertIn("Collect mode it goes to the inbox", text)
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1, §10): one write rule, no review and no inbox; space is
+        # named; a refusal says what to do next.
+        self.assertIn("(evidence user_stated / user_confirmed) is saved at once", text)
+        self.assertIn("refused with code needs_user_confirmation: ask the user first", text)
+        self.assertIn("Pass space with a name from bio_space_list", text)
+        self.assertIn('status "already_exists" with its space', text)
+        self.assertNotIn("review", text)
+        self.assertNotIn("inbox", text)
 
     def test_update_says_when_to_call_and_that_deleting_is_never_automatic(self):
         text = " ".join(self.descriptions["bio_memory_update"].split())

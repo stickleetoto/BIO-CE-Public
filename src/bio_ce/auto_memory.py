@@ -54,7 +54,9 @@ from bio_ce.core.models import (
 )
 from bio_ce.memory_policy import (
     DUPLICATE,
+    INVALID_REQUEST,
     PERSONAL_PATH_REASON,
+    REFUSAL_NEXT_STEPS,
     REJECT,
     REVIEW,
     STORE,
@@ -68,8 +70,16 @@ from bio_ce.memory_policy import (
     prepare_text,
 )
 from bio_ce.inbox import _kept_chain, _kept_in, erase_kept_for, kept_originals
-from bio_ce.spaces import PERSONAL_SPACE
+from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
+
+
+def refusal(code: str, message: str, next_step: str, **extra: Any) -> dict[str, Any]:
+    """v0.5 V4 (BIO_CE_V05_MODEL.md §10): the one shape of every refusal. Nothing was stored or changed.
+
+    ``reasons`` repeats ``message`` for hosts that read the v0.4 field."""
+    return {"status": "refused", "code": code, "message": message, "next_step": next_step, "reasons": [message],
+            **{key: value for key, value in extra.items() if value is not None}}
 
 
 AUTO_SOURCE_TYPE = "ai-auto-memory"
@@ -115,70 +125,100 @@ class AutoMemoryWriter:
     ) -> dict[str, Any]:
         self.model = model
         host = self._authorize_write()
-        collect = self._collecting()
-        limit = self.control.inbox_settings()["file_content_limit"] if collect and evidence == "external_content" \
-            else None
-        prepared = prepare_text(title, content, profile=os.environ.get("USERPROFILE"), size_limit=limit)
+        # v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): one path for every connection. The old saving mode (collect) is not
+        # read; nothing goes to an inbox or the review queue, and a local path is stored like any other text (M12).
+        prepared = prepare_text(title, content, profile=os.environ.get("USERPROFILE"))
         if prepared.rejection is not None:
             detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
                                   decision=prepared.rejection.summary)
             return self._rejected(host, "create", prepared.rejection, title, detail)
         title, content = prepared.title, prepared.content
-        if collect:
-            return self._collect_create(host, prepared, category=category, confidence=confidence,
-                                        evidence=evidence, reason=reason)
         store = SQLiteMemoryStore(self.database)
         try:
-            existing = self._similar(store, f"{title}\n{content}")
+            existing, where = self._similar_everywhere(store, f"{title}\n{content}")
             decision = decide_create(
                 title=title, content=content, category=category, confidence=confidence,
                 evidence=evidence, existing=existing,
             )
-            if decision.action == STORE and prepared.absolute_paths:
-                if self._personal_writable():
-                    return self._personal_path_inbox(store, host, prepared, category=category, confidence=confidence,
-                                                     evidence=evidence, reason=reason)
-                decision = Decision(REVIEW, (PERSONAL_PATH_REASON,))
             detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
                                   decision=decision.summary, paths_redacted=prepared.paths_redacted)
             if decision.action == REJECT:
                 return self._rejected(host, "create", decision, title, detail)
             if decision.action == DUPLICATE:
+                space = where[decision.duplicate_of]
                 self.control.record(host=host, connection_id=self.connection_id, action="create",
-                                    outcome="duplicate", memory_id=decision.duplicate_of, title=title, detail=detail)
-                current = store.read(self.scope, decision.duplicate_of)
-                return {"status": "duplicate", "memory_id": current.memory_id,
-                        "revision_id": current.revision_id, "reasons": list(decision.reasons)}
-            self._check_rate(host)
-            if decision.action == REVIEW:
-                return self._redacted(self._queue(host, "create", title, content, decision.summary, detail),
-                                      prepared)
+                                    outcome="duplicate", memory_id=decision.duplicate_of, title=title,
+                                    detail={**detail, "existing_space": space.space_id})
+                current = store.read(space.curated, decision.duplicate_of)
+                result = {"status": "already_exists", "memory_id": current.memory_id,
+                          "revision_id": current.revision_id, "existing_space": space.display_name,
+                          "reasons": list(decision.reasons)}
+                if space.curated != self.scope:  # M16: the same text in another space the connection can read
+                    result["next_step"] = (f"It is in the space {space.display_name!r}. If this memory belongs in the "
+                                           "space you asked for, move it with bio_memory_move; otherwise leave it.")
+                return result
+            refused = self._rate_refusal(host, "create")
+            if refused is not None:
+                return refused
             with self.control.held_write():  # a locked control file fails here, before the memory is stored
                 revision = store.add(self.scope, title=title, content=content,
                                      source=self._source(category, confidence, evidence, reason))
                 self.control.record(host=host, connection_id=self.connection_id, action="create",
                                     outcome="created", memory_id=revision.memory_id,
                                     revision_id=revision.revision_id, title=title, detail=detail)
-            similar = self._similar_notice(store, decision.similar)
+            similar = self._similar_notice(store, decision.similar, where)
         finally:
             store.close()
         result = {"status": "created", "memory_id": revision.memory_id, "revision_id": revision.revision_id,
                   "revision_number": revision.revision_number}
-        if similar:  # v0.5 (M1): stored, and the similar ones are named
+        if similar:  # v0.5 (M1): stored, and the similar ones are named with their space
             result["similar"] = similar
             result["next_step"] = ("Clean up (bio_memory_update or bio_memory_retract) only if you are sure it is the "
                                    "same fact; otherwise leave both as they are.")
         return self._redacted(result, prepared)
 
-    def _similar_notice(self, store: SQLiteMemoryStore, memory_ids) -> list[dict[str, Any]]:
+    def _similar_notice(self, store: SQLiteMemoryStore, memory_ids, where: Mapping[str, Space]
+                        ) -> list[dict[str, Any]]:
         found = []
         for memory_id in memory_ids:
+            space = where[memory_id]
             try:
-                revision = store.read(self.scope, memory_id)
+                revision = store.read(space.curated, memory_id)
             except MemoryNotFoundError:
                 continue
-            found.append({"memory_id": memory_id, "title": revision.title, "content": revision.content})
+            found.append({"memory_id": memory_id, "space": space.display_name, "title": revision.title,
+                          "content": revision.content})
         return found
+
+    def _readable_spaces(self) -> list[Space]:
+        """M16: the spaces this connection can read, the one written to first. Personal only when writing to it,
+        so a personal memory never shows in the answer to a write elsewhere."""
+        mine: list[Space] = []
+        others: list[Space] = []
+        try:
+            spaces = [*self.control.spaces(), PERSONAL_SPACE]
+        except Exception:  # noqa: BLE001 - without the list, only the space written to is compared
+            spaces = []
+        for space in spaces:
+            if space.curated == self.scope:
+                mine.append(space)
+            elif not space.is_personal and self.control.space_access(self.connection_id, space)[0]:
+                others.append(space)
+        if not mine:  # a grant bound to one scope, or a space the list does not show
+            mine.append(Space("bound", "bound", self.scope.project, self.scope.project,
+                              namespace=self.scope.namespace))
+        return mine + others
+
+    def _similar_everywhere(self, store: SQLiteMemoryStore, text: str
+                            ) -> tuple[tuple[tuple[str, str], ...], dict[str, Space]]:
+        found: list[tuple[str, str]] = []
+        where: dict[str, Space] = {}
+        for space in self._readable_spaces():
+            for memory_id, other in self._similar(store, text, scope=space.curated):
+                if memory_id not in where:
+                    where[memory_id] = space
+                    found.append((memory_id, other))
+        return tuple(found), where
 
     def update(
         self,
@@ -206,31 +246,17 @@ class AutoMemoryWriter:
                                   decision=prepared.rejection.summary, previous_revision_id=expected_revision_id)
             return self._rejected(host, "update", prepared.rejection, title, detail, memory_id=memory_id)
         title, content = prepared.title, prepared.content
-        collect = self._collecting()
-        if collect and self._in_inbox(memory_id):
-            return self._collect_update(host, prepared, memory_id=memory_id,
-                                        expected_revision_id=expected_revision_id, change_type=change_type,
-                                        confidence=confidence, evidence=evidence, reason=reason)
         store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
             if not resolving and is_marked(self.control, store, memory_id):
                 return self._refused(host, "update", "marked_wrong", memory_id=memory_id)
             if current.revision_id != expected_revision_id:
-                self.control.record(host=host, connection_id=self.connection_id, action="update",
-                                    outcome="conflict", memory_id=memory_id, title=current.title,
-                                    detail={"reason": "stale expected_revision_id"})
-                return {"status": "conflict", "memory_id": memory_id, "current_revision_id": current.revision_id,
-                        "reasons": ["the memory changed since it was read; read it again and retry"]}
+                return self._stale(host, "update", current)
             decision = decide_update(
                 title=title, content=content, change_type=change_type, confidence=confidence, evidence=evidence,
                 current_text=f"{current.title}\n{current.content or ''}",
             )
-            if decision.action == STORE and prepared.absolute_paths:
-                decision = Decision(REVIEW, (PERSONAL_PATH_REASON,))
-            if decision.action == STORE and collect:
-                decision = Decision(REVIEW, ("in collect mode, changes to curated memories wait for the user's "
-                                             "review",))
             detail = self._detail(change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
                                   decision=decision.summary, previous_revision_id=expected_revision_id,
                                   paths_redacted=prepared.paths_redacted)
@@ -249,11 +275,9 @@ class AutoMemoryWriter:
                     return braked
                 if other:
                     detail["other_author"] = True
-            self._check_rate(host)
-            if decision.action == REVIEW:
-                return self._redacted(self._queue(host, "update", title, content, decision.summary, detail,
-                                                  memory_id=memory_id, expected_revision_id=expected_revision_id),
-                                      prepared)
+            refused = self._rate_refusal(host, "update", memory_id)
+            if refused is not None:
+                return refused
             try:
                 with self.control.held_write():  # a locked control file fails here, before the memory changes
                     revision = store.revise(
@@ -264,10 +288,7 @@ class AutoMemoryWriter:
                                         outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
                                         title=title, detail=detail)
             except RevisionConflictError:
-                self.control.record(host=host, connection_id=self.connection_id, action="update",
-                                    outcome="conflict", memory_id=memory_id, title=title, detail=detail)
-                return {"status": "conflict", "memory_id": memory_id,
-                        "reasons": ["the memory changed while saving; read it again and retry"]}
+                return self._stale(host, "update", store.read(self.scope, memory_id))
         finally:
             store.close()
         return self._redacted({"status": "updated", "memory_id": memory_id, "revision_id": revision.revision_id,
@@ -284,22 +305,20 @@ class AutoMemoryWriter:
         """
         host = self._authorize_write()
         validate_revision_id(expected_revision_id)  # malformed: invalid request, not a conflict (item G)
-        if self._collecting() and self._in_inbox(memory_id):
-            return self._collect_retract(host, memory_id=memory_id, expected_revision_id=expected_revision_id,
-                                         reason=reason)
         store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
             if current.revision_id != expected_revision_id:
-                return {"status": "conflict", "memory_id": memory_id, "current_revision_id": current.revision_id,
-                        "reasons": ["the memory changed since it was read; read it again and retry"]}
+                return self._stale(host, "retract", current)
             if not resolving and is_marked(self.control, store, memory_id):
                 return self._refused(host, "retract", "marked_wrong", memory_id=memory_id)
             other = self._other_author(current)
             braked = self._brake_refusal(host, "retract", memory_id, other_author=other, retract=True)
             if braked is not None:
                 return braked
-            self._check_rate(host)
+            refused = self._rate_refusal(host, "retract", memory_id)
+            if refused is not None:
+                return refused
             detail = self._detail(reason=reason)
             if other:
                 detail["other_author"] = True
@@ -311,8 +330,7 @@ class AutoMemoryWriter:
                                         outcome="retracted", memory_id=memory_id, revision_id=revision.revision_id,
                                         title=current.title, detail=detail)
             except RevisionConflictError:
-                return {"status": "conflict", "memory_id": memory_id,
-                        "reasons": ["the memory changed while retracting; read it again and retry"]}
+                return self._stale(host, "retract", store.read(self.scope, memory_id))
         finally:
             store.close()
         return {"status": "retracted", "memory_id": memory_id, "revision_id": revision.revision_id,
@@ -339,8 +357,25 @@ class AutoMemoryWriter:
         message, next_step = self._REFUSALS[key or code]
         self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rejected",
                             memory_id=memory_id, detail={"code": code, **({"brake": key[6:]} if key else {})})
-        return {"status": "rejected", "code": code, "memory_id": memory_id, "reasons": [message],
-                "next_step": next_step}
+        return refusal(code, message, next_step, memory_id=memory_id)
+
+    def _stale(self, host: str, action: str, current: MemoryRevision) -> dict[str, Any]:
+        """v0.5 V4: the memory changed after it was read: refused with the revision it has now."""
+        self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rejected",
+                            memory_id=current.memory_id, title=current.title,
+                            detail={"code": "stale_revision", "reason": "stale expected_revision_id"})
+        return refusal("stale_revision", "the memory changed since it was read",
+                       "Read it again, take the change into account, and send it again with the new revision_id.",
+                       memory_id=current.memory_id, current_revision_id=current.revision_id)
+
+    def _rate_refusal(self, host: str, action: str, memory_id: str | None = None) -> dict[str, Any] | None:
+        """v0.5 V4: the hourly write limit is a refusal like the others (it used to raise a tool error)."""
+        if self.control.writes_since(self.connection_id, timedelta(hours=1)) < self.max_writes_per_hour:
+            return None
+        self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rate-limited",
+                            memory_id=memory_id, detail={"code": "rate_limited"})
+        return refusal("rate_limited", f"this connection made {self.max_writes_per_hour} memory changes within the "
+                       "last hour", "Wait a while before saving more; nothing was changed.", memory_id=memory_id)
 
     def _other_author(self, current: MemoryRevision) -> bool:
         """Whether another author wrote this revision: the user, another connection, an import, or unknown."""
@@ -607,10 +642,12 @@ class AutoMemoryWriter:
                   memory_id: str | None = None) -> dict[str, Any]:
         # Never keep text that contained a secret, not even its title.
         logged_title = None if decision.secret_kinds else title
-        # v0.5 V1: every refusal carries a code, so the Connections card can count them by reason.
+        # v0.5 V1: every refusal carries a code, so the Connections card can count them by reason. V4: the code
+        # says why (BIO_CE_V05_MODEL.md §1.1) and the AI is told what to do next.
+        code = decision.code or INVALID_REQUEST
         self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rejected",
-                            memory_id=memory_id, title=logged_title, detail={**detail, "code": "policy"})
-        return {"status": "rejected", "code": "policy", "reasons": list(decision.reasons)}
+                            memory_id=memory_id, title=logged_title, detail={**detail, "code": code})
+        return refusal(code, decision.summary, REFUSAL_NEXT_STEPS[code], memory_id=memory_id)
 
     def _queue(self, host: str, kind: str, title: str, content: str | None, why: str, detail: dict[str, Any],
                *, memory_id: str | None = None, expected_revision_id: str | None = None,

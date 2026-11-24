@@ -54,6 +54,19 @@ DUPLICATE = "duplicate"
 REVIEW = "review"
 REJECT = "reject"
 
+# v0.5 V4 (BIO_CE_V05_MODEL.md §1.1, §10): every refusal carries one of these codes and says what to do next.
+NEEDS_USER_CONFIRMATION = "needs_user_confirmation"
+REFUSED_CONTENT = "refused_content"
+NOT_LASTING = "not_lasting"
+INVALID_REQUEST = "invalid_request"
+REFUSAL_NEXT_STEPS = {
+    NEEDS_USER_CONFIRMATION: "Ask the user. Save it again with evidence=user_confirmed only if they confirm it; "
+                             "otherwise store nothing.",
+    REFUSED_CONTENT: "Leave that part out and save again, or store nothing.",
+    NOT_LASTING: "Store only a lasting fact, preference, or decision the user stated or confirmed.",
+    INVALID_REQUEST: "Fix the request (see the message) and send it again.",
+}
+
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -104,6 +117,7 @@ class Decision:
     duplicate_of: str | None = None
     secret_kinds: tuple[str, ...] = field(default=())
     similar: tuple[str, ...] = field(default=())  # v0.5: ids of similar (not the same) memories, a notice only
+    code: str = ""  # v0.5 V4: the refusal code the AI gets (REFUSAL_CODES)
 
     @property
     def summary(self) -> str:
@@ -146,11 +160,9 @@ def _path_like(token: str) -> bool:
     return True
 
 
-_PROFILE_ROOT = re.compile(r"(?i)\b([A-Z]):([\\/])Users\2([^\\/\s\"'`<>|]+)")
 _ABSOLUTE_PATH = re.compile(
     r"(?i)(?:\b[A-Z]:[\\/][^\s\"'`<>|]+|\\\\[^\\\s]+\\[^\s\"'`<>|]+|(?<![\w.~%])/(?:home|Users|root|mnt|var|etc|opt|srv)/[^\s\"'`<>|]+)"
 )
-_ANONYMOUS_PROFILE = re.compile(r"(?i)\b[A-Z]:([\\/])Users\1<user>(?:[\\/][^\s\"'`|]*)?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,29 +183,33 @@ def prepare_text(title: str, content: str, *, profile: str | None, size_limit: i
     2. Instructions aimed at an AI assistant: refused.
     3. Size (only for file-derived text, ``size_limit``): too long is refused with "summarize and save again";
        BIO CE never cuts text itself.
-    4. The user's profile folder becomes %USERPROFILE%, and other users' profile folders lose the user name.
-    5. Any absolute path left is a personal path: the write goes to the user's review queue, not to storage.
+    4. This computer's current user profile folder becomes %USERPROFILE% (M23); nothing else in a path changes.
+    5. ``absolute_paths`` says whether a local path is left. A memory write stores it like any other text (M12).
     """
     secrets_found = detect_secrets(title, content)
     if secrets_found:
         return PreparedText(title, content, Decision(
             REJECT, ("secrets and sensitive identifiers are never stored (" + ", ".join(secrets_found) + ")",),
-            secret_kinds=secrets_found))
+            secret_kinds=secrets_found, code=REFUSED_CONTENT))
     if detect_injection(title, content):
-        return PreparedText(title, content, Decision(REJECT, ("the text contains instructions aimed at an AI assistant",)))
+        return PreparedText(title, content, Decision(
+            REJECT, ("the text contains instructions aimed at an AI assistant",), code=REFUSED_CONTENT))
     if size_limit is not None and len(title or "") + len(content or "") > size_limit:
         return PreparedText(title, content, Decision(REJECT, (
             f"text taken from a file or page can be at most {size_limit} characters (title and content together); "
-            "summarize the part the user asked for and save again",)))
+            "summarize the part the user asked for and save again",), code=REFUSED_CONTENT))
     new_title, changed_title = redact_profile_paths(title, profile)
     new_content, changed_content = redact_profile_paths(content, profile)
-    # Profile folders already reduced to X:\Users\<user>\... carry no user name, so they are not "left over".
-    absolute = any(_ABSOLUTE_PATH.search(_ANONYMOUS_PROFILE.sub("", text)) for text in (new_title, new_content))
+    absolute = any(_ABSOLUTE_PATH.search(text or "") for text in (new_title, new_content))
     return PreparedText(new_title, new_content, None, changed_title or changed_content, absolute)
 
 
 def redact_profile_paths(text: str, profile: str | None) -> tuple[str, bool]:
-    """Replace the user's profile folder with %USERPROFILE% and other users' names with <user>."""
+    """Replace this computer's current user profile folder with %USERPROFILE%.
+
+    v0.5 V4 (owner 2026-11-24, M23): only that folder. Other users' and other devices' paths stay exactly as written
+    (before, other users' names became ``<user>``).
+    """
     if not text:
         return text, False
     result = text
@@ -202,8 +218,6 @@ def redact_profile_paths(text: str, profile: str | None) -> tuple[str, bool]:
         for variant in {root, root.replace("\\", "/"), root.replace("/", "\\")}:
             result = re.sub(re.escape(variant) + r"(?=[\\/]|\b|$)", lambda _m: "%USERPROFILE%", result,
                             flags=re.IGNORECASE)
-    result = _PROFILE_ROOT.sub(lambda m: f"{m.group(1)}:{m.group(2)}Users{m.group(2)}<user>"
-                               if m.group(3) != "<user>" else m.group(0), result)
     return result, result != text
 
 
@@ -276,7 +290,7 @@ def decide_create(
     if common is not None:
         return common
     if category not in CATEGORIES:
-        return Decision(REJECT, (f"category must be one of: {', '.join(CATEGORIES)}",))
+        return Decision(REJECT, (f"category must be one of: {', '.join(CATEGORIES)}",), code=INVALID_REQUEST)
     candidate = f"{title}\n{content}"
     # v0.5 (owner 2026-11-24): only the same text is "already there"; a similar one (the old 0.82 / containment
     # test) is stored and named as a notice, never refused.
@@ -286,15 +300,9 @@ def decide_create(
             return Decision(DUPLICATE, ("an equivalent memory already exists",), duplicate_of=memory_id)
         if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
             similar.append(memory_id)
-    similar_ids = tuple(similar)
-    if category == "correction":
-        return Decision(REVIEW, ("a correction should update the memory it corrects; it was kept for the user "
-                                 "to review because no matching memory was given",), similar=similar_ids)
-    if evidence not in TRUSTED_EVIDENCE or confidence != "high":
-        return Decision(REVIEW, ("not stated or confirmed by the user with high confidence",), similar=similar_ids)
-    if _CREDENTIAL_WORDS.search(f"{title} {content}"):
-        return Decision(REVIEW, ("mentions credentials or sensitive identifiers",), similar=similar_ids)
-    return Decision(STORE, ("user-stated durable information",), similar=similar_ids)
+    # v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): nothing waits for review. Category and confidence are recorded and never
+    # decide; a credential word without a value is stored (a value is refused by the secret check).
+    return Decision(STORE, ("user-stated durable information",), similar=tuple(similar))
 
 
 def decide_collect(
@@ -357,17 +365,15 @@ def decide_update(
     if common is not None:
         return common
     if change_type not in CHANGE_TYPES:
-        return Decision(REJECT, (f"change_type must be one of: {', '.join(CHANGE_TYPES)}",))
+        return Decision(REJECT, (f"change_type must be one of: {', '.join(CHANGE_TYPES)}",), code=INVALID_REQUEST)
+    # v0.5 V4 (§1.1): a conflict the AI cannot settle is refused, never overwritten and never queued.
+    if change_type == "conflict":
+        return Decision(REJECT, ("BIO CE never overwrites a memory when it is unclear which version is right",),
+                        code=NEEDS_USER_CONFIRMATION)
     # v0.5 (owner 2026-11-24): "unchanged" only for the same text (normalize_same); a number, case or symbol that
     # differs is a change ("port 8080" -> "port 8081" is updated).
     if same_text(title, content, *_split(current_text)):
         return Decision(DUPLICATE, ("the memory already says this",))
-    if change_type == "conflict":
-        return Decision(REVIEW, ("conflicting information is never overwritten automatically",))
-    if evidence not in TRUSTED_EVIDENCE or confidence != "high":
-        return Decision(REVIEW, ("changes need a high-confidence statement or confirmation from the user",))
-    if _CREDENTIAL_WORDS.search(f"{title} {content}"):
-        return Decision(REVIEW, ("mentions credentials or sensitive identifiers",))
     return Decision(STORE, (f"user {change_type}",))
 
 
@@ -375,22 +381,23 @@ def _common_checks(title: str, content: str, confidence: str, evidence: str) -> 
     secrets_found = detect_secrets(title, content)
     if secrets_found:
         return Decision(REJECT, ("secrets and sensitive identifiers are never stored (" + ", ".join(secrets_found)
-                                 + ")",), secret_kinds=secrets_found)
+                                 + ")",), secret_kinds=secrets_found, code=REFUSED_CONTENT)
     if evidence not in EVIDENCE:
-        return Decision(REJECT, (f"evidence must be one of: {', '.join(EVIDENCE)}",))
+        return Decision(REJECT, (f"evidence must be one of: {', '.join(EVIDENCE)}",), code=INVALID_REQUEST)
     if confidence not in CONFIDENCE:
-        return Decision(REJECT, (f"confidence must be one of: {', '.join(CONFIDENCE)}",))
-    if evidence in ("external_content", "tool_output"):
-        return Decision(REJECT, ("content from documents, web pages, or tool output is not stored automatically; "
-                                 "the user must state or confirm it",))
+        return Decision(REJECT, (f"confidence must be one of: {', '.join(CONFIDENCE)}",), code=INVALID_REQUEST)
     if detect_injection(title, content):
-        return Decision(REJECT, ("the text contains instructions aimed at an AI assistant",))
-    if confidence == "low":
-        return Decision(REJECT, ("low-confidence guesses are not stored",))
+        return Decision(REJECT, ("the text contains instructions aimed at an AI assistant",), code=REFUSED_CONTENT)
+    # v0.5 V4 (§1.1): only what the user stated or confirmed is stored; a guess, a document, a page or tool output
+    # is refused with "ask the user". Confidence no longer decides (a low one used to be refused).
+    if evidence not in TRUSTED_EVIDENCE:
+        return Decision(REJECT, ("only what the user stated or confirmed is stored (evidence user_stated or "
+                                 "user_confirmed)",), code=NEEDS_USER_CONFIRMATION)
     if _TRIVIAL.match(content or "") or len((content or "").strip()) < MIN_CONTENT_CHARS:
-        return Decision(REJECT, ("too short or trivial to be a lasting memory",))
+        return Decision(REJECT, ("too short or trivial to be a lasting memory",), code=NOT_LASTING)
     if (content or "").rstrip().endswith(("?", "？")):
-        return Decision(REJECT, ("a question is not a lasting fact; store the answer the user confirmed instead",))
+        return Decision(REJECT, ("a question is not a lasting fact; store the answer the user confirmed instead",),
+                        code=NOT_LASTING)
     return None
 
 
@@ -419,6 +426,11 @@ POLICY_TEXT = """BIO CE memory policy (enforced by the BIO CE server):
 
 
 __all__ = [
+    "INVALID_REQUEST",
+    "NEEDS_USER_CONFIRMATION",
+    "NOT_LASTING",
+    "REFUSAL_NEXT_STEPS",
+    "REFUSED_CONTENT",
     "CATEGORIES",
     "CHANGE_TYPES",
     "COLLECT_EVIDENCE",

@@ -113,13 +113,15 @@ class CommunityAdapterTests(unittest.TestCase):
             saved = session.propose(STATED, request_id="r1")
             self.assertEqual(saved.status, WriteStatus.SAVED)
             self.assertTrue(saved.persisted)
+            # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): a guess is refused ("ask the user"), not queued; the
+            # engine contract's REJECTED covers it (WriteStatus is unchanged).
             pending = session.propose(INFERRED, request_id="r2")
-            self.assertEqual(pending.status, WriteStatus.PENDING_REVIEW)
+            self.assertEqual(pending.status, WriteStatus.REJECTED)
             self.assertFalse(pending.persisted)
-            self.assertIsNotNone(pending.review_id)
+            self.assertIsNone(pending.review_id)
             self.assertEqual(session.propose(STATED, request_id="r3").status, WriteStatus.DUPLICATE)
-            self.assertEqual(self.service.count(), 3, "the pending proposal must not be stored")
-            self.assertEqual(self.control.pending_review_count(), 1)
+            self.assertEqual(self.service.count(), 3, "the refused proposal must not be stored")
+            self.assertEqual(self.control.pending_review_count(), 0)
         finally:
             session.close()
 

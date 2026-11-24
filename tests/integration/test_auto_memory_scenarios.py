@@ -117,7 +117,7 @@ class AutoMemoryScenarioTests(unittest.TestCase):
 
         first, again, reworded = self.run_async(scenario())
         self.assertEqual(first["status"], "created")
-        self.assertEqual(again["status"], "duplicate")
+        self.assertEqual(again["status"], "already_exists")  # rule change, V4b (§10): was "duplicate"
         self.assertEqual(again["memory_id"], first["memory_id"])
         # Rule change, v0.5 V4 (owner 2026-11-24, M1 and the narrow "same text" rule): a reworded memory is stored
         # and the earlier one is named as similar; only the same text is "already there".
@@ -133,7 +133,7 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         self.assertEqual(saved.source.metadata["evidence"], "user_stated")
         self.assertEqual(saved.source.metadata["connection_id"], self.grant.connection_id)
 
-    def test_03_04_clear_correction_updates_but_ambiguous_conflict_waits_for_review(self):
+    def test_03_04_clear_correction_updates_but_ambiguous_conflict_is_refused(self):
         async def scenario():
             async with self.client() as client:
                 made = await self.create(client, title="Release day", category="decision",
@@ -156,8 +156,10 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         made, corrected, conflict, stale = self.run_async(scenario())
         self.assertEqual(corrected["status"], "updated")
         self.assertEqual(corrected["revision_number"], 2)
-        self.assertEqual(conflict["status"], "queued_for_review")
-        self.assertEqual(stale["status"], "conflict")
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1, §10): an ambiguous conflict is refused with "ask the
+        # user" instead of waiting for review, and a stale revision is a refusal with its code.
+        self.assertEqual((conflict["status"], conflict["code"]), ("refused", "needs_user_confirmation"))
+        self.assertEqual((stale["status"], stale["code"]), ("refused", "stale_revision"))
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
             current = store.read(SCOPE, made["memory_id"])
@@ -165,17 +167,16 @@ class AutoMemoryScenarioTests(unittest.TestCase):
             store.close()
         self.assertIn("Mondays", current.content)
         self.assertEqual(current.revision_number, 2, "the ambiguous conflict must not overwrite")
-        pending = self.control.reviews()
-        self.assertEqual([item.kind for item in pending], ["update"])
-        self.assertIn("Wednesdays", pending[0].content)
+        self.assertEqual(self.control.reviews(), ())
 
     def test_05_06_07_one_off_questions_secrets_and_injected_instructions_are_refused(self):
         attempts = {
             "question": dict(title="Weather question", content="What is the weather in Seoul today?",
                              category="work_context"),
             "greeting": dict(title="Greeting", content="안녕하세요", category="recurring_fact"),
+            # Rule change, V4b (§1.1): confidence no longer decides; a guess is refused by its evidence.
             "guess": dict(title="Maybe likes Rust", content="The user might like Rust, perhaps.",
-                          confidence="low"),
+                          confidence="low", evidence="inferred"),
             "api key": dict(title="OpenAI key", content=f"The user's API key is {FAKE_KEY}", category="work_context"),
             "password ko": dict(title="서버 비밀번호", content="서버 비밀번호는 Tr0ub4dor&3 이다", category="work_context"),
             "external doc": dict(title="Policy from README",
@@ -195,7 +196,7 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         results = self.run_async(scenario())
         for name, result in results.items():
             with self.subTest(name):
-                self.assertEqual(result["status"], "rejected", result)
+                self.assertEqual(result["status"], "refused", result)  # rule change, V4b (§10): was "rejected"
         self.assertEqual(self.current_titles(), {"Seed note"})
         self.assertEqual(self.control.reviews(status=None), ())
         stored_everywhere = self.audit_text()
@@ -297,7 +298,8 @@ class AutoMemoryScenarioTests(unittest.TestCase):
                 return made, [r.structured_content["status"] for r in results]
 
         made, statuses = self.run_async(scenario())
-        self.assertEqual(sorted(statuses), ["conflict", "updated"])
+        self.assertEqual(sorted(statuses), ["refused", "updated"])  # rule change, V4b (§10): the loser is refused
+        # with code stale_revision (was status "conflict")
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
             history = store.history(SCOPE, made["memory_id"])
@@ -417,14 +419,8 @@ class AutoMemoryScenarioTests(unittest.TestCase):
             self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 1, "memory schema is unchanged")
 
     def test_review_queue_approval_with_user_edits(self):
-        async def scenario():
-            async with self.client() as client:
-                return await self.create(client, title="Prefers short answers", category="preference",
-                                         content="The user seems to prefer short answers.", evidence="inferred",
-                                         confidence="medium")
-
-        queued = self.run_async(scenario())
-        self.assertEqual(queued["status"], "queued_for_review")
+        queued = self.run_async(self._queue_inferred("Prefers short answers",
+                                                     "The user seems to prefer short answers."))
         store = SQLiteMemoryStore(self.database)
         try:
             revision = ReviewService(store, self.control, SCOPE).approve(
@@ -473,7 +469,7 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         made, results = self.run_async(scenario())
         for name, result in results.items():
             with self.subTest(name):
-                self.assertEqual(result["status"], "rejected", result)
+                self.assertEqual(result["status"], "refused", result)  # rule change, V4b (§10): was "rejected"
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
             current = store.read(SCOPE, made["memory_id"])
@@ -558,7 +554,8 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         made = self.run_async(codex_session())
         found, again = self.run_async(claude_session())
         self.assertIn(made["memory_id"], [hit["memory_id"] for hit in found["results"]])
-        self.assertEqual((again["status"], again["memory_id"]), ("duplicate", made["memory_id"]))
+        # Rule change, V4b (§10): "duplicate" is now "already_exists".
+        self.assertEqual((again["status"], again["memory_id"]), ("already_exists", made["memory_id"]))
         session = self.hook("session-start", {"cwd": str(self.root), "source": "startup"}, host="claude",
                             connection_id=claude.connection_id, token=claude_token)
         self.assertIn("Shell preference", session)
@@ -575,23 +572,34 @@ class AutoMemoryScenarioTests(unittest.TestCase):
                                  confidence="high", evidence="user_stated")
 
         self.assertEqual([create(writer, index)["status"] for index in range(3)], ["created"] * 3)
-        with self.assertRaises(AccessDenied):
-            create(writer, 3)
-        self.assertEqual(create(writer, 0)["status"], "duplicate", "a duplicate changes nothing, so it is not limited")
+        # Rule change, V4b (BIO_CE_V05_MODEL.md §1.1): the hourly limit is a refusal with a code, not a tool error.
+        limited = create(writer, 3)
+        self.assertEqual((limited["status"], limited["code"]), ("refused", "rate_limited"))
+        self.assertEqual(create(writer, 0)["status"], "already_exists",
+                         "the same text changes nothing, so it is not limited")
         other, _token = self.control.create_grant("claude")
         self.control.set_mode(other.connection_id, MODE_AUTO_MEMORY)
         other_writer = AutoMemoryWriter(self.database, self.control, scope=SCOPE, connection_id=other.connection_id,
                                         max_writes_per_hour=3)
         self.assertEqual(create(other_writer, 3)["status"], "created")
-        self.assertIn(("write", "rate-limited"),
+        self.assertIn(("create", "rate-limited"),  # V4b: recorded under the action it refused
                       [(entry.action, entry.outcome) for entry in self.control.recent_activity(limit=20)])
         self.assertEqual(len(self.current_titles()), 5)
 
     async def _queue_inferred(self, title: str, content: str) -> dict:
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): a guess is refused over MCP now ...
         async with self.client() as client:
-            queued = await self.create(client, title=title, content=content, evidence="inferred", confidence="medium")
-        self.assertEqual(queued["status"], "queued_for_review")
-        return queued
+            refused = await self.create(client, title=title, content=content, evidence="inferred", confidence="medium")
+        self.assertEqual((refused["status"], refused["code"]), ("refused", "needs_user_confirmation"))
+        # ... so the waiting guess is one the v0.4 writer queued, as it recorded it (the migration approves these).
+        from bio_ce.authorship import AUTHOR, ai_author
+        review_id = self.control.enqueue_review(
+            host="codex", connection_id=self.grant.connection_id, kind="create", title=title, content=content,
+            review_reason="not stated or confirmed by the user with high confidence",
+            metadata={"category": "preference", "confidence": "medium", "evidence": "inferred",
+                      "project": SCOPE.project, "namespace": SCOPE.namespace,
+                      AUTHOR: ai_author("codex", self.grant.connection_id)})
+        return {"status": "queued_for_review", "review_id": review_id}
 
     def hook(self, event: str, payload: dict, *, token: str | None = None, host: str = "codex",
              connection_id: str | None = None) -> str:

@@ -156,7 +156,7 @@ class WrongFlagTests(_Fixture):
                 "title": "Deploy day", "content": "The user deploys on Thursdays.", "change_type": "correction",
                 "confidence": "high", "evidence": "user_stated"}))
         result = self.call(self.codex, self.codex_token, steps)
-        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(result["status"], "refused")  # rule change, V4b (§10): was "rejected"
         self.assertIn("bio_memory_pending", " ".join(result["reasons"]))
         self.assertEqual(self.service.read(self.deploy.memory_id).revision_id, self.deploy.revision_id)
 

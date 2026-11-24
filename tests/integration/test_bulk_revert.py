@@ -175,13 +175,21 @@ class PreviewAndApplyTests(_Fixture):
 
 class InboxTests(_Fixture):
     def test_inbox_items_are_listed_as_skipped_not_reverted(self):
-        from bio_ce.control_store import SAVE_COLLECT
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): the writer no longer saves to the inbox, so the inbox
+        # item is one the v0.4 collect mode saved for this connection, with the source it wrote.
+        from bio_ce.authorship import AUTHOR, ai_author
+        from bio_ce.core.models import SourceProvenance
+        from bio_ce.inbox import inbox_scope
+        from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
-        self.control.set_connection_settings(self.codex.connection_id, save_mode=SAVE_COLLECT)
-        result = self.writer(self.codex).create(title="Inbox", content="The user might like tea.",
-                                                category="preference", confidence="medium", evidence="inferred")
-        self.assertIn(result["status"], ("collected", "saved_to_inbox", "inbox", "created", "queued_for_review"),
-                      result)
+        store = SQLiteMemoryStore(self.database)
+        try:
+            store.add(inbox_scope(GENERAL), title="Inbox", content="The user might like tea.", source=SourceProvenance(
+                "ai-auto-memory", f"codex:{self.codex.connection_id}",
+                {"host": "codex", "connection_id": self.codex.connection_id, "stage": "inbox", "guess": True,
+                 AUTHOR: ai_author("codex", self.codex.connection_id, client=CLIENT)}))
+        finally:
+            store.close()
         time.sleep(0.05)
         plan = self.service.bulk_revert_preview(self.control, self.codex.connection_id, self.start, now())
         reasons = {item.reason for item in plan.skipped}

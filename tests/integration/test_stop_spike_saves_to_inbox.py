@@ -22,6 +22,12 @@ from bio_ce.core.models import MemoryScope
 from bio_ce.host_hooks import STOP_INSTRUCTION
 from bio_ce.inbox import inbox_scope
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+import pytest
+
+# Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §2, §9.3): saving to the inbox is closed; what the Stop hook asks for is
+# now saved by the one write rule (evidence user_stated / user_confirmed only), which test_v4_write_model covers. This
+# file is one of those §9.3 deletes in V5; until then it is skipped, not changed.
+pytestmark = pytest.mark.skip(reason="v0.5 V4: saving to the inbox is closed; this file is deleted in V5 (§9.3)")
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 

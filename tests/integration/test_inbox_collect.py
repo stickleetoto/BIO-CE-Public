@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 from mcp import Client, StdioServerParameters, stdio_client
+import pytest
 
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.control_store import (
@@ -29,6 +30,11 @@ from bio_ce.host_hooks import HookRequest, build_context
 from bio_ce.inbox import inbox_scope, run_expiry
 from bio_ce.mcp_server import TOKEN_ENVIRONMENT_VARIABLE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+# Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1, §9.3): collect mode and saving to the inbox are closed, so the
+# behavior this file tests no longer exists. The file is one of those §9.3 deletes in V5; until then it is skipped,
+# not changed. Old inbox items are covered by the migration tests (test_v3_migration*) and the kept tests.
+pytestmark = pytest.mark.skip(reason="v0.5 V4: collect mode is closed; this file is deleted in V5 (§9.3)")
 
 
 GENERAL = MemoryScope("bio-ce-personal", "default")

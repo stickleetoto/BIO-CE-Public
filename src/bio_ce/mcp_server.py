@@ -41,7 +41,7 @@ from pydantic import Field
 from bio_ce import display_version
 from bio_ce.authorship import author_name, author_of, without_authorship
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
-from bio_ce.auto_memory import AutoMemoryWriter
+from bio_ce.auto_memory import AutoMemoryWriter, refusal
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration
 from bio_ce.control_store import AccessDenied, ControlStore, ControlStoreError, control_database_for
@@ -459,6 +459,24 @@ def create_mcp_server(
             _logger.error("%s storage error", name)
             raise ToolError("Memory storage is unavailable.") from None
 
+    def space_required(space: str | None, project: str | None, namespace: str | None) -> dict[str, Any] | None:
+        """v0.5 V4 (M10): bio_memory_create names its space. A connection that serves one fixed scope has no
+        spaces and keeps working without one."""
+        control_store = access.control
+        if space is not None or project is not None or namespace is not None or control_store is None \
+                or (scope.project, scope.namespace) != (GENERAL_PROJECT, CURATED_NAMESPACE):
+            return None
+        names = readable_spaces()
+        try:
+            host = control_store.grant(connection_id).host
+            control_store.record(host=host, connection_id=connection_id, action="create", outcome="rejected",
+                                 detail={"code": "space_required"})
+        except (ControlStoreError, sqlite3.Error, AccessDenied):
+            pass  # the refusal still goes out; nothing was stored
+        return refusal("space_required", "bio_memory_create needs space; nothing was stored",
+                       "Send it again with space set to a name from suggested_spaces (bio_space_list has the "
+                       "descriptions), or space='General' when no space fits.", suggested_spaces=names)
+
     def guarded_write(name: str, action: Callable[[AutoMemoryWriter], dict[str, Any]], *, space: str | None,
                       project: str | None, namespace: str | None, ctx: Context | None = None) -> dict[str, Any]:
         with request_activity():
@@ -626,12 +644,16 @@ def create_mcp_server(
         When to call: the user states or confirms a fact about themselves or their project, a
         preference, or a decision (with its reason) that will matter in later conversations.
         Search first; if it is already there, or it changed, use bio_memory_update instead.
-        What happens (saving mode Curated): what the user stated or confirmed (evidence
-        user_stated / user_confirmed, confidence high) is saved at once; anything else, such as a
-        guess (inferred), waits for the user's review, and a low-confidence guess is refused. In
-        Collect mode it goes to the inbox. BIO CE refuses secrets and content from documents or
-        tools, and returns status "duplicate" for an equivalent memory.
+        Pass space with a name from bio_space_list (space='General' when no space fits).
+        What happens: what the user stated or confirmed (evidence user_stated / user_confirmed)
+        is saved at once. Anything else (a guess, a document, a page, tool output) is refused with
+        code needs_user_confirmation: ask the user first. The same text already stored gives
+        status "already_exists" with its space; a similar memory is saved and listed in "similar".
+        Every refusal has status "refused", a code, and next_step.
         """
+        missing = space_required(space, project, namespace)
+        if missing is not None:
+            return missing
         return guarded_write("bio_memory_create", lambda writer: writer.create(
             title=title, content=content, category=category, confidence=confidence, evidence=evidence,
             reason=reason, model=model,
@@ -657,12 +679,13 @@ def create_mcp_server(
 
         When to call: something the user said changes a stored fact, preference, or decision.
         Search for it first and pass its memory_id and revision_id. Use change_type "correction"
-        only when the user clearly corrected the stored fact; "refinement" when they added to it;
-        "conflict" when facts disagree and it is unclear which is right (BIO CE then asks the
-        user). What happens (saving mode Curated): a correction or refinement the user stated or
-        confirmed with high confidence is saved at once as a new revision (earlier ones stay in its
-        history); anything else waits for review. To remove a memory, use bio_memory_retract
-        (the user can bring it back).
+        only when the user clearly corrected the stored fact and "refinement" when they added to it.
+        What happens: a change the user stated or confirmed is saved at once as a new revision
+        (earlier ones stay in its history). When facts disagree and it is unclear which is right,
+        ask the user first: change_type "conflict", or evidence the user did not state or confirm,
+        is refused with code needs_user_confirmation. A memory that changed after you read it is
+        refused with code stale_revision (read it again). To remove a memory, use
+        bio_memory_retract (the user can bring it back).
         """
         return guarded_write("bio_memory_update", lambda writer: writer.update(
             memory_id=memory_id, expected_revision_id=expected_revision_id, title=title, content=content,
@@ -722,7 +745,7 @@ def create_mcp_server(
             def refused(code: str, message: str, next_step: str, **extra: Any) -> dict[str, Any]:
                 control_store.record(host=host, connection_id=connection_id, action="space-create",
                                      outcome="rejected", detail={"code": code})
-                return {"status": "rejected", "code": code, "reasons": [message], "next_step": next_step, **extra}
+                return refusal(code, message, next_step, **extra)
 
             if same is not None:
                 return refused("space_exists", f"A space called {same.display_name!r} already exists.",
@@ -775,7 +798,7 @@ def create_mcp_server(
             def refused(code: str, message: str, next_step: str) -> dict[str, Any]:
                 control_store.record(host=host, connection_id=connection_id, action="space-move",
                                      outcome="rejected", detail={"code": code})
-                return {"status": "rejected", "code": code, "reasons": [message], "next_step": next_step}
+                return refusal(code, message, next_step)
 
             if source.space_id == "bound" or target.space_id == "bound":
                 raise ToolError("This connection serves one fixed scope; it has no spaces to move between.")

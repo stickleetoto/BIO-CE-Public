@@ -75,7 +75,8 @@ class CreateTests(_Fixture):
             with self.subTest(label=label):
                 first = self.create(old, title=label)
                 again = self.create(new, title=label)
-                self.assertEqual((again["status"], again["memory_id"]), ("duplicate", first["memory_id"]))
+                # Rule change (V4b, BIO_CE_V05_MODEL.md §10): the status "duplicate" is now "already_exists".
+                self.assertEqual((again["status"], again["memory_id"]), ("already_exists", first["memory_id"]))
 
 
 class UpdateTests(_Fixture):

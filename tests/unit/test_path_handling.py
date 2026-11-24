@@ -1,8 +1,9 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""Paths in memory text: relative paths are not secrets, profile folders lose the user name, other absolute paths
-wait for the user's review. All names and paths here are synthetic."""
+"""Paths in memory text: relative paths are not secrets, this computer's current user profile folder becomes
+%USERPROFILE%, and every other path is stored as written (v0.5 V4b, M12 and M23; before, other users' names became
+<user> and other absolute paths waited for review). All names and paths here are synthetic."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from unittest import mock
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.control_store import ControlStore, MODE_AUTO_MEMORY, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
-from bio_ce.memory_policy import PERSONAL_PATH_REASON, REJECT, detect_secrets, prepare_text
+from bio_ce.memory_policy import REJECT, detect_secrets, prepare_text
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 
@@ -52,15 +53,18 @@ class ProfilePathTests(unittest.TestCase):
         self.assertFalse(result.absolute_paths)
         self.assertNotIn("SyntheticUser", result.content)
 
+    # Rule change, v0.5 V4b (owner 2026-11-24, M23): only this computer's current user profile folder is replaced;
+    # other users' and other devices' paths stay exactly as written (they used to become <user>).
     def test_a_longer_name_that_starts_with_the_profile_name_is_another_user(self):
         result = prepared(r"Shared files are in C:\Users\SyntheticUserTwo\Shared.")
-        self.assertEqual(result.content, r"Shared files are in C:\Users\<user>\Shared.")
+        self.assertEqual(result.content, r"Shared files are in C:\Users\SyntheticUserTwo\Shared.")
+        self.assertFalse(result.paths_redacted)
 
-    def test_other_users_lose_their_name_and_are_not_left_over_paths(self):
+    def test_other_users_paths_stay_as_written(self):
         result = prepared(r"The build agent writes to D:\Users\builder01\cache and E:/Users/someone/out.")
-        self.assertEqual(result.content, r"The build agent writes to D:\Users\<user>\cache and E:/Users/<user>/out.")
-        self.assertTrue(result.paths_redacted)
-        self.assertFalse(result.absolute_paths)
+        self.assertEqual(result.content, r"The build agent writes to D:\Users\builder01\cache and E:/Users/someone/out.")
+        self.assertFalse(result.paths_redacted)
+        self.assertTrue(result.absolute_paths)
 
     def test_title_is_redacted_too(self):
         result = prepared("Plain content without paths.", title=r"Notes in C:\Users\SyntheticUser\notes")
@@ -135,25 +139,23 @@ class WriterPathTests(unittest.TestCase):
         self.assertEqual(result["status"], "created")
         self.assertNotIn("paths_redacted", result)
 
-    def test_absolute_path_waits_for_review_and_is_not_stored(self):
+    # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1, M12): a text with a local path is stored like any other; it
+    # no longer waits for review.
+    def test_absolute_path_is_stored_as_written(self):
         result = self.create(r"The user keeps the client repository at D:\work\client-app.")
-        self.assertEqual(result["status"], "queued_for_review")
-        self.assertEqual(result["reasons"], [PERSONAL_PATH_REASON])
-        store = SQLiteMemoryStore(self.database, read_only=True)
-        try:
-            self.assertEqual(len(store.search(SCOPE, "client repository", limit=5)), 0)
-        finally:
-            store.close()
-        pending = self.control.pending_review_count()
-        self.assertEqual(pending, 1)
+        self.assertEqual(result["status"], "created")
+        self.assertEqual(self.stored(result["memory_id"]).content,
+                         r"The user keeps the client repository at D:\work\client-app.")
+        self.assertEqual(self.control.pending_review_count(), 0)
 
-    def test_update_with_an_absolute_path_waits_for_review(self):
+    def test_update_with_an_absolute_path_is_saved(self):
         result = self.writer.update(
             memory_id=self.seed.memory_id, expected_revision_id=self.seed.revision_id, title="Build folder",
             content=r"The user builds release candidates in \\buildserver\share\bio.", change_type="refinement",
             confidence="high", evidence="user_stated")
-        self.assertEqual(result["status"], "queued_for_review")
-        self.assertEqual(self.stored(self.seed.memory_id).revision_id, self.seed.revision_id)
+        self.assertEqual(result["status"], "updated")
+        self.assertEqual(self.stored(self.seed.memory_id).content,
+                         r"The user builds release candidates in \\buildserver\share\bio.")
 
     def test_update_with_a_profile_path_is_saved_redacted(self):
         result = self.writer.update(
@@ -168,7 +170,7 @@ class WriterPathTests(unittest.TestCase):
     def test_secret_next_to_a_path_is_refused_and_its_title_is_not_logged(self):
         result = self.create(rf"The user's key {FAKE_KEY} sits in C:\Users\SyntheticUser\keys.",
                              title="Key location")
-        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(result["status"], "refused")  # rule change, V4b (§10): was "rejected"
         self.assertEqual(self.control.pending_review_count(), 0)
 
 

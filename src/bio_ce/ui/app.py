@@ -79,6 +79,7 @@ NAVIGATION = (  # (page, text key, icon, shortcut)
 )
 CAPTURE_FIRST_MS = 5_000  # R2 §3.2: the first collection pass 5 seconds after the app opens ...
 CAPTURE_EVERY_MS = 10 * 60 * 1000  # ... then every 10 minutes while it is open
+CAPTURE_CLOSED = True  # v0.5 V4: no collection pass runs (run_capture)
 DEFAULT_SIZE = (1200, 780)
 MINIMUM_SIZE = (860, 560)
 
@@ -898,7 +899,12 @@ class BIOCEDesktop:
 
     def run_capture(self, *, only: str | None = None, quiet: bool = True) -> bool:
         """One collection pass on a worker thread, with connections of its own; nothing runs (no thread, no file
-        opened) while no host is turned on. Read now (``quiet=False``) says what it found."""
+        opened) while no host is turned on. Read now (``quiet=False``) says what it found.
+
+        v0.5 V4 (BIO_CE_V05_MODEL.md §2, §12): conversation capture is closed, so no new candidates are made; the
+        candidates already there go to the migration file. The code goes in V5."""
+        if CAPTURE_CLOSED:
+            return False
         hosts = [host for host in self.capture_hosts_on() if only is None or host == only]
         if not hosts or self._capture_busy:
             return False

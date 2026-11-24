@@ -101,7 +101,7 @@ class UnicodeFormTests(unittest.TestCase):
         for title, content in TEXTS:
             result = writer.create(title=title, content=content, category="preference", confidence="high",
                                    evidence="user_stated")
-            self.assertEqual(result["status"], "duplicate", (title, result))
+            self.assertEqual(result["status"], "already_exists", (title, result))  # rule change, V4b (§10)
         other = writer.create(title="고양이", content="사용자는 고양이 두 마리를 키운다.", category="preference",
                               confidence="high", evidence="user_stated")
         self.assertEqual(other["status"], "created")  # positive control

@@ -70,7 +70,8 @@ class SpaceCreateTests(unittest.TestCase):
         for name in ("project a", "Project-A", "PROJECT_A", "알파", "c++", "Personal"):
             with self.subTest(name=name):
                 refused = payload(self.create(name))
-                self.assertEqual((refused["status"], refused["code"]), ("rejected", "space_exists"), refused)
+                # Rule change, V4b (BIO_CE_V05_MODEL.md §10): every refusal has status "refused" (was "rejected").
+                self.assertEqual((refused["status"], refused["code"]), ("refused", "space_exists"), refused)
                 self.assertIn("next_step", refused)
         for name in ("Project B", "C#", "C"):
             with self.subTest(name=name):
@@ -91,7 +92,7 @@ class SpaceCreateTests(unittest.TestCase):
         for number in range(5):
             self.assertEqual(payload(self.create(f"Space {number}"))["status"], "created")
         refused = payload(self.create("Space 5"))
-        self.assertEqual((refused["status"], refused["code"]), ("rejected", "daily_limit"))
+        self.assertEqual((refused["status"], refused["code"]), ("refused", "daily_limit"))  # V4b rule change (§10)
         self.assertNotIn("Space 5", self.names())
         with closing(sqlite3.connect(self.control.path)) as raw:
             raw.execute("UPDATE audit_log SET recorded_at = strftime('%Y-%m-%dT%H:%M:%fZ', recorded_at, '-25 hours') "

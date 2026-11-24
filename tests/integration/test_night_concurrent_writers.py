@@ -173,7 +173,8 @@ async def _mcp_writer(tag: str, params, count: int, seed: int, errlog, ready: as
                 tool = "bio_memory_create"
                 arguments = {"title": f"Host note {marker}", "content": f"{marker} {_words(rng)}",
                              "category": "preference", "confidence": "high", "evidence": "user_stated",
-                             "reason": "night concurrency test"}
+                             "reason": "night concurrency test",
+                             "space": "General"}  # rule change, v0.5 V4b (M10): create names its space
             elif op == "update":
                 slot = rng.randrange(len(pool))
                 entry["memory_id"] = pool[slot][0]
@@ -534,7 +535,8 @@ class ConcurrentWritersTests(unittest.TestCase):
                 holder.append(_hold_write_lock(self.control_path, 7.0))
                 return await asyncio.wait_for(client.call_tool("bio_memory_create", {
                     "title": f"Host note {marker}", "content": f"{marker} {_words(random.Random(7))}",
-                    "category": "preference", "confidence": "high", "evidence": "user_stated"}), timeout=CALL_TIMEOUT)
+                    "category": "preference", "confidence": "high", "evidence": "user_stated",
+                    "space": "General"}), timeout=CALL_TIMEOUT)  # rule change, V4b (M10)
 
         result = asyncio.run(scenario())
         for thread in holder:
@@ -551,11 +553,12 @@ class ConcurrentWritersTests(unittest.TestCase):
         summary = self._run(count, server_code=_SERVER_REAL)
         for name in ("mcp-c", "mcp-d"):
             writer = summary["writers"][name]
-            limited = sum(n for text, n in writer["explicit_errors"].items() if "Too many automatic" in text)
             self.assertEqual(writer["successes"], 30, writer)
             # Rule change, v0.5 V1: a brake refusal is its own explicit answer and does not count as a change.
-            refused = writer["statuses"].get("rejected", 0)
-            self.assertEqual(limited, count - 30 - refused, writer)
+            # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): the hourly limit is a refusal too (status "refused",
+            # code rate_limited), not a tool error; every call past the limit gets one of the two refusals.
+            self.assertEqual(writer["statuses"].get("refused", 0), count - 30, writer)
+            self.assertFalse([text for text in writer["explicit_errors"] if "Too many automatic" in text], writer)
         self.assertEqual(summary["writers"]["app"]["successes"], count, summary["writers"]["app"])
 
 

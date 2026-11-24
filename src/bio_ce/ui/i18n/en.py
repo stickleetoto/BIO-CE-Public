@@ -1955,6 +1955,9 @@ STRINGS: dict[str, object] = {
     "svc.policy.duplicate_update": "an equivalent memory already exists; update it instead if the user changed "
                                    "something",
     "svc.policy.duplicate": "an equivalent memory already exists",
+    "svc.policy.conflict_refused": "BIO CE never overwrites a memory when it is unclear which version is right",
+    "svc.policy.needs_confirmation": "only what the user stated or confirmed is stored (evidence user_stated or "
+                                     "user_confirmed)",
     # exporter.py
     "svc.export.space": "Choose at least one space.",
     "svc.export.space_gone": "A chosen space no longer exists.",

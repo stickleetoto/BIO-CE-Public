@@ -98,13 +98,16 @@ class HeldWriteTests(unittest.TestCase):
             confidence="high", evidence="user_stated"))
 
     def test_collect_create_and_update_under_a_locked_control_file_change_nothing(self):
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): the collect setting is no longer read, so this is the one
+        # write path with that setting left on; it still fails and changes nothing under the lock.
         self.control.set_connection_settings(self.grant.connection_id, save_mode=SAVE_COLLECT)
         self._fails_and_changes_nothing(lambda: self.writer.create(
             title="Bike", content="The user rides a bike to work on Fridays.", category="work_context",
             confidence="medium", evidence="user_stated"))
         created = self.writer.create(title="Bike", content="The user rides a bike to work on Fridays.",
                                      category="work_context", confidence="medium", evidence="user_stated")
-        self.assertEqual(created["stage"], "inbox")
+        self.assertEqual(created["status"], "created")
+        self.assertNotIn("stage", created)
         self._fails_and_changes_nothing(lambda: self.writer.update(
             memory_id=created["memory_id"], expected_revision_id=created["revision_id"], title="Bike",
             content="The user rides a bike to work on Fridays and Mondays.", change_type="refinement",

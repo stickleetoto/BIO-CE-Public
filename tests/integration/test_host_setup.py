@@ -174,7 +174,9 @@ class HostSetupTests(unittest.TestCase):
         self.assertIn("Editor theme", out.getvalue())
         guess = writer.create(title="Maybe tea", content="The user might like tea.", category="preference",
                               confidence="medium", evidence="inferred")
-        self.assertEqual(guess["status"], "queued_for_review", "a guess waits for review")
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): a guess is refused with "ask the user" (it used to wait
+        # for review).
+        self.assertEqual((guess["status"], guess["code"]), ("refused", "needs_user_confirmation"))
 
     def test_disconnect_puts_every_file_back_byte_for_byte(self):
         for host in self.hosts():
