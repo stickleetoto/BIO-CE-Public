@@ -180,13 +180,13 @@ class PrePushTests(unittest.TestCase):
     def test_the_hook_refuses_a_real_push_and_has_no_way_around(self):
         # Through git itself, with the repository's hook: the stand-in gitleaks is not the pinned executable, so
         # the push is refused whatever is in the environment or on the command line.
+        # Installed as scripts/install_prepush.ps1 does: both files in one folder outside the checkout.
         hooks = self.base / "hooks"
-        (hooks / "scripts").mkdir(parents=True)
-        shutil.copy(ROOT / ".githooks" / "pre-push", hooks / "pre-push")
-        shutil.copy(ROOT / "scripts" / "prepush_check.py", self.repo.path / "prepush_check.py")
-        script = (hooks / "pre-push").read_text(encoding="utf-8").replace(
-            '"$root/scripts/prepush_check.py"', f'"{(self.repo.path / "prepush_check.py").as_posix()}"')
-        (hooks / "pre-push").write_text(script, encoding="utf-8", newline="\n")
+        hooks.mkdir()
+        hook_text = (ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+        self.assertNotIn("\r", hook_text)
+        (hooks / "pre-push").write_text(hook_text, encoding="utf-8", newline="\n")
+        shutil.copy(ROOT / "scripts" / "prepush_check.py", hooks / "prepush_check.py")
         self.repo.git("config", "core.hooksPath", hooks.as_posix())
         self.repo.git("config", "bioce.gitleaks", str(self.fake))
         self.repo.git("config", "bioce.privateHashes", str(self.hashes))
@@ -207,6 +207,29 @@ class PrePushTests(unittest.TestCase):
         source = (ROOT / "scripts" / "prepush_check.py").read_text(encoding="utf-8")
         for word in ("argparse", "getopt", "SKIP", "--force", "--allow"):
             self.assertNotIn(word, source)
+
+    @unittest.skipUnless(os.environ.get("BIO_CE_GITLEAKS") and shutil.which("pwsh"),
+                         "the real gitleaks or PowerShell 7 is not here")
+    def test_install_puts_the_hook_outside_every_checkout(self):
+        for folder in ("scripts", ".githooks"):
+            shutil.copytree(ROOT / folder, self.repo.path / folder,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        install = self.repo.path / "scripts" / "install_prepush.ps1"
+        real = os.environ["BIO_CE_GITLEAKS"]
+
+        def run(target: Path, gitleaks: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["pwsh", "-NoProfile", "-File", str(install), "-Target", str(target),
+                                   "-Gitleaks", gitleaks, "-PrivateHashes", str(self.hashes)],
+                                  capture_output=True, text=True)
+
+        self.assertNotEqual(run(self.repo.path / "inside", real).returncode, 0)
+        self.assertNotEqual(run(self.base / "installed", str(self.fake)).returncode, 0)
+        self.assertEqual(self.repo.git("config", "--get", "core.hooksPath"), str(self.base / "no-hooks"))
+        done = run(self.base / "installed", real)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.repo.git("config", "--get", "core.hooksPath"), (self.base / "installed").as_posix())
+        self.assertNotIn(b"\r", (self.base / "installed" / "pre-push").read_bytes())
+        self.assertTrue((self.base / "installed" / "prepush_check.py").is_file())
 
     @unittest.skipUnless(os.environ.get("BIO_CE_GITLEAKS"), "the real gitleaks is not configured here")
     def test_with_the_real_gitleaks(self):

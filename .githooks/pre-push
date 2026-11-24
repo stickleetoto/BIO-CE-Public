@@ -1,11 +1,16 @@
 #!/bin/sh
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
-# Every push runs gitleaks and the boundary scan first (scripts/prepush_check.py); any finding refuses the push.
-# Turned on per checkout with: git config core.hooksPath .githooks
+# Every push runs gitleaks and the boundary scan first (prepush_check.py); any finding refuses the push.
+# scripts/install_prepush.ps1 copies this file and prepush_check.py into one folder outside every checkout and
+# points core.hooksPath there, so a push from any worktree is checked. Anything missing refuses the push.
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
 root=$(git rev-parse --show-toplevel) || exit 1
+check="$here/prepush_check.py"
+[ -f "$check" ] || check="$root/scripts/prepush_check.py"
+[ -f "$check" ] || { echo "pre-push: refused, prepush_check.py not found" >&2; exit 1; }
 python="$root/.venv/Scripts/python.exe"
 [ -x "$python" ] || python="$root/.venv/bin/python"
 [ -x "$python" ] || python=$(command -v python3 || command -v python)
 [ -n "$python" ] || { echo "pre-push: refused, no Python to run the check" >&2; exit 1; }
-exec "$python" -I "$root/scripts/prepush_check.py" "$@"
+exec "$python" -I "$check" "$@"

@@ -3,3 +3,5 @@ LICENSE -text
 NOTICE -text
 packaging/notices/*.rst -text
 tests/fixtures/released_v041/*.py -text
+# Shell scripts git runs: a CR would break them.
+.githooks/* text eol=lf
