@@ -619,6 +619,26 @@ STRINGS: dict[str, object] = {
     "connections.bulk.open": "Undo what this tool wrote…",
     "connections.bulk.not_connected": "Available once {name} is connected.",
     "bulk.title": "Undo what {name} wrote",
+    # v0.5 V3 (owner 2026-11-24): the one-time migration question
+    "migration.title": "Items left from earlier versions",
+    "migration.counts": "Inbox {inbox} · waiting requests {reviews} · suggestions {proposals} · "
+                        "conversation candidates {candidates}",
+    "migration.point_memories": "To memories: inbox items and waiting new or changed memories become memories in "
+                                "the same space (a change only if the memory has not changed since).",
+    "migration.point_not": "Retraction requests and suggestions are not carried out; conversation candidates do not "
+                           "become memories. They are only in the file.",
+    "migration.point_file": "First, every item is saved to a file in the folder below, and a backup is made.",
+    "migration.point_undo": "You can undo it afterwards; nothing is deleted for good.",
+    "migration.folder": "File folder: {folder}",
+    "migration.choose_folder": "Choose folder…",
+    "migration.later": "Later",
+    "migration.clear_all": "Clear everything",
+    "migration.to_memories": "Make them memories",
+    "migration.clear_title": "Clear everything?",
+    "migration.clear_message": "Inbox items become deleted memories, and every waiting item is closed.",
+    "migration.clear_point_restore": "A deleted memory can be brought back from the Memories page.",
+    "migration.done": "Done: {made} became memories, {skipped} could not be applied (they are in the file). "
+                      "File: {file}",
     "bulk.intro": "Memories {name} changed in the period go back to the version right before its first change in "
                   "that period. Memories {name} made in the period are retracted (they can be brought back). A "
                   "memory someone else changed afterwards is left as it is and listed. Every change is a new version, "

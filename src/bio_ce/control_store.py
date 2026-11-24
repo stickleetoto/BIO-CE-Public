@@ -333,6 +333,16 @@ CREATE TABLE IF NOT EXISTS space_moves (
     undone_by TEXT
 );
 CREATE INDEX IF NOT EXISTS space_moves_memory ON space_moves(memory_id, moved_at);
+CREATE TABLE IF NOT EXISTS migration_items (
+    batch_id TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    made_revision_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (batch_id, memory_id)
+);
 """
 _SPACE_COLUMNS = (("description", "TEXT"), ("recall", "TEXT"))
 RECALL_ALWAYS = "always"
@@ -1099,6 +1109,55 @@ class ControlStore:
                 "SELECT COUNT(*) FROM space_moves WHERE connection_id = ? AND moved_at >= ? AND undoes IS NULL",
                 (connection_id, cutoff)).fetchone()
         return int(row[0])
+
+    # v0.5 V3: the one-time migration (BIO_CE_V05_MODEL.md §5) ---------------------------------------------------
+
+    def add_migration_item(self, batch_id: str, *, memory_id: str, scope, kind: str, made_revision_id: str) -> None:
+        with self._write():
+            self._connection.execute(
+                "INSERT OR REPLACE INTO migration_items (batch_id, memory_id, project, namespace, kind, "
+                "made_revision_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (batch_id, memory_id, scope.project, scope.namespace, kind, made_revision_id, _now()))
+
+    def migration_items(self, batch_id: str) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            rows = self._connection.execute("SELECT * FROM migration_items WHERE batch_id = ? ORDER BY rowid",
+                                            (batch_id,)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def set_migration_done(self, batch_id: str, *, choice: str, export_path: str) -> None:
+        value = json.dumps({"batch_id": batch_id, "choice": choice, "export": export_path, "at": _now()})
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES ('migration.v05', ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (value, _now()))
+
+    def migration_state(self) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute("SELECT value FROM app_settings WHERE key = 'migration.v05'").fetchone()
+        return json.loads(row[0]) if row is not None else None
+
+    def set_migration_undone(self, batch_id: str) -> None:
+        state = self.migration_state() or {}
+        if state.get("batch_id") == batch_id:
+            state["undone_at"] = _now()
+            with self._write():
+                self._connection.execute("UPDATE app_settings SET value = ?, updated_at = ? WHERE key = 'migration.v05'",
+                                         (json.dumps(state), _now()))
+
+    def close_capture_candidates(self, candidate_ids: list[int]) -> int:
+        """v0.5 migration: candidates go to the export file only (M7); here they are closed and their text erased."""
+        if not candidate_ids:
+            return 0
+        with self._write():
+            closed = 0
+            for candidate_id in candidate_ids:
+                closed += self._connection.execute(
+                    "UPDATE capture_candidates SET status = 'expired', decided_at = ?, title = '', content = '', "
+                    "quote = '' WHERE candidate_id = ? AND status IN ('held', 'pending')",
+                    (_now(), int(candidate_id))).rowcount
+        return closed
 
     def spaces_created_since(self, connection_id: str, since: timedelta) -> int:
         """Spaces this connection created in the window (v0.5 V2, M4: at most 5 a day)."""

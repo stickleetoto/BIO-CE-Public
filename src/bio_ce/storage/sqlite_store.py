@@ -722,6 +722,42 @@ class SQLiteMemoryStore:
                 "AND current_revision_id IS NOT NULL", ("%" + INBOX_SUFFIX,)).fetchall()
         return [(str(r[0]), str(r[1]), str(r[2]), str(r[3])) for r in rows]
 
+    def kept_items(self) -> list[tuple[str, MemoryScope]]:
+        """(memory_id, scope) of every current item kept for an undo ("<space>.inbox.kept"), in any space."""
+        with self._read_transaction():
+            rows = self._connection.execute(
+                "SELECT memory_id, project, namespace FROM memories WHERE namespace LIKE ? "
+                "AND current_revision_id IS NOT NULL", ("%" + INBOX_SUFFIX + KEPT_SUFFIX,)).fetchall()
+        return [(str(r[0]), MemoryScope(str(r[1]), str(r[2]))) for r in rows]
+
+    def location(self, memory_id: str) -> tuple[str, str] | None:
+        """(project, namespace) where a memory lives now, or None."""
+        with self._read_transaction():
+            row = self._connection.execute("SELECT project, namespace FROM memories WHERE memory_id = ?",
+                                           (validate_memory_id(memory_id),)).fetchone()
+        return (str(row[0]), str(row[1])) if row is not None else None
+
+    def leave_inbox(self, inbox: MemoryScope, curated: MemoryScope, memory_ids: Iterable[str]) -> int:
+        """v0.5 migration only (owner 2026-11-24, §5): inbox items become memories of the same space — the same ids,
+        revisions and authors; only their stage changes. Kept areas are never touched."""
+        _validate_scope(inbox)
+        _validate_scope(curated)
+        if not inbox.namespace.endswith(INBOX_SUFFIX) or inbox.namespace.endswith(KEPT_SUFFIX) \
+                or curated != MemoryScope(inbox.project, inbox.namespace[: -len(INBOX_SUFFIX)]):
+            raise ValidationError("leave_inbox moves an inbox item to its own space only")
+        moved = 0
+        stamp = utc_now()
+        with self._write_transaction():
+            for memory_id in sorted(set(memory_ids)):
+                if self._connection.execute(
+                        "UPDATE memories SET namespace = ?, updated_at = ? WHERE memory_id = ? AND project = ? "
+                        "AND namespace = ?",
+                        (curated.namespace, stamp, memory_id, inbox.project, inbox.namespace)).rowcount:
+                    self._connection.execute("UPDATE memory_fts SET namespace = ? WHERE memory_id = ?",
+                                             (curated.namespace, memory_id))
+                    moved += 1
+        return moved
+
     def marked_sensitive(self, scope: MemoryScope) -> set[str]:
         """Current memories in one scope whose source names sensitive labels (an import marks them, v0.4.3)."""
         _validate_scope(scope)

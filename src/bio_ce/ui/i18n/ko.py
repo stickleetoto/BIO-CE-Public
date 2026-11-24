@@ -577,6 +577,22 @@ STRINGS: dict[str, object] = {
     "connections.bulk.open": "이 도구가 쓴 것 되돌리기…",
     "connections.bulk.not_connected": "{name}이(가) 연결된 뒤에 쓸 수 있습니다.",
     "bulk.title": "{name}이(가) 쓴 것 되돌리기",
+    "migration.title": "이전 버전에서 남은 항목",
+    "migration.counts": "수집함 {inbox} · 검토 대기 {reviews} · 정리 제안 {proposals} · 대화 수집 후보 {candidates}",
+    "migration.point_memories": "기억으로: 수집함 항목과 기다리던 새 기억·고친 기억을 같은 공간의 기억으로 만듭니다"
+                                "(고친 기억은 그 사이 바뀌지 않았을 때만).",
+    "migration.point_not": "철회 요청과 정리 제안은 실행하지 않고, 대화 수집 후보는 기억으로 만들지 않습니다. 파일에만 남습니다.",
+    "migration.point_file": "먼저 모든 항목을 아래 폴더의 파일로 저장하고 백업을 만듭니다.",
+    "migration.point_undo": "나중에 되돌릴 수 있고, 영구히 지우는 것은 없습니다.",
+    "migration.folder": "파일 폴더: {folder}",
+    "migration.choose_folder": "폴더 고르기…",
+    "migration.later": "나중에",
+    "migration.clear_all": "전부 치우기",
+    "migration.to_memories": "기억으로 만들기",
+    "migration.clear_title": "전부 치울까요?",
+    "migration.clear_message": "수집함 항목은 삭제된 기억이 되고, 기다리던 항목은 모두 닫힙니다.",
+    "migration.clear_point_restore": "삭제된 기억은 기억 화면에서 되살릴 수 있습니다.",
+    "migration.done": "완료: {made}개가 기억이 되었고 {skipped}개는 적용하지 못했습니다(파일에 있음). 파일: {file}",
     "bulk.intro": "고른 기간에 {name}이(가) 바꾼 기억을, 그 기간 첫 변경 바로 앞의 버전으로 되돌립니다. 그 기간에 "
                   "{name}이(가) 만든 기억은 철회합니다(되살릴 수 있습니다). 그 뒤 다른 쪽이 바꾼 기억은 건드리지 않고 "
                   "목록에 보여 줍니다. 모든 변경은 새 버전으로 남고, 묶음 전체를 다시 되돌릴 수 있습니다.",

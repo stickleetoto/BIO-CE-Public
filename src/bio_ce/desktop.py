@@ -442,6 +442,24 @@ class DesktopMemoryService:
     def bulk_revert_batches(self, control: ControlStore) -> tuple[dict, ...]:
         return control.bulk_reverts()
 
+    # v0.5 V3: the one-time migration (bio_ce.migration) -----------------------------------------------------------
+
+    def migration_counts(self, control: ControlStore) -> dict[str, int]:
+        from bio_ce import migration
+        return migration.inventory(self._store, control).counts
+
+    def migrate_to_memories(self, control: ControlStore, folder):
+        from bio_ce import migration
+        return migration.to_memories(self, control, folder)
+
+    def migrate_clear_all(self, control: ControlStore, folder):
+        from bio_ce import migration
+        return migration.clear_all(self, control, folder)
+
+    def undo_migration(self, control: ControlStore, batch_id: str) -> dict:
+        from bio_ce import migration
+        return migration.undo(self, control, batch_id)
+
     def undo_by_retracting(self, memory_id: str, *, expected_revision_id: str) -> MemoryRevision:
         """An undo that retracts the memory a step made (owner A3: the Undo after approving a new memory); the
         author is a revert naming the revision it undid. For a memory an approval made: it keeps no inbox items, so

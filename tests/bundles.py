@@ -75,6 +75,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # backup carries the spaces' parts and a restore keeps the current file's values
     "tests/integration/test_v2_memory_move.py": None,
     "tests/integration/test_v2_spaces_backup.py": None,
+    # v0.5 V3: the migration exports and backs up first, drops nothing silently, never touches kept items, and can
+    # be undone; its backup is never pruned
+    "tests/integration/test_v3_migration.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     # Owner 2026-11-24 item 4: "wrong" marks and their waiting questions survive a restore; a marked memory is not

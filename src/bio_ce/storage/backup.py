@@ -253,7 +253,8 @@ def automatic_backups(folder: str | Path) -> list[Path]:
     found = []
     for path in directory.iterdir():
         match = _AUTOMATIC_NAME.match(path.name)
-        if match is not None and path.is_file():
+        # v0.5 V3 (owner 2026-11-24): the backup made before the migration is never pruned; the user deletes it.
+        if match is not None and path.is_file() and not path.name.startswith("auto-before-migration-"):
             found.append((match.group(1), path.name, path))
     return [path for _stamp, _name, path in sorted(found)]
 
