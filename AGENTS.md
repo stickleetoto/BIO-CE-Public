@@ -21,16 +21,22 @@ hooks for Codex and Claude Code. These rules apply to every agent and every task
    project into this repository or a build. Report Core needs as requests instead. CE must work fully without Core,
    and no unverified Core capability may be claimed.
 8. **Scan before anything leaves the machine.** Run gitleaks and a scan for private identifiers, local paths,
-   personal e-mail addresses, and credentials over the diff and the commit messages.
+   personal e-mail addresses, and credentials over the diff and the commit messages. The pre-push hook does this for
+   every push (below); run `scripts/prepush_check.py` by hand only in addition to it, never instead of it.
 9. **Security controls are not bypassed.** The memory policy (secret filter, prompt-injection guard, review queue)
    applies to every write. Host settings are changed only after the user confirms, with a backup first.
 
 ## CE-specific rules
 
-1. **`origin` is public.** Pushing to it, creating tags, and creating or publishing GitHub releases each need the
-   user's explicit approval. Push with explicit refspecs and `--atomic`; publish releases as drafts first.
-2. **The CI mirror is private.** Push to it only when the user asks, and only after confirming that the repository
-   is still private (for example `gh api repos/<owner>/<mirror> --jq .private`).
+1. **`origin` is public, and development happens there.** Every push runs the pre-push hook
+   (`scripts/install_prepush.ps1` installs it for every worktree): gitleaks and the boundary scan over each commit
+   the push adds; any finding, or a check that cannot run, refuses the push. Never push with `--no-verify`.
+   * A development branch (`dev/**`, `exp/**`, `wip/**`) may be pushed when the hook passes, without asking.
+   * `main`, `release/**`, every tag, and every GitHub release still need the user's explicit approval each time.
+   * Push with explicit refspecs and `--atomic`; never force push; publish releases as drafts first.
+2. **What stays outside this repository.** Evaluation sets, reports, the progress log, test evidence (JUnit files,
+   screenshots, run records), the private-name hash list, and anything from a real user's data folder are kept in
+   the project's folders outside this repository and are never committed. Tests use synthetic data only.
 3. **No new product name in public.** The display name will change in a later version. Until the user says the
    new name may be published, do not write it in commits, code, docs, or releases. Internal identifiers stay as
    they are (`BIO-CE` data folder, `bio-ce` MCP server, `bio_memory_*` tools, `BIO_CE_CONNECTION_TOKEN`).

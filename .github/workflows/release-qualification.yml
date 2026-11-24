@@ -13,7 +13,7 @@ on:
       previous_release:
         description: "Published release to upgrade from"
         required: true
-        default: "v0.4.3-rc1"
+        default: "v0.4.4-rc4"
 
 permissions:
   contents: read
@@ -130,9 +130,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS_RELEASE: ${{ inputs.previous_release }}  # passed as data, never spliced into the script
+          REPOSITORY: ${{ github.repository }}
         run: |
-          # Previous releases come from the PUBLIC repository (a private mirror has no releases) and must match a
-          # pinned SHA-256. To allow another release, verify its hash first and add it here.
+          # Previous releases are this repository's published releases and must match a pinned SHA-256. To allow
+          # another release, verify its hash first and add it here.
           $pinned = @{
             'v0.3.0-rc1' = '2d79e7d4c9dff1187ff90149a1bc7418f014f9c0209a6c984ffa5d2d741572ee'
             'v0.4.0-rc1' = 'fd5ca6e21d5fb44d1aee8505a2c7f92e2d332ba39c59015c095e878b3b044e09'
@@ -143,7 +144,7 @@ jobs:
           }
           if (-not $pinned.ContainsKey($env:PREVIOUS_RELEASE)) { throw "no pinned SHA-256 for release: $env:PREVIOUS_RELEASE" }
           $previous = Join-Path $env:RUNNER_TEMP 'previous-release'
-          gh release download $env:PREVIOUS_RELEASE --repo stickleetoto/BIO-CE-Public --dir $previous --pattern '*.exe' --pattern 'SHA256SUMS.txt'
+          gh release download $env:PREVIOUS_RELEASE --repo $env:REPOSITORY --dir $previous --pattern '*.exe' --pattern 'SHA256SUMS.txt'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $sums = (Get-Content (Join-Path $previous 'SHA256SUMS.txt')) -split '\s+'
           $setup = Join-Path $previous $sums[1].TrimStart('*')
@@ -157,14 +158,25 @@ jobs:
           Get-Content qualification\release-e2e\results.jsonl
           exit $code
 
+      # On a public repository anyone signed in to GitHub can download an artifact. The evidence is kept 7 days;
+      # the installer, a development build for the owner's own tests, only 3 (owner 2026-11-24, W2). Names say
+      # which version they hold (0.4.5-devN for a development build).
       - name: Keep evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: bio-ce-release-qualification-${{ github.run_id }}
+          name: bio-ce-release-qualification-${{ env.BIO_VERSION }}-${{ github.run_id }}
           path: |
             qualification/
-            dist/
             build/*/build-manifest.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
+
+      - name: Keep the installer
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: bio-ce-installer-${{ env.BIO_VERSION }}-${{ github.run_id }}
+          path: dist/
+          if-no-files-found: warn
+          retention-days: 3
