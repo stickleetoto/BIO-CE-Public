@@ -799,6 +799,8 @@ def run_desktop(argv: list[str] | None = None) -> int:
     root.deiconify()
     # Design R2 D22-3: the first start with AI tools found offers to connect them all (asked once).
     root.after(600, app.offer_first_setup)
+    # v0.5 V4 (M15): items left outside the memories: the one-time migration question, at every start until done.
+    root.after(900, app.offer_migration)
     if icon is not None:
         # Tk drops an icon set while the root was never mapped (the path taken
         # when the notice was already accepted), so apply it again once shown.

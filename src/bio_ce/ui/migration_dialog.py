@@ -5,7 +5,8 @@
 
 How many items wait outside the memories, where the file with all of them goes, and three choices: the inbox and
 waiting requests to memories, clear everything, or later. Made in stage V3; shown to users only from the build
-with stage V4 (``SHOW_MIGRATION``), and then only while old items are left.
+with stage V4 (``SHOW_MIGRATION``), and then only while old items are left: the app's start asks
+``BIOCEDesktop.offer_migration``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from bio_ce.ui.service_text import say
 from bio_ce.ui.theme import SPACE_M, SPACE_S, Theme
 from bio_ce.ui.widgets import Button, WrapLabel
 
-SHOW_MIGRATION = False  # stage V3 builds it; stage V4 turns it on (owner, M15)
+SHOW_MIGRATION = True  # stage V3 built it; stage V4 turns it on (owner, M15): BIOCEDesktop.offer_migration
 
 
 class MigrationDialog(Dialog):

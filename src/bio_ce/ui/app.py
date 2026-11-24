@@ -439,6 +439,30 @@ class BIOCEDesktop:
 
     FIRST_SETUP_NOTICE = "first_setup"
 
+    def offer_migration(self) -> bool:
+        """v0.5 V4 (owner 2026-11-24, M15; BIO_CE_V05_MODEL.md §5.2): while items are left outside the memories (inbox
+        items, waiting reviews, suggestions, conversation-capture candidates), the one-time question opens when the
+        app starts; after "Later" it opens again at the next start. Kept originals do not count. Returns whether it
+        opened."""
+        from bio_ce.ui import migration_dialog
+
+        if not migration_dialog.SHOW_MIGRATION:
+            return False
+        control = getattr(self.connection_manager, "control", None)
+        if control is None:
+            return False
+        try:
+            counts = self.service.migration_counts(control)
+        except Exception:  # noqa: BLE001 - nothing can be counted: nothing is asked
+            return False
+        if not any(counts.values()):
+            return False
+        dialog = migration_dialog.MigrationDialog(self, self.theme, control=control, service=self.service)
+        dialog.present()
+        if dialog.outcome is not None:
+            self.data_changed()
+        return True
+
     def offer_first_setup(self) -> list[str] | None:
         """Design R2 D22-3: on the first start with AI tools found and none connected, one screen: the tools found
         (all ticked) and "Connect all". Asked once (an app_settings row); a tool connected or nothing found asks

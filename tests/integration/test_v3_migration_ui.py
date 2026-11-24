@@ -45,7 +45,8 @@ class MigrationDialogTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_not_shown_before_stage_v4(self):
-        self.assertFalse(migration_dialog.SHOW_MIGRATION)
+        # Rule change, v0.5 V4d (owner 2026-11-24, M15): from stage V4 it is shown (test_v4_migration_shown).
+        self.assertTrue(migration_dialog.SHOW_MIGRATION)
 
     def test_counts_later_and_to_memories(self):
         dialog = MigrationDialog(self.app, self.app.theme, control=self.control, service=self.service)
