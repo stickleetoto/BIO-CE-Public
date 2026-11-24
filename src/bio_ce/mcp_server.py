@@ -71,6 +71,7 @@ from bio_ce.spaces import (
     resolve_space,
 )
 from bio_ce import space_list
+from bio_ce.space_moves import MOVE_LIMIT, MOVE_WINDOW, move_memories
 from bio_ce.storage import sidecars
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
@@ -109,6 +110,7 @@ TOOL_NAMES = (
     "bio_memory_resolve_flag",
     "bio_space_list",  # v0.5 V2 (owner 2026-11-24): the spaces with description, kind and count
     "bio_space_create",  # v0.5 V2: a project space, refused only for the same normalized name, 5 a day
+    "bio_memory_move",  # v0.5 V2: between spaces, recorded and undoable, 30 an hour
 )
 SPACE_CREATE_DAILY = 5  # M4 (owner 2026-11-24): new spaces per connection per day
 _logger = logging.getLogger("bio_ce.mcp")
@@ -598,8 +600,12 @@ def create_mcp_server(
         target = _curated(resolution, scope)
         revisions, stage = guarded_read("bio_memory_history", lambda: find(
             target, resolution, lambda where: store.history(where, memory_id)))
-        return {"memory_id": memory_id, **_space_fields(resolution, access), **_stage(stage, access),
-                "revisions": [{**_revision_dict(revision), "author": author_of(revision)} for revision in revisions]}
+        result = {"memory_id": memory_id, **_space_fields(resolution, access), **_stage(stage, access),
+                  "revisions": [{**_revision_dict(revision), "author": author_of(revision)} for revision in revisions]}
+        moves = _moves_of(memory_id)
+        if moves:  # v0.5 V2 (M13): moves between spaces are not revisions; listed beside them
+            result["moves"] = moves
+        return result
 
     @server.tool()
     def bio_memory_create(
@@ -740,6 +746,78 @@ def create_mcp_server(
                                   "different subject.")
             return result
         return guarded_write("bio_space_create", create_it, space=None, project=None, namespace=None, ctx=ctx)
+
+    @server.tool()
+    def bio_memory_move(
+        memory_ids: Annotated[list[str], Field(min_length=1, max_length=30, description=(
+            "Ids of memories in the space given by space (General when omitted)"))],
+        to_space: Annotated[str, Field(max_length=200, description="The space to move them to")],
+        space: OptionalSpace = None,
+        project: OptionalProject = None,
+        namespace: OptionalNamespace = None,
+        ctx: Context | None = None,
+    ) -> dict[str, Any]:
+        """Move memories to the space they belong to; their text and history stay (Auto memory only).
+
+        Use it to sort memories into spaces, for example out of General. Each move is recorded and the user can undo
+        it. Not moved: a memory whose same text is already in the target (both stay; see already_in_target), a
+        memory the user marked wrong, and memories out of Personal (only the user moves those). At most 30 moves per
+        connection per hour.
+        """
+        _require_exact_scope(scope, project, namespace)
+
+        def move_it(writer: AutoMemoryWriter) -> dict[str, Any]:
+            host = writer._authorize_write()
+            control_store = writer.control
+            source = resolve(space, None, None, write=True).space
+            target = resolve(to_space, None, None, write=True).space
+
+            def refused(code: str, message: str, next_step: str) -> dict[str, Any]:
+                control_store.record(host=host, connection_id=connection_id, action="space-move",
+                                     outcome="rejected", detail={"code": code})
+                return {"status": "rejected", "code": code, "reasons": [message], "next_step": next_step}
+
+            if source.space_id == "bound" or target.space_id == "bound":
+                raise ToolError("This connection serves one fixed scope; it has no spaces to move between.")
+            if source.is_personal and not target.is_personal:
+                return refused("personal_out", "Only the user moves memories out of Personal.",
+                               "Leave it in Personal; the user can move it in BIO CE.")
+            if control_store.moves_since(connection_id, MOVE_WINDOW) + len(set(memory_ids)) > MOVE_LIMIT:
+                return refused("brake", f"This connection may move at most {MOVE_LIMIT} memories per hour.",
+                               "Move fewer now and the rest later (the limit frees itself within the hour).")
+            if source.space_id == target.space_id:
+                return {"status": "done", "moved": [], "already_in_target": [], "refused": [],
+                        "not_found": [], "note": "The memories are already in that space."}
+            marked = flagged_ids(control_store, store)
+            moving = SQLiteMemoryStore(database_path)
+            try:
+                with control_store.held_write():
+                    result = move_memories(moving, control_store, connection_id=connection_id, source=source,
+                                           target=target, memory_ids=memory_ids, marked=marked)
+            finally:
+                moving.close()
+            control_store.record(host=host, connection_id=connection_id, action="space-move", outcome="moved",
+                                 detail={"count": len(result["moved"]), "from": source.space_id,
+                                         "to": target.space_id})
+            return {**result, "to_space": {"id": target.space_id, "name": target.display_name}}
+        return guarded_write("bio_memory_move", move_it, space=space, project=None, namespace=None, ctx=ctx)
+
+    def _moves_of(memory_id: str) -> list[dict[str, Any]]:
+        control_store = access.control
+        if control_store is None:
+            return []
+        try:
+            rows = control_store.space_moves_of(memory_id)
+            names = {item.project: item.display_name for item in control_store.spaces(include_archived=True)}
+        except (ControlStoreError, sqlite3.Error):
+            return []
+
+        def name(project: str, namespace: str) -> str:
+            return PERSONAL_SPACE.display_name if namespace == PERSONAL_SPACE.namespace else names.get(project, project)
+        return [{"move_id": row["move_id"], "moved_at": row["moved_at"],
+                 "from": name(row["from_project"], row["from_namespace"]),
+                 "to": name(row["to_project"], row["to_namespace"]),
+                 **({"undoes": row["undoes"]} if row["undoes"] else {})} for row in rows]
 
     def _further_spaces(first: Space) -> list[Space]:
         """After ``first``: the "always" spaces, then the other project spaces, that this connection may read;

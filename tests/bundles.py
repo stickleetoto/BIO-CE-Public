@@ -71,6 +71,10 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_inbox_expiry_off.py": None,
     # v0.5 V1: an AI retraction is restorable; the retract and edit brakes refuse and only a person releases them
     "tests/integration/test_v1_brakes_and_retract.py": None,
+    # v0.5 V2: moves keep text and history, are recorded and undoable, never out of Personal by an AI tool; a
+    # backup carries the spaces' parts and a restore keeps the current file's values
+    "tests/integration/test_v2_memory_move.py": None,
+    "tests/integration/test_v2_spaces_backup.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     # Owner 2026-11-24 item 4: "wrong" marks and their waiting questions survive a restore; a marked memory is not

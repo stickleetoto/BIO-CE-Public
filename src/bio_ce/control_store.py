@@ -376,7 +376,9 @@ HUB_VIEW = {"source": ("any", "added", "imported", "ai"), "host": ("any", "codex
 # permissions and settings, the audit log, the review queue, app_settings) keeps its current rows.
 # memory_flags (owner 2026-11-24 item 4): the "wrong" marks open in the backup come back with the memories they
 # mark, so a restored memory is not recalled again and its question waits again; the current file's decision wins.
-RESTORED_FROM_BACKUP = ("spaces", "space_folders", "inbox_usage", "curation_items", "memory_flags")
+# v0.5 V2: space_aliases too (spaces' description and recall come with their rows); space_moves are not restored
+# (like the activity log, the current file's moves stay; M18).
+RESTORED_FROM_BACKUP = ("spaces", "space_folders", "inbox_usage", "curation_items", "memory_flags", "space_aliases")
 # Inbox settings (D7, R2-1): defaults and the ranges the user may choose from.
 INBOX_SETTINGS = {
     "inbox_expire_days": (30, 7, 365),   # unused this long -> proposed for discarding
@@ -1061,6 +1063,42 @@ class ControlStore:
     def remove_space_alias(self, space_id: str, alias: str) -> None:
         with self._write():
             self._connection.execute("DELETE FROM space_aliases WHERE space_id = ? AND alias = ?", (space_id, alias))
+
+    # v0.5 V2: moves between spaces (no new revision; one row each, so they show and can be undone) -------------
+
+    def record_space_move(self, *, memory_id: str, source, target, connection_id: str | None,
+                          undoes: str | None = None) -> str:
+        move_id = f"move_{secrets.token_hex(8)}"
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO space_moves (move_id, memory_id, from_project, from_namespace, to_project, to_namespace, "
+                "connection_id, moved_at, undoes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (move_id, memory_id, source.project, source.namespace, target.project, target.namespace,
+                 connection_id, _now(), undoes))
+            if undoes:
+                self._connection.execute("UPDATE space_moves SET undone_by = ? WHERE move_id = ?", (move_id, undoes))
+        return move_id
+
+    def space_move(self, move_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute("SELECT * FROM space_moves WHERE move_id = ?", (move_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def space_moves_of(self, memory_id: str) -> tuple[dict[str, Any], ...]:
+        """A memory's moves, oldest first (for its history)."""
+        with self._lock:
+            rows = self._connection.execute("SELECT * FROM space_moves WHERE memory_id = ? ORDER BY moved_at, rowid",
+                                            (memory_id,)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def moves_since(self, connection_id: str, since: timedelta) -> int:
+        """Memories this connection moved in the window (an undo is not counted) — M3's limit."""
+        cutoff = (datetime.now(timezone.utc) - since).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT COUNT(*) FROM space_moves WHERE connection_id = ? AND moved_at >= ? AND undoes IS NULL",
+                (connection_id, cutoff)).fetchone()
+        return int(row[0])
 
     def spaces_created_since(self, connection_id: str, since: timedelta) -> int:
         """Spaces this connection created in the window (v0.5 V2, M4: at most 5 a day)."""
@@ -1940,14 +1978,21 @@ class ControlStore:
         spaces_added: list[str] = []
         with self._write():
             for row in backup_rows.get("spaces", ()):
+                keys = row.keys()  # a backup from before v0.5 has no description or recall
                 if self._connection.execute(
-                    "INSERT OR IGNORE INTO spaces (space_id, kind, project, display_name, created_at, archived_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT OR IGNORE INTO spaces (space_id, kind, project, display_name, created_at, archived_at, "
+                    "description, recall) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (row["space_id"], row["kind"], row["project"], row["display_name"], row["created_at"],
-                     row["archived_at"]),
+                     row["archived_at"], row["description"] if "description" in keys else None,
+                     row["recall"] if "recall" in keys else None),
                 ).rowcount:
                     spaces_added.append(row["project"])
             known_spaces = {row[0] for row in self._connection.execute("SELECT space_id FROM spaces")}
+            for row in backup_rows.get("space_aliases", ()):
+                if row["space_id"] in known_spaces:
+                    self._connection.execute(
+                        "INSERT OR IGNORE INTO space_aliases (space_id, alias, created_at) VALUES (?, ?, ?)",
+                        (row["space_id"], row["alias"], row["created_at"]))
             for row in backup_rows.get("space_folders", ()):
                 if row["space_id"] in known_spaces:
                     self._connection.execute(

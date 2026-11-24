@@ -93,7 +93,8 @@ def export_line(revision: MemoryRevision, created_at: str | None, *, include_cla
 
 
 def build_export(store: SQLiteMemoryStore, spaces: Iterable[Space], options: ExportOptions, *,
-                 personal_allowed: bool, now: datetime | None = None) -> ExportResult:
+                 personal_allowed: bool, now: datetime | None = None,
+                 aliases: dict[str, list[str]] | None = None) -> ExportResult:
     by_id = {space.space_id: space for space in spaces}
     if not options.space_ids:
         raise ExportRefused("Choose at least one space.")
@@ -105,9 +106,11 @@ def build_export(store: SQLiteMemoryStore, spaces: Iterable[Space], options: Exp
     if not options.sources:
         raise ExportRefused("Choose at least one source.")
     lines: list[str] = []
+    sections: list[tuple[str, list[str]]] = []
     by_space: dict[str, int] = {}
     for space_id in options.space_ids:
         space = by_id[space_id]
+        start = len(lines)
         scopes = [space.curated] + ([space.inbox] if options.include_inbox else [])
         count = 0
         for scope in scopes:
@@ -122,14 +125,27 @@ def build_export(store: SQLiteMemoryStore, spaces: Iterable[Space], options: Exp
                                          include_claimed=options.include_claimed))
                 count += 1
         by_space[space.display_name] = count
+        sections.append((space.display_name, lines[start:]))
     now = now or datetime.now(timezone.utc)
     names = ", ".join(by_id[space_id].display_name for space_id in options.space_ids)
     conditions = [f"spaces: {names}", "stage: curated and inbox" if options.include_inbox else "stage: curated",
                   "sources: " + ", ".join(kind for kind in SOURCE_KINDS if kind in options.sources)]
     if options.date_from or options.date_to:
         conditions.append(f"dates: {options.date_from or '…'} to {options.date_to or '…'}")
-    header = f"<!-- BIO CE export, {now.date().isoformat()}, " + "; ".join(conditions) + " -->"
-    text = header + "\n\n```\n" + "\n".join(lines) + ("\n" if lines else "") + "```\n"
+    # v0.5 V2 (BIO_CE_V05_MODEL.md §6.3): the spaces' kind, aliases and description in the one header comment (an
+    # import reads it as a note), and each space's memories under its own heading.
+    described = []
+    for space_id in options.space_ids:
+        space = by_id[space_id]
+        also = (aliases or {}).get(space_id, ())
+        described.append(f"{space.display_name} ({space.recall_kind}" + (f", also: {', '.join(also)}" if also else "")
+                         + ")" + (f": {space.description}" if space.description else ""))
+    conditions.append("space list: " + " | ".join(described))
+    header = f"<!-- BIO CE export, {now.date().isoformat()}, " + "; ".join(conditions).replace("--", "- -") + " -->"
+    parts = [header]
+    for name, chunk in sections:
+        parts.append(f"## {name}\n\n```\n" + "\n".join(chunk) + ("\n" if chunk else "") + "```")
+    text = "\n\n".join(parts) + "\n"
     return ExportResult(text, len(lines), by_space)
 
 

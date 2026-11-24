@@ -136,6 +136,14 @@ class AuthorsRollbackTests(unittest.TestCase):
         service.retract(phone)
         service.restore_retracted(phone.memory_id)
         service.flag_wrong(control, legacy.memory_id)
+        # v0.5 V2 (added only): a space with a description, "always", an alias, and a recorded move.
+        alpha = control.create_space("Alpha")
+        control.set_space_description(alpha.space_id, "The Alpha project.")
+        control.set_space_recall(alpha.space_id, "always")
+        control.add_space_alias(alpha.space_id, "알파")
+        control.record_space_move(memory_id=phone.memory_id, source=GENERAL, target=alpha.curated,
+                                  connection_id=None)
+        self.alpha_id = alpha.space_id
         service.close()
         control.close()
         return {"legacy": legacy.memory_id, "saved": saved["memory_id"], "review": int(queued["review_id"]),
@@ -181,6 +189,12 @@ class AuthorsRollbackTests(unittest.TestCase):
         again = service.revise(service.read(made["legacy"]), title="Indent", content="Four spaces, also in YAML.",
                                source_ref="test")
         self.assertEqual(author_of(again), {"kind": "user_app"}, "authors are recorded again after the upgrade")
+        # v0.5 V2: rc4 opened a control file with the new columns and tables and they are intact afterwards.
+        with ControlStore(control_database_for(self.database)) as control:
+            alpha = control.space(self.alpha_id)
+            self.assertEqual((alpha.description, alpha.recall_kind), ("The Alpha project.", "always"))
+            self.assertEqual(control.space_aliases()[self.alpha_id], ["알파"])
+            self.assertEqual(len(control.space_moves_of(made["phone"])), 1)
         self.assertEqual(pragma(self.database, "user_version"), 1)
         self.assertEqual(pragma(control_database_for(self.database), "user_version"), 2)
         self.assertEqual(pragma(self.database, "integrity_check"), "ok")

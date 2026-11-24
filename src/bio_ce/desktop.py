@@ -505,10 +505,10 @@ class DesktopMemoryService:
             lines.append(export_line(revision, created.get(memory_id), include_claimed=False))
         return "\n".join(lines)
 
-    def export_text(self, spaces, options, *, personal_allowed: bool):
-        """The text of an export (v0.4.3 D); reading only."""
+    def export_text(self, spaces, options, *, personal_allowed: bool, aliases: dict | None = None):
+        """The text of an export (v0.4.3 D); reading only. ``aliases``: space_id -> aliases (v0.5 V2)."""
         from bio_ce.exporter import build_export
-        return build_export(self._store, spaces, options, personal_allowed=personal_allowed)
+        return build_export(self._store, spaces, options, personal_allowed=personal_allowed, aliases=aliases)
 
     def copy_text(self, spaces, *, budget: int | None, language: str):
         """The text of "Copy my context" (design R2 §8.1); reading only."""
