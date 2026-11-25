@@ -43,7 +43,7 @@ from bio_ce.authorship import author_name, author_of, without_authorship
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
-from bio_ce.server_registry import ServerRegistration
+from bio_ce.server_registry import ServerRegistration, running as running_servers
 from bio_ce.control_store import AccessDenied, ControlStore, ControlStoreError, control_database_for
 from bio_ce.core.models import (
     MemoryNotFoundError,
@@ -188,6 +188,11 @@ def _checkpoint(path: Path) -> None:
         return
     try:
         sidecars.recorded_checkpoint(path, connection)  # D-127: the change to the file is recorded
+        if not sidecars.has_frames(path):
+            # Owner 2026-11-25: an empty -wal (and its -shm) is what a read-only connection leaves. Only a
+            # connection that used the log removes them when it closes as the last one, so read once. With frames
+            # left (a checkpoint BIO CE could not record) nothing is read: closing must not fold them in unrecorded.
+            connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except sqlite3.Error:
         pass
     finally:
@@ -938,7 +943,10 @@ def create_mcp_server(
                              namespace=str(flag["namespace"]), ctx=ctx)
 
     def close() -> None:
-        connections.close()
+        # Owner 2026-11-25: the server's end leaves the data folder as the idle release does: connections closed and
+        # each -wal folded back (D-127 checked), so a read-only session leaves no -wal or -shm behind. Another
+        # server still using a file keeps it (SQLite removes the -wal only at its last connection).
+        connections.release()
 
     return server, close
 
@@ -1012,8 +1020,15 @@ def run_mcp_stdio(
         # server still starts, so the AI tool sees why: every tool gives this as its error; nothing is opened.
         _logger.error("%s", exc)
         server, close = _refusing_server(str(exc)), (lambda: None)
-    registration.append(ServerRegistration(Path(database).expanduser().resolve().parent,
-                                           connection_id=connection_id, parent_pid=parent_process_id()))
+    data_folder = Path(database).expanduser().resolve().parent
+    try:
+        # Owner 2026-11-25: hosts start a server for a status check and kill it at once, so its record stays. Each
+        # start retires the records of servers that are gone (counts, if any, move to ``ended`` for the app).
+        running_servers(data_folder)
+    except Exception:  # noqa: BLE001 - tidying never stops the server
+        _logger.warning("BIO CE MCP server could not tidy the records of ended servers")
+    registration.append(ServerRegistration(data_folder, connection_id=connection_id,
+                                           parent_pid=parent_process_id()))
     lifetime.start()
     try:
         server.run("stdio")  # returns when the host closes stdin

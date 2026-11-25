@@ -14,6 +14,12 @@
 > command-line tool, so one connection covers both. The app bundles its own Codex version, which BIO CE cannot
 > check; a version that does not know the option ignores it.
 >
+> **ChatGPT desktop app (2026-11-25):** it works in Codex mode; Work does not attach local MCP servers for now.
+>
+> **Moving the Codex home:** BIO CE uses the `CODEX_HOME` it sees when it starts. If you move the Codex home, remove the
+> `bio-ce` entry in the old location's `config.toml` and disconnect its connection yourself (BIO CE → Connections →
+> Disconnect, then connect again); BIO CE does not look at the old location.
+>
 > BIO CE 0.4.1 can also install a **memory skill** (`skills/bio-ce-memory/SKILL.md` under the Codex settings
 > folder) that tells the model when to search and save, and, only if the user asks, the same text as a marked
 > block in Codex's `AGENTS.md`. The sections below describe the 0.162 measurements.

@@ -84,6 +84,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # v0.5 V4b/V4c: refusals write nothing, nothing goes to a queue; import undo can be undone, old batches too.
     "tests/integration/test_v4_write_model.py": None,
     "tests/integration/test_v4_import.py": None,
+    # Owner 2026-11-25: a server killed right after it starts, again and again, leaves no record, no -wal, and the
+    # memories as they were.
+    "tests/integration/test_mcp_start_kill.py": None,
     # Backup and restore
     "tests/integration/test_auto_backup_keep.py": None,
     # Owner 2026-11-24 item 4: "wrong" marks and their waiting questions survive a restore; a marked memory is not
