@@ -43,6 +43,7 @@ from bio_ce.core.models import (
     SearchHit,
     SourceProvenance,
 )
+from bio_ce.db_diagnostics import note_step
 from bio_ce.storage.backup import (
     PAIR_MATCHED,
     BackupConflictError,
@@ -176,6 +177,16 @@ def save_privacy_acknowledgement(settings_file: str | Path) -> None:
         except OSError:
             pass
         raise DesktopSettingsError("BIO CE privacy setting could not be saved") from exc
+
+
+# D-114 (owner 2026-11-25): what is left when a step of the inbox move fails (each step before it is committed).
+_MOVE_LEFT = {
+    "read": {"item": "inbox", "memory_made": False},
+    "add": {"item": "inbox", "memory_made": False},
+    "revise": {"item": "inbox", "memory_made": False},
+    "keep_aside": {"item": "inbox", "memory_made": True},
+    "record": {"item": "kept", "memory_made": True},
+}
 
 
 class DesktopMemoryService:
@@ -336,20 +347,33 @@ class DesktopMemoryService:
         # Work A (owner 2026-11-21; the defect fixed here): the item's author stays the author when its text is
         # moved as it is (an item without one passes on unknown), its source is kept as ``origin``, and the user is
         # recorded as who moved it. Text the user rewrote while moving is theirs.
-        item = self._store.read(inbox_scope(self.scope), memory_id)
-        source = with_author(SourceProvenance("user-entered", "bio-ce-inbox",
-                                              {"from_inbox": memory_id, "kept": sorted(set(earlier) | {memory_id})}),
-                             carried(item, title, content), handled_by=handled(VIA_INBOX),
-                             origin=origin_of(item.source, author=author_of(item)))  # owner A1: the writer stays
-        if update is not None:
-            revision = self._store.revise(self.scope, update.memory_id, expected_revision_id=update.revision_id,
-                                          title=title, content=content, source=source)
-        else:
-            revision = self._store.add(self.scope, title=title, content=content, source=source)
-        self._store.move(inbox_scope(self.scope), kept_scope(self.scope), [memory_id])
-        control.record(host="bio-ce-desktop", connection_id=None, action="inbox-move", outcome="moved",
-                       memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
-                       detail={"project": self.scope.project})
+        # D-114 (owner 2026-11-25): the item is read, then three steps are committed one by one. When one fails,
+        # which one and what the earlier ones left is recorded (states, never text) and added to the error as a
+        # note. What the steps do, and what happens to the error, is unchanged.
+        step = "read"
+        try:
+            item = self._store.read(inbox_scope(self.scope), memory_id)
+            source = with_author(SourceProvenance("user-entered", "bio-ce-inbox",
+                                                  {"from_inbox": memory_id,
+                                                   "kept": sorted(set(earlier) | {memory_id})}),
+                                 carried(item, title, content), handled_by=handled(VIA_INBOX),
+                                 origin=origin_of(item.source, author=author_of(item)))  # owner A1: the writer stays
+            step = "revise" if update is not None else "add"
+            if update is not None:
+                revision = self._store.revise(self.scope, update.memory_id, expected_revision_id=update.revision_id,
+                                              title=title, content=content, source=source)
+            else:
+                revision = self._store.add(self.scope, title=title, content=content, source=source)
+            step = "keep_aside"
+            self._store.move(inbox_scope(self.scope), kept_scope(self.scope), [memory_id])
+            step = "record"
+            control.record(host="bio-ce-desktop", connection_id=None, action="inbox-move", outcome="moved",
+                           memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
+                           detail={"project": self.scope.project})
+        except Exception as exc:
+            note_step(exc, self.database, where="inbox.move", step=step, left=_MOVE_LEFT[step])
+            exc.add_note(f"inbox move: step {step} failed")
+            raise
         return revision
 
     def undo_move_inbox(self, control: ControlStore, memory_id: str, result: MemoryRevision) -> MemoryRevision:

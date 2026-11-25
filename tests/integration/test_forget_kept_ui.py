@@ -79,7 +79,10 @@ class ForgetKeptUiTests(unittest.TestCase):
         and M1's id."""
         with patch.object(self.app, "edit_before_saving", return_value=("Ramen", SAID)), \
                 patch.object(self.app.service, "similar_curated", return_value=None):
-            self.assertTrue(self.hub.do.to_memories(self.hub_item(INBOX, self.item)))
+            # D-114 (owner 2026-11-25): when the move does not happen, the reason is in the failure message. What
+            # is checked is unchanged.
+            moved = self.hub.do.to_memories(self.hub_item(INBOX, self.item))
+            self.assertTrue(moved, f"not moved: {self.hub.do.last_refusal}")
         first = next(r for r in self.service.list(limit=50) if r.title == "Ramen")
         self.app.infobar.action_button.invoke()  # Undo on the notice: M1 retracted, A back in the inbox
         self.settle()

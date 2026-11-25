@@ -11,6 +11,7 @@ nothing is deleted. Moves run at once (after the automatic backup) and their Und
 from __future__ import annotations
 
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError
+from bio_ce.db_diagnostics import describe
 from bio_ce.engine.contract import EngineUnavailable, WriteStatus
 from bio_ce.ui.format import preview
 from bio_ce.ui.hub.common import control_of, in_space, space_label
@@ -31,6 +32,9 @@ class HubActions:
     def __init__(self, hub) -> None:
         self.hub = hub
         self.app = hub.app
+        # D-114 (owner 2026-11-25): why the last move to the memories did nothing (None when it moved). For tests
+        # and the repeat device; it is never shown and changes nothing the action does.
+        self.last_refusal: dict | None = None
 
     @property
     def control(self):
@@ -190,11 +194,17 @@ class HubActions:
 
     def to_memories(self, item: HubItem) -> bool:
         control = self.control
-        if item.state != INBOX or control is None or not self.app.require_action("review"):
+        self.last_refusal = None
+        if item.state != INBOX or control is None:
+            self.last_refusal = {"why": "not_an_inbox_item" if item.state != INBOX else "no_control_file"}
+            return False
+        if not self.app.require_action("review"):
+            self.last_refusal = {"why": "not_allowed"}
             return False
         edited = self.app.edit_before_saving(title=item.title, content=item.text or "",
                                              reason=t("hub.inbox.edit_reason"))
         if edited is None:
+            self.last_refusal = {"why": "edit_cancelled"}
             return False
         title, content = edited
         with in_space(self.app, item.space):
@@ -208,12 +218,14 @@ class HubActions:
                                   quote=title, confirm_text=t("hub.inbox.add_new_button")):
                 update = None
             else:
+                self.last_refusal = {"why": "declined"}
                 return False
         try:
             with in_space(self.app, item.space):
                 result = self.app.service.move_inbox(control, item.item_id, title=title, content=content,
                                                      update=update)
         except Exception as exc:  # noqa: BLE001 - shown to the user (a secret is refused with its reason)
+            self.last_refusal = {"why": "error", **describe(exc), "notes": list(getattr(exc, "__notes__", ()))}
             self.app.notify("error", say(exc) or t("hub.inbox.move_failed"), title=t("hub.inbox.move_failed_title"))
             return False
         self.hub.close_drawer_for([item.item_id])

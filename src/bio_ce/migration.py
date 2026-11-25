@@ -111,6 +111,9 @@ def export(store, control, items: Inventory, folder: str | os.PathLike[str], *, 
             try:
                 revision = store.read(scope, memory_id)
             except MemoryNotFoundError:
+                # Owner 2026-11-25 (D-114 item 4): an item that was counted and is no longer there (moved or
+                # deleted in between) is named in the file, never left out in silence. Its text is not here.
+                rows.append({"kind": kind, "memory_id": memory_id, "space": space_of(scope), "gone": True})
                 continue
             rows.append({"kind": kind, "memory_id": memory_id, "space": space_of(scope), "title": revision.title,
                          "content": revision.content, "recorded_at": str(revision.recorded_at),
@@ -187,6 +190,13 @@ def _run(service, control, folder, choice: str, *, now: datetime | None) -> Outc
     for memory_id, scope in items.inbox:
         target = _curated(scope)
         if store.leave_inbox(scope, target, [memory_id]) != 1:
+            # Owner 2026-11-25 (D-114 item 4): an item that did not move is listed, never skipped in silence.
+            # The migration did nothing to it. ``now`` is where it is (None: deleted since it was counted).
+            location = store.location(memory_id)
+            still_there = location == (scope.project, scope.namespace)
+            outcome.not_applied.append({"memory_id": memory_id, "kind": "inbox",
+                                        "why": "not_moved" if still_there else "not_in_inbox",
+                                        "now": location[1] if location else None})
             continue
         current = store.read(target, memory_id)
         if choice == "clear_all":
