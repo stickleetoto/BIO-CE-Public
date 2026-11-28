@@ -606,12 +606,10 @@ class MCPConnectionManager:
     # Memory skill --------------------------------------------------------------------------------
 
     def _skill_mode(self, connection_id: str) -> str:
-        """The skill text follows the connection's save mode (curated or collect)."""
-        try:
-            mode = self.control.connection_settings(connection_id)["save_mode"]
-        except Exception:  # noqa: BLE001 - fall back to the default text
-            return memory_skill.CURATED
-        return memory_skill.COLLECT if mode == "collect" else memory_skill.CURATED
+        """v0.5 V5 (BIO_CE_V05_MODEL.md §9.1): one skill text for every connection. The saving mode is not read any
+        more; a "collect" value an old version left is ignored."""
+        del connection_id
+        return memory_skill.CURATED
 
     def memory_skill_path(self, host: str) -> Path:
         return memory_skill.skill_path(_validate_host(host), self.env)

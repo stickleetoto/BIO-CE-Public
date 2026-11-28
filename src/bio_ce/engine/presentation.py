@@ -14,8 +14,7 @@ Rules:
 * SAFE_DISCONNECTED is shown as such, with no engine marked active and every
   memory action disabled. It is never presented as a working connection.
 * An action is enabled only if its capability is usable on the active engine.
-* Only a ``saved`` outcome is described as saved; ``pending_review`` says that
-  nothing is stored until the user approves it.
+* Only a ``saved`` outcome is described as saved.
 * The user is told that each engine keeps its own memories.
 
 Status: candidate, not yet used by the desktop pages.
@@ -52,7 +51,6 @@ ACTIONS: Mapping[str, Capability] = {
     "create": Capability.DIRECT_USER_EDIT,
     "edit": Capability.DIRECT_USER_EDIT,
     "retract": Capability.DIRECT_USER_EDIT,
-    "review": Capability.REVIEW_QUEUE,
     "backup": Capability.BACKUP_RESTORE,
     "restore": Capability.BACKUP_RESTORE,
     "connect_host": Capability.HOST_AUTH,
@@ -173,9 +171,6 @@ def outcome_message(outcome: WriteOutcome) -> OutcomeMessage:
     status = outcome.status
     if status is WriteStatus.SAVED:
         return OutcomeMessage("Saved", "The memory was stored.", "success", True)
-    if status is WriteStatus.PENDING_REVIEW:
-        return OutcomeMessage("Waiting for your review",
-                              "Nothing is stored until you approve it.", "info", False)
     if status is WriteStatus.DUPLICATE:
         return OutcomeMessage("Already remembered", "An equivalent memory exists; nothing new was stored.",
                               "info", False)

@@ -25,6 +25,7 @@ from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import MemoryNotFoundError, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.inbox import kept_scope
+from tests import legacy_v04
 from tests.integration.test_backup_pair_and_discard import file_bytes
 
 HOST = SourceProvenance("ai-host-auto-memory", "codex:test", {"host": "codex", "stage": "inbox"})
@@ -54,9 +55,9 @@ class MovedMemoryKeptTests(unittest.TestCase):
         """An inbox item made into a memory in General, then the memory moved to Alpha."""
         revision = self.store.add(self.general.inbox, title="Invoices", content=f"Invoices go out on day one. {said}",
                                   source=HOST)
-        self.control.inbox_seen(revision.memory_id)
-        made = self.service.move_inbox(self.control, revision.memory_id, title="Invoices",
-                                       content=f"Invoices go out on day one. {said}")
+        legacy_v04.inbox_seen(self.control, revision.memory_id)  # v0.5 V5: as v0.4 made it (tests.legacy_v04)
+        made = legacy_v04.move_inbox(self.service, self.control, revision.memory_id, title="Invoices",
+                                     content=f"Invoices go out on day one. {said}")
         self.service.move_memories(self.control, [made.memory_id], self.alpha.curated)
         self.service.use_space(self.alpha.curated)
         self.assertEqual(self.store.read(kept_scope(self.general.inbox), revision.memory_id).memory_id,
@@ -88,13 +89,14 @@ class MovedMemoryKeptTests(unittest.TestCase):
         said = mark()
         revision = self.store.add(self.general.inbox, title="Tea", content=f"The user drinks barley tea. {said}",
                                   source=HOST)
-        self.control.inbox_seen(revision.memory_id)
-        first = self.service.move_inbox(self.control, revision.memory_id, title="Tea",
-                                        content=f"The user drinks barley tea. {said}")
-        self.service.undo_move_inbox(self.control, revision.memory_id, first)  # first retracted, still lists it
+        legacy_v04.inbox_seen(self.control, revision.memory_id)
+        first = legacy_v04.move_inbox(self.service, self.control, revision.memory_id, title="Tea",
+                                      content=f"The user drinks barley tea. {said}")
+        # first retracted, still lists it
+        legacy_v04.undo_move_inbox(self.service, self.control, revision.memory_id, first)
         other = self.service.add(title="Drinks", content="The user drinks water.", source_ref="test")
-        self.service.move_inbox(self.control, revision.memory_id, title="Drinks",
-                                content=f"The user drinks barley tea. {said}", update=other)
+        legacy_v04.move_inbox(self.service, self.control, revision.memory_id, title="Drinks",
+                              content=f"The user drinks barley tea. {said}", update=other)
         self.store.move(self.general.curated, self.alpha.curated, [first.memory_id])  # the retracted one moves
         self.service.use_space(self.alpha.curated)
         (retracted,) = [r.last for r in self.service.retracted() if r.last.memory_id == first.memory_id]
@@ -105,9 +107,9 @@ class MovedMemoryKeptTests(unittest.TestCase):
     def test_a_memory_that_was_not_moved_still_works_as_before(self):
         """Positive control: in its own space the kept item goes with it, as in v0.4.4."""
         revision = self.store.add(self.general.inbox, title="Ramen", content="The user likes miso ramen.", source=HOST)
-        self.control.inbox_seen(revision.memory_id)
-        made = self.service.move_inbox(self.control, revision.memory_id, title="Ramen",
-                                       content="The user likes miso ramen.")
+        legacy_v04.inbox_seen(self.control, revision.memory_id)
+        made = legacy_v04.move_inbox(self.service, self.control, revision.memory_id, title="Ramen",
+                                     content="The user likes miso ramen.")
         self.service.forget(self.service.read(made.memory_id), control=self.control)
         with self.assertRaises(MemoryNotFoundError):
             self.store.read(kept_scope(self.general.inbox), revision.memory_id)

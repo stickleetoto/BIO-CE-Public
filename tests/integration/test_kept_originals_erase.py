@@ -24,6 +24,7 @@ from bio_ce.importer import parse_text
 from bio_ce.inbox import inbox_scope, kept_scope
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.backup import pair_path
+from tests import legacy_v04
 from tests.integration.test_backup_pair_and_discard import file_bytes
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
@@ -53,12 +54,14 @@ class KeptOriginalsEraseTests(unittest.TestCase):
     def spaces(self):
         return (*self.control.spaces(), PERSONAL_SPACE)
 
-    def curation(self):
-        return self.service.curation(self.control, self.spaces)
+    @property
+    def general(self):
+        return self.control.space("general")
 
     def host_saves(self, title: str, content: str, recorded: str = "2026-11-10T10:00:00Z") -> str:
+        # v0.5 V5: an inbox item an earlier version saved (tests.legacy_v04, the SQL the removed code used).
         revision = self.service._store.add(INBOX, title=title, content=content, source=HOST, recorded_at=recorded)
-        self.control.inbox_seen(revision.memory_id)
+        legacy_v04.inbox_seen(self.control, revision.memory_id)
         return revision.memory_id
 
     def kept(self) -> list[str]:
@@ -77,27 +80,17 @@ class KeptOriginalsEraseTests(unittest.TestCase):
             for needle in needles:
                 self.assertNotIn(needle.encode("utf-8"), data, f"{needle} is still in {path.name}")
 
-    def test_discarding_a_merged_item_deletes_the_items_kept_for_it(self):
-        older, newer = mark(), mark()
-        self.host_saves("Deploys", f"The team deploys on Fridays. Releases need a tag. {older}",
-                        "2026-11-09T10:00:00Z")
-        self.host_saves("Deploys", f"The team deploys on Fridays. {newer}")
-        self.curation().find()
-        (merge,) = self.curation().suggestions()
-        merged = self.curation().approve(merge.proposal_id, content=f"The team deploys on Fridays. {newer}")
-        self.assertEqual(len(self.kept()), 1)
-        self.assert_found(older)
-        self.service.discard_inbox(self.control, [merged.memory_id])
-        self.assertEqual(self.kept(), [])
-        self.assert_gone(older, newer)
+    # V5 delete (owner 2026-11-28): "discarding a merged item deletes the items kept for it" and "a discarded item
+    # leaves no text in the suggestions that used it" are gone with Discard; Forget completely covers the same
+    # guarantee (test_forget_completely: kept items, a suggestion draft and backups lose the text).
 
     def test_retracting_a_kept_memory_deletes_the_items_kept_for_it(self):
         said = mark()
-        self.host_saves("Tabs", f"The user prefers tabs over spaces in Go code. {said}", "2026-11-01T10:00:00Z")
-        self.host_saves("Tabs", f"The user prefers tabs over spaces in Go code. {said}")
-        self.curation().find()
-        (keep,) = self.curation().suggestions()
-        memory = self.curation().approve(keep.proposal_id, content="The user prefers tabs in Go code.")
+        first = self.host_saves("Tabs", f"The user prefers tabs over spaces in Go code. {said}", "2026-11-01T10:00:00Z")
+        second = self.host_saves("Tabs", f"The user prefers tabs over spaces in Go code. {said}")
+        # v0.5 V5: the "keep as a memory" suggestion an earlier version approved (it was curation().approve()).
+        memory = legacy_v04.approved_suggestion(self.service._store, self.general, [second, first],
+                                                title="Tabs", content="The user prefers tabs in Go code.", merge=False)
         self.assertEqual(len(self.kept()), 2)
         self.assert_found(said)
         self.service.retract(self.service.read(memory.memory_id))
@@ -107,7 +100,8 @@ class KeptOriginalsEraseTests(unittest.TestCase):
     def test_retracting_a_moved_inbox_item_deletes_the_kept_inbox_copy(self):
         said = mark()
         item = self.host_saves("Ramen", f"The user likes miso ramen. {said}")
-        memory = self.service.move_inbox(self.control, item, title="Ramen", content="The user likes miso ramen.")
+        memory = legacy_v04.move_inbox(self.service, self.control, item, title="Ramen",
+                                       content="The user likes miso ramen.")
         self.assertEqual(self.kept(), [item])  # the inbox copy is kept, not deleted
         self.assert_found(said)
         self.service.retract(self.service.read(memory.memory_id))
@@ -121,32 +115,22 @@ class KeptOriginalsEraseTests(unittest.TestCase):
         first, second = mark(), mark()
         batch = v04_import(self.service._store, self.control, self.control.spaces()[0],
                            [f"The team deploys on Fridays. {first}", f"The team deploys on Fridays always. {second}"])
-        self.curation().find()
-        (merge,) = self.curation().suggestions()
-        self.curation().approve(merge.proposal_id)
+        # v0.5 V5: the merge an earlier version approved (it was curation().approve()), newest item first.
+        items = [r.memory_id for r in self.service._store.list_current(INBOX, limit=10)]
+        legacy_v04.approved_suggestion(self.service._store, self.general, items,
+                                       title="Deploys", content=f"The team deploys on Fridays always. {second}",
+                                       merge=True)
         self.assertEqual(len(self.kept()), 1)
         self.service.import_service(self.control, self.spaces).undo(batch.batch_id)
         self.assertEqual(self.kept(), [])
-        self.assertEqual(self.service.inbox(), ())
-        self.assert_gone(first, second)
-
-    def test_a_discarded_item_leaves_no_text_in_the_suggestions_that_used_it(self):
-        """Found 2026-11-16: a suggestion's draft (control file) kept the text of items discarded later."""
-        first, second = mark(), mark()
-        a = self.host_saves("Deploys", f"The team deploys on Fridays. Releases need a tag. {first}",
-                            "2026-11-09T10:00:00Z")
-        b = self.host_saves("Deploys", f"The team deploys on Fridays. {second}")
-        self.curation().find()
-        self.assertEqual(len(self.curation().suggestions()), 1)
-        self.assertIn(first.encode(), file_bytes(control_database_for(self.database)))  # positive control
-        self.service.discard_inbox(self.control, [a, b])
+        self.assertEqual(self.service._store.list_current(INBOX, limit=10), ())  # was: service.inbox()
         self.assert_gone(first, second)
 
     def test_a_retraction_without_kept_items_changes_nothing_else(self):
         """Positive control for the link: retracting an ordinary memory doesn't touch kept items of another."""
         said = mark()
         item = self.host_saves("Ramen", f"The user likes miso ramen. {said}")
-        self.service.move_inbox(self.control, item, title="Ramen", content="The user likes miso ramen.")
+        legacy_v04.move_inbox(self.service, self.control, item, title="Ramen", content="The user likes miso ramen.")
         other = self.service.add(title="Editor", content="The user edits in helix.", source_ref="test")
         self.service.retract(other)
         self.assertEqual(self.kept(), [item])

@@ -177,7 +177,6 @@ def clear_all(service, control, folder, *, now: datetime | None = None) -> Outco
 
 
 def _run(service, control, folder, choice: str, *, now: datetime | None) -> Outcome:
-    from bio_ce.auto_memory import ReviewService
     from bio_ce.authorship import user_author, with_author
     from bio_ce.core.models import SourceProvenance
 
@@ -266,3 +265,164 @@ def undo(service, control, batch_id: str) -> dict[str, Any]:
         done.append(row["memory_id"])
     control.set_migration_undone(batch_id)
     return {"undone": done, "skipped": skipped}
+
+
+# Conversation-capture candidates: their text still goes after 14 days (M8) -----------------------------------------
+
+def expire_candidates(control, now: datetime | None = None) -> int:
+    """v0.5 V5 (BIO_CE_V05_MODEL.md §5.2, M8): a waiting candidate an earlier version left loses its text when its
+    14 days are up, as the removed capture upkeep did, while capture is gone; returns how many."""
+    moment = now or datetime.now(timezone.utc)
+    expired = control.expire_capture_candidates(
+        moment.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"))
+    if expired:
+        control.bump_metric("decided.expired", expired)  # the measurements count them, as before
+    return expired
+
+
+# Approving a waiting review item (moved here unchanged from auto_memory.ReviewService in V5) ------------------------
+
+APPROVED_SOURCE_TYPE = "ai-suggested-user-approved"
+
+
+def review_scope(item, default: MemoryScope) -> MemoryScope:
+    """The scope a queued item was made for (v0.4.2 records it); older items belong to General."""
+    project, namespace = item.metadata.get("project"), item.metadata.get("namespace")
+    if isinstance(project, str) and isinstance(namespace, str) and project and namespace:
+        return MemoryScope(project, namespace)
+    return default
+
+
+class ReviewService:
+    """The migration's "To memories" for a waiting review item (v0.5 V5: the review queue's screens are gone; only
+    the migration approves what an earlier version queued). The approval itself is unchanged from v0.4."""
+
+    def __init__(self, store, control, scope: MemoryScope) -> None:
+        self.store = store
+        self.control = control
+        self.scope = scope
+
+    def approve(self, review_id: int, *, title: str | None = None, content: str | None = None,
+                as_new: bool = False):
+        """Apply a queued proposal, optionally with the user's edits.
+
+        Only a pending item is applied. The memory write and the queue update live in two
+        SQLite files, so the status is checked before anything is written: an item that was
+        already approved, rejected, or failed must never change memories again.
+
+        ``as_new`` (a proposed change only): add it as a new memory instead; the memory it would have changed
+        stays as it is.
+        """
+        from contextlib import nullcontext
+
+        from bio_ce.authorship import AUTHOR, VIA_REVIEW, author_of, handled, user_author, with_author
+        from bio_ce.control_store import REVIEW_APPROVED, REVIEW_FAILED
+        from bio_ce.core.models import SourceProvenance
+        from bio_ce.inbox import erase_kept_for, kept_originals
+        from bio_ce.memory_policy import detect_secrets
+
+        item = self._pending(review_id)
+        if as_new and item.kind != "update":
+            raise ValueError("Only a proposed change can be added as a new memory.")
+        scope = review_scope(item, self.scope)
+        final_title = title if title is not None else item.title
+        final_content = content if content is not None else (item.content or "")
+        if item.kind != "retract" and detect_secrets(final_title, final_content):
+            self.control.resolve_review(review_id, REVIEW_FAILED, "contains a secret; not stored")
+            raise ValueError("This text contains a password, token, or key, so BIO CE won't store it.")
+        edited = final_title != item.title or final_content != (item.content or "")
+        source = SourceProvenance(
+            APPROVED_SOURCE_TYPE, f"{item.host}:review-{item.review_id}",
+            {"host": item.host, "review_id": item.review_id, "kind": "update-as-new" if as_new else item.kind,
+             "edited": edited},
+        )
+        # Work A: the proposal's author stays its author (an item queued before authors were recorded passes on
+        # unknown); text the user rewrote before approving is theirs. The user is recorded as who approved it.
+        proposed_by = author_of(dict(item.metadata))
+        author = user_author() if edited and item.kind != "retract" else proposed_by
+        # Owner A1 (2026-11-22): the proposal's own author stays on record in the origin, also when the user rewrote it.
+        source = with_author(source, author, handled_by=handled(VIA_REVIEW),
+                             origin={"review_id": item.review_id, "host": item.host, AUTHOR: proposed_by})
+        # DAY 2026-11-19: for a create or an update the control write lock comes first (a locked control file fails
+        # before the memory is written) and the item's mark joins that transaction. A retraction erases the items
+        # kept for it, which checkpoints the control file: that can't run inside an open transaction, so it keeps
+        # its own writes. Either way, a crash after the memory write and before the mark leaves the item pending,
+        # and approving it again finishes it (_applied) instead of writing the change a second time.
+        failed: Exception | None = None
+        with (self.control.held_write() if item.kind != "retract" or as_new else nullcontext()):
+            revision = self._applied(item, scope, source.source_ref, as_new)
+            if revision is None:
+                try:
+                    if item.kind == "create" or as_new:
+                        revision = self.store.add(scope, title=final_title, content=final_content, source=source)
+                    elif item.kind == "update":
+                        revision = self.store.revise(scope, item.memory_id,
+                                                     expected_revision_id=item.expected_revision_id,
+                                                     title=final_title, content=final_content, source=source)
+                    else:
+                        kept = kept_originals(self.store, scope, [item.memory_id])  # before: a retracted one can't
+                        revision = self.store.retract(scope, item.memory_id,
+                                                      expected_revision_id=item.expected_revision_id, source=source)
+                        erase_kept_for(self.store, self.control, scope, kept,  # the items kept for it go with it
+                                       leaving=[item.memory_id])
+                except (RevisionConflictError, MemoryNotFoundError) as exc:
+                    failed = exc
+            if failed is not None:
+                self.control.resolve_review(review_id, REVIEW_FAILED, "the memory changed after the request")
+                self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
+                                    outcome="failed", memory_id=item.memory_id, title=item.title)
+            else:
+                if item.kind == "retract" and not as_new:  # a marked memory retracted with the user's approval
+                    self.control.close_flag(item.memory_id, "retracted", closed_by="user_app")
+                self.control.resolve_review(review_id, REVIEW_APPROVED, "approved by the user as a new memory"
+                                            if as_new else "approved by the user")
+                self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
+                                    outcome="approved-as-new" if as_new else "approved",
+                                    memory_id=revision.memory_id, revision_id=revision.revision_id,
+                                    title=final_title)
+        if failed is not None:
+            raise RevisionConflictError("The memory changed after this request was made. Nothing was changed.") \
+                from failed
+        return revision
+
+    def _applied(self, item, scope: MemoryScope, source_ref: str, as_new: bool):
+        """The revision this item's approval already wrote (a crash before the item was marked), or None."""
+        from bio_ce.inbox import _kept_chain, _kept_in, erase_kept_for
+
+        made = self.store.made_by(scope, source_ref)
+        if not made:
+            return None
+        memory_id, revision_id = made[-1]
+        if item.kind == "create" or as_new:
+            try:
+                return self.store.read(scope, memory_id)
+            except MemoryNotFoundError:  # retracted since: it was applied; never add it again
+                return self.store.retracted_history(scope, memory_id)[-1]
+        if memory_id != item.memory_id:
+            return None
+        if item.kind == "update":
+            try:
+                current = self.store.read(scope, memory_id)
+            except MemoryNotFoundError:
+                return None
+            return current if current.revision_id == revision_id else None
+        try:
+            history = self.store.retracted_history(scope, memory_id)
+        except MemoryNotFoundError:
+            return None
+        if history[-1].revision_id != revision_id:
+            return None
+        # The retraction is there; the kept originals may not have been erased yet (the crash came between).
+        before = history[-2] if len(history) > 1 else None
+        if before is not None:
+            kept = _kept_chain(self.store, scope, [], found=_kept_in(dict(before.source.metadata)))
+            erase_kept_for(self.store, self.control, scope, kept, leaving=[memory_id])
+        return history[-1]
+
+    def _pending(self, review_id: int):
+        from bio_ce.control_store import REVIEW_PENDING, ControlStoreError
+
+        item = self.control.review(review_id)
+        if item.status != REVIEW_PENDING:
+            raise ControlStoreError("That review item was already handled. Nothing was changed.")
+        return item

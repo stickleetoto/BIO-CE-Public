@@ -62,6 +62,14 @@ class StoreScopeGapTests(unittest.TestCase):
         self.assertEqual(result.deleted, 0)
         self.assertEqual(self.memory_rows(elsewhere), (1, 1, 1))
 
+    # v0.5 V5: back from test_removed_v05_night_mutation_gaps.py: store.purge stays (the clean-up of inbox items an
+    # earlier version left uses it, inbox.finish_pending_cleanups).
+    def test_purge_with_another_inbox_scope_deletes_nothing(self):
+        elsewhere = self.add(inbox_scope(OTHER), "Other inbox", "A synthetic inbox item in another space.")
+        result = self.store.purge(inbox_scope(GENERAL), [elsewhere])
+        self.assertEqual(result.deleted, 0)
+        self.assertEqual(self.memory_rows(elsewhere), (1, 1, 1))
+
     def test_erase_leaves_every_other_memory_and_its_search_rows(self):
         gone = self.add(GENERAL, "Forget me", "Synthetic text that goes.")
         stays = self.add(GENERAL, "Keep me", "Synthetic lighthouse text that stays.")

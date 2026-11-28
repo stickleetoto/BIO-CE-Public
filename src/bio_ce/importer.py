@@ -48,7 +48,6 @@ from bio_ce.memory_policy import (
     prepare_text,
     same_text,
 )
-from bio_ce.curation import TOPIC_THRESHOLD, topic_overlap
 from bio_ce.spaces import PERSONAL_SPACE_ID, Space
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, KEPT_SUFFIX, SQLiteMemoryStore
 

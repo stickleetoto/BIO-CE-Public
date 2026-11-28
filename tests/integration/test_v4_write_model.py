@@ -35,6 +35,7 @@ from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.mcp_server import create_mcp_server
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 USER = SourceProvenance("user-entered", "t")
@@ -128,12 +129,15 @@ class EvidenceTests(_Fixture):
         self.assert_nothing_waits()
 
     def test_collect_mode_setting_no_longer_routes_to_an_inbox(self):
-        self.control.set_connection_settings(self.grant.connection_id, save_mode="collect")
+        # v0.5 V5 (owner 2026-11-28): "a setting value an old version left is ignored". The row says "collect" as an
+        # earlier version left it (tests.legacy_v04); the write is an ordinary one and the value stays as it was.
+        legacy_v04.leave_collect_mode(self.control, self.grant.connection_id)
         result = self.create("The user prefers short commit messages.")
         self.assertEqual(result["status"], "created")
         self.assertNotIn("stage", result)
         self.assertEqual(self.current(), [("Fact", "The user prefers short commit messages.")])
         self.assert_nothing_waits()
+        self.assertEqual(legacy_v04.save_mode_left(self.control, self.grant.connection_id), "collect")
 
     def test_secret_and_stale_revision_refusals_share_one_shape(self):
         secret = self.create("The deploy token is ghp_" + "A1b2C3d4" * 5)

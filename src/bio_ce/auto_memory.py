@@ -1,32 +1,28 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""Apply memory changes proposed by a connected AI host, and user review of them.
+"""Apply memory changes proposed by a connected AI host.
 
 Every proposal passes :mod:`bio_ce.memory_policy` first. Accepted changes are
 written through the normal :class:`SQLiteMemoryStore` API (atomic, revision
 checked) with the host, connection, category, confidence, and evidence kept in
-the revision's source metadata. Everything else is either refused or parked in
-the review queue, and every outcome is written to the audit log.
+the revision's source metadata. Everything else is refused, and every outcome
+is written to the audit log. (v0.5 V5: the review queue is gone; the migration
+approves what an earlier version queued, ``bio_ce.migration.ReviewService``.)
 """
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Mapping
 
 from bio_ce.authorship import (
     AUTHOR,
-    VIA_REVIEW,
     ai_author,
     author_of,
     client_matches,
-    handled,
-    user_author,
-    with_author,
 )
 from bio_ce.flags import REFUSED, is_marked
 from bio_ce.control_store import (
@@ -36,13 +32,6 @@ from bio_ce.control_store import (
     BRAKE_WINDOW_MINUTES,
     AccessDenied,
     ControlStore,
-    ControlStoreError,
-    REVIEW_APPROVED,
-    REVIEW_FAILED,
-    REVIEW_PENDING,
-    REVIEW_REJECTED,
-    SAVE_COLLECT,
-    ReviewItem,
 )
 from bio_ce.core.models import (
     MemoryNotFoundError,
@@ -55,23 +44,15 @@ from bio_ce.core.models import (
 from bio_ce.memory_policy import (
     DUPLICATE,
     INVALID_REQUEST,
-    PERSONAL_PATH_REASON,
     REFUSAL_NEXT_STEPS,
     REJECT,
-    REVIEW,
     STORE,
-    Decision,
-    CHANGE_TYPES,
-    decide_collect,
     decide_create,
     decide_update,
-    detect_secrets,
-    normalize,
     prepare_text,
 )
-from bio_ce.inbox import _kept_chain, _kept_in, erase_kept_for, kept_originals
 from bio_ce.spaces import PERSONAL_SPACE, Space
-from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 
 # v0.5 V4 (BIO_CE_V05_MODEL.md §10): the fixed list of refusal codes an AI tool can get (tested).
@@ -404,180 +385,6 @@ class AutoMemoryWriter:
                 return self._refused(host, action, "brake", memory_id=memory_id, key=f"brake_{kind}")
         return None
 
-    # Collect mode -----------------------------------------------------------
-
-    @property
-    def inbox(self) -> MemoryScope:
-        return MemoryScope(self.scope.project, self.scope.namespace + INBOX_SUFFIX)
-
-    def _collecting(self) -> bool:
-        return self.control.connection_settings(self.connection_id)["save_mode"] == SAVE_COLLECT
-
-    def _in_inbox(self, memory_id: str) -> bool:
-        store = SQLiteMemoryStore(self.database, read_only=True)
-        try:
-            store.read(self.inbox, memory_id)
-            return True
-        except (MemoryNotFoundError, ValueError):
-            return False
-        finally:
-            store.close()
-
-    def _collect_create(self, host: str, prepared, *, category: str, confidence: str, evidence: str,
-                        reason: str) -> dict[str, Any]:
-        title, content = prepared.title, prepared.content
-        store = SQLiteMemoryStore(self.database)
-        try:
-            existing = self._similar(store, f"{title}\n{content}") + self._similar(store, f"{title}\n{content}",
-                                                                                   scope=self.inbox)
-            decision = decide_collect(title=title, content=content, category=category, confidence=confidence,
-                                      evidence=evidence, reason=reason, existing=existing)
-            if decision.action == STORE and prepared.absolute_paths:
-                if self._personal_writable():
-                    return self._personal_path_inbox(store, host, prepared, category=category, confidence=confidence,
-                                                     evidence=evidence, reason=reason)
-                decision = Decision(REVIEW, (PERSONAL_PATH_REASON,))
-            detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
-                                  decision=decision.summary, paths_redacted=prepared.paths_redacted, stage="inbox")
-            if decision.action == REJECT:
-                return self._rejected(host, "create", decision, title, detail)
-            if decision.action == DUPLICATE:
-                self.control.record(host=host, connection_id=self.connection_id, action="create",
-                                    outcome="duplicate", memory_id=decision.duplicate_of, title=title, detail=detail)
-                stage = "inbox" if self._in_inbox(decision.duplicate_of) else "curated"
-                current = store.read(self.inbox if stage == "inbox" else self.scope, decision.duplicate_of)
-                return {"status": "duplicate", "memory_id": current.memory_id, "revision_id": current.revision_id,
-                        "stage": stage, "reasons": list(decision.reasons)}
-            self._check_rate(host)
-            if decision.action == REVIEW:
-                return self._redacted(self._queue(host, "create", title, content, decision.summary, detail,
-                                                  scope=self.inbox), prepared)
-            source = self._source(category, confidence, evidence, reason, stage="inbox",
-                                  guess=evidence == "inferred")
-            with self.control.held_write():  # a locked control file fails here, before the item is stored
-                revision = store.add(self.inbox, title=title, content=content, source=source)
-                self.control.inbox_seen(revision.memory_id)
-                self.control.record(host=host, connection_id=self.connection_id, action="create",
-                                    outcome="created", memory_id=revision.memory_id,
-                                    revision_id=revision.revision_id, title=title, detail=detail)
-        finally:
-            store.close()
-        return self._redacted({"status": "created", "stage": "inbox", "memory_id": revision.memory_id,
-                               "revision_id": revision.revision_id, "revision_number": revision.revision_number,
-                               "message": "Saved in the inbox. The user sorts the inbox in BIO CE."}, prepared)
-
-    def _collect_update(self, host: str, prepared, *, memory_id: str, expected_revision_id: str, change_type: str,
-                        confidence: str, evidence: str, reason: str) -> dict[str, Any]:
-        title, content = prepared.title, prepared.content
-        store = SQLiteMemoryStore(self.database)
-        try:
-            current = store.read(self.inbox, memory_id)
-            if current.revision_id != expected_revision_id:
-                return {"status": "conflict", "memory_id": memory_id, "current_revision_id": current.revision_id,
-                        "stage": "inbox", "reasons": ["the memory changed since it was read; read it again and retry"]}
-            if change_type not in CHANGE_TYPES:
-                decision = Decision(REJECT, (f"change_type must be one of: {', '.join(CHANGE_TYPES)}",))
-            else:
-                decision = decide_collect(title=title, content=content, category="work_context",
-                                          confidence=confidence, evidence=evidence, reason=reason)
-            if decision.action == STORE and normalize(f"{title}\n{content}") == normalize(
-                    f"{current.title}\n{current.content or ''}"):
-                decision = Decision(DUPLICATE, ("the memory already says this",))
-            if decision.action == STORE and prepared.absolute_paths:
-                decision = Decision(REVIEW, (PERSONAL_PATH_REASON,))
-            detail = self._detail(change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
-                                  decision=decision.summary, previous_revision_id=expected_revision_id,
-                                  paths_redacted=prepared.paths_redacted, stage="inbox")
-            if decision.action == REJECT:
-                return self._rejected(host, "update", decision, title, detail, memory_id=memory_id)
-            if decision.action == DUPLICATE:
-                return {"status": "unchanged", "memory_id": memory_id, "revision_id": current.revision_id,
-                        "stage": "inbox", "reasons": list(decision.reasons)}
-            self._check_rate(host)
-            if decision.action == REVIEW:
-                return self._redacted(self._queue(host, "update", title, content, decision.summary, detail,
-                                                  memory_id=memory_id, expected_revision_id=expected_revision_id,
-                                                  scope=self.inbox), prepared)
-            try:
-                with self.control.held_write():  # a locked control file fails here, before the item changes
-                    revision = store.revise(self.inbox, memory_id, expected_revision_id=expected_revision_id,
-                                            title=title, content=content,
-                                            source=self._source(change_type, confidence, evidence, reason,
-                                                                stage="inbox", guess=evidence == "inferred"))
-                    self.control.touch_inbox([memory_id])
-                    self.control.record(host=host, connection_id=self.connection_id, action="update",
-                                        outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
-                                        title=title, detail=detail)
-            except RevisionConflictError:
-                return {"status": "conflict", "memory_id": memory_id, "stage": "inbox",
-                        "reasons": ["the memory changed while saving; read it again and retry"]}
-        finally:
-            store.close()
-        return self._redacted({"status": "updated", "stage": "inbox", "memory_id": memory_id,
-                               "revision_id": revision.revision_id, "revision_number": revision.revision_number},
-                              prepared)
-
-    def _collect_retract(self, host: str, *, memory_id: str, expected_revision_id: str, reason: str) -> dict[str, Any]:
-        store = SQLiteMemoryStore(self.database, read_only=True)
-        try:
-            current = store.read(self.inbox, memory_id)
-        finally:
-            store.close()
-        if current.revision_id != expected_revision_id:
-            return {"status": "conflict", "memory_id": memory_id, "current_revision_id": current.revision_id,
-                    "stage": "inbox", "reasons": ["the memory changed since it was read; read it again and retry"]}
-        self._check_rate(host)
-        wait = self.control.inbox_settings()["inbox_wait_days"]
-        due = (datetime.now(timezone.utc) + timedelta(days=wait)).isoformat(timespec="microseconds").replace(
-            "+00:00", "Z")
-        item_id = self.control.propose_discard([memory_id], due_at=due)
-        self.control.record(host=host, connection_id=self.connection_id, action="retract", outcome="queued",
-                            memory_id=memory_id, title=current.title,
-                            detail=self._detail(reason=reason, stage="inbox", discard_item=item_id))
-        return {"status": "discard_proposed", "stage": "inbox", "memory_id": memory_id,
-                "message": f"The user sees this in BIO CE's inbox clean-up. Unless they keep it, it is discarded in "
-                           f"{wait} days."}
-
-    # Personal paths -----------------------------------------------------------
-
-    def _personal_writable(self) -> bool:
-        """Whether this connection may write to Personal (Personal on, explicit permission, Auto memory)."""
-        try:
-            return self.control.space_access(self.connection_id, PERSONAL_SPACE)[1]
-        except Exception:  # noqa: BLE001 - without a clear yes the item waits for review
-            return False
-
-    def _personal_path_inbox(self, store: SQLiteMemoryStore, host: str, prepared, *, category: str, confidence: str,
-                             evidence: str, reason: str) -> dict[str, Any]:
-        """A text that still names a local path is personal: it goes to the Personal inbox, never to General."""
-        title, content = prepared.title, prepared.content
-        inbox = PERSONAL_SPACE.inbox
-        detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
-                              decision="personal path: Personal inbox", paths_redacted=prepared.paths_redacted,
-                              stage="inbox", space="personal")
-        text = f"{title}\n{content}"
-        existing = self._similar(store, text, scope=inbox)
-        duplicate = next((memory_id for memory_id, found in existing if normalize(found) == normalize(text)), None)
-        if duplicate is not None:
-            current = store.read(inbox, duplicate)
-            return {"status": "duplicate", "memory_id": current.memory_id, "revision_id": current.revision_id,
-                    "stage": "inbox", "space": {"id": PERSONAL_SPACE.space_id, "name": PERSONAL_SPACE.display_name},
-                    "personal": True, "reasons": ["the Personal inbox already has this"]}
-        self._check_rate(host)
-        source = self._source(category, confidence, evidence, reason, stage="inbox", guess=evidence == "inferred")
-        with self.control.held_write():  # a locked control file fails here, before the item is stored
-            revision = store.add(inbox, title=title, content=content, source=source)
-            self.control.inbox_seen(revision.memory_id)
-            self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="created",
-                                memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
-                                detail=detail)
-        return self._redacted({
-            "status": "created", "stage": "inbox", "memory_id": revision.memory_id,
-            "revision_id": revision.revision_id, "revision_number": revision.revision_number,
-            "space": {"id": PERSONAL_SPACE.space_id, "name": PERSONAL_SPACE.display_name}, "personal": True,
-            "message": "It contains a local path, which can identify the user or their PC, so BIO CE saved it in the "
-                       "user's Personal inbox instead of General. The user sorts it in BIO CE."}, prepared)
-
     # Helpers ----------------------------------------------------------------
 
     def _authorize_write(self) -> str:
@@ -658,171 +465,6 @@ class AutoMemoryWriter:
                             memory_id=memory_id, title=logged_title, detail={**detail, "code": code})
         return refusal(code, decision.summary, REFUSAL_NEXT_STEPS[code], memory_id=memory_id)
 
-    def _queue(self, host: str, kind: str, title: str, content: str | None, why: str, detail: dict[str, Any],
-               *, memory_id: str | None = None, expected_revision_id: str | None = None,
-               scope: MemoryScope | None = None) -> dict[str, Any]:
-        scope = scope or self.scope
-        # A host that repeats the same proposal gets the item already waiting for the user, not a copy.
-        wanted = normalize(f"{title}\n{content or ''}")
-        for pending in self.control.pending_reviews_like(kind=kind, memory_id=memory_id,
-                                                         expected_revision_id=expected_revision_id):
-            if normalize(f"{pending.title}\n{pending.content or ''}") == wanted:
-                self.control.record(host=host, connection_id=self.connection_id, action=kind, outcome="duplicate",
-                                    memory_id=memory_id, title=title,
-                                    detail={**detail, "review_id": pending.review_id, "pending": True})
-                return {"status": "queued_for_review", "review_id": pending.review_id,
-                        "reasons": [why, "the same request is already waiting for the user"],
-                        "message": "The user will review this in BIO CE before anything changes."}
-        with self.control.held_write():  # the item and its audit entry are written together or not at all
-            review_id = self.control.enqueue_review(
-                host=host, connection_id=self.connection_id, kind=kind, title=title, content=content,
-                review_reason=why, memory_id=memory_id, expected_revision_id=expected_revision_id,
-                metadata={**detail, "project": scope.project, "namespace": scope.namespace,
-                          AUTHOR: self._author(host)},  # the approval keeps this connection as the author
-            )
-            self.control.record(host=host, connection_id=self.connection_id, action=kind, outcome="queued",
-                                memory_id=memory_id, title=title, detail={**detail, "review_id": review_id})
-        return {"status": "queued_for_review", "review_id": review_id, "reasons": [why],
-                "message": "The user will review this in BIO CE before anything changes."}
 
+__all__ = ["AUTO_SOURCE_TYPE", "AutoMemoryWriter", "MAX_WRITES_PER_HOUR"]
 
-def review_scope(item: ReviewItem, default: MemoryScope) -> MemoryScope:
-    """The scope a queued item was made for (v0.4.2 records it); older items belong to General."""
-    project, namespace = item.metadata.get("project"), item.metadata.get("namespace")
-    if isinstance(project, str) and isinstance(namespace, str) and project and namespace:
-        return MemoryScope(project, namespace)
-    return default
-
-
-class ReviewService:
-    """User decisions on queued AI proposals (desktop side)."""
-
-    def __init__(self, store: SQLiteMemoryStore, control: ControlStore, scope: MemoryScope) -> None:
-        self.store = store
-        self.control = control
-        self.scope = scope
-
-    def approve(self, review_id: int, *, title: str | None = None, content: str | None = None,
-                as_new: bool = False) -> MemoryRevision:
-        """Apply a queued proposal, optionally with the user's edits.
-
-        Only a pending item is applied. The memory write and the queue update live in two
-        SQLite files, so the status is checked before anything is written: an item that was
-        already approved, rejected, or failed must never change memories again.
-
-        ``as_new`` (a proposed change only): add it as a new memory instead; the memory it would have changed
-        stays as it is.
-        """
-        item = self._pending(review_id)
-        if as_new and item.kind != "update":
-            raise ValueError("Only a proposed change can be added as a new memory.")
-        scope = review_scope(item, self.scope)
-        final_title = title if title is not None else item.title
-        final_content = content if content is not None else (item.content or "")
-        if item.kind != "retract" and detect_secrets(final_title, final_content):
-            self.control.resolve_review(review_id, REVIEW_FAILED, "contains a secret; not stored")
-            raise ValueError("This text contains a password, token, or key, so BIO CE won't store it.")
-        edited = final_title != item.title or final_content != (item.content or "")
-        source = SourceProvenance(
-            APPROVED_SOURCE_TYPE, f"{item.host}:review-{item.review_id}",
-            {"host": item.host, "review_id": item.review_id, "kind": "update-as-new" if as_new else item.kind,
-             "edited": edited},
-        )
-        # Work A: the proposal's author stays its author (an item queued before authors were recorded passes on
-        # unknown); text the user rewrote before approving is theirs. The user is recorded as who approved it.
-        proposed_by = author_of(dict(item.metadata))
-        author = user_author() if edited and item.kind != "retract" else proposed_by
-        # Owner A1 (2026-11-22): the proposal's own author stays on record in the origin, also when the user rewrote it.
-        source = with_author(source, author, handled_by=handled(VIA_REVIEW),
-                             origin={"review_id": item.review_id, "host": item.host, AUTHOR: proposed_by})
-        # DAY 2026-11-19: for a create or an update the control write lock comes first (a locked control file fails
-        # before the memory is written) and the item's mark joins that transaction. A retraction erases the items
-        # kept for it, which checkpoints the control file: that can't run inside an open transaction, so it keeps
-        # its own writes. Either way, a crash after the memory write and before the mark leaves the item pending,
-        # and approving it again finishes it (_applied) instead of writing the change a second time.
-        failed: Exception | None = None
-        with (self.control.held_write() if item.kind != "retract" or as_new else nullcontext()):
-            revision = self._applied(item, scope, source.source_ref, as_new)
-            if revision is None:
-                try:
-                    if item.kind == "create" or as_new:
-                        revision = self.store.add(scope, title=final_title, content=final_content, source=source)
-                    elif item.kind == "update":
-                        revision = self.store.revise(scope, item.memory_id,
-                                                     expected_revision_id=item.expected_revision_id,
-                                                     title=final_title, content=final_content, source=source)
-                    else:
-                        kept = kept_originals(self.store, scope, [item.memory_id])  # before: a retracted one can't
-                        revision = self.store.retract(scope, item.memory_id,
-                                                      expected_revision_id=item.expected_revision_id, source=source)
-                        erase_kept_for(self.store, self.control, scope, kept,  # the items kept for it go with it
-                                       leaving=[item.memory_id])
-                except (RevisionConflictError, MemoryNotFoundError) as exc:
-                    failed = exc
-            if failed is not None:
-                self.control.resolve_review(review_id, REVIEW_FAILED, "the memory changed after the request")
-                self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
-                                    outcome="failed", memory_id=item.memory_id, title=item.title)
-            else:
-                if item.kind == "retract" and not as_new:  # a marked memory retracted with the user's approval
-                    self.control.close_flag(item.memory_id, "retracted", closed_by="user_app")
-                self.control.resolve_review(review_id, REVIEW_APPROVED, "approved by the user as a new memory"
-                                            if as_new else "approved by the user")
-                self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
-                                    outcome="approved-as-new" if as_new else "approved",
-                                    memory_id=revision.memory_id, revision_id=revision.revision_id,
-                                    title=final_title)
-        if failed is not None:
-            raise RevisionConflictError("The memory changed after this request was made. Nothing was changed.") \
-                from failed
-        return revision
-
-    def _applied(self, item: ReviewItem, scope: MemoryScope, source_ref: str,
-                 as_new: bool) -> MemoryRevision | None:
-        """The revision this item's approval already wrote (a crash before the item was marked), or None."""
-        made = self.store.made_by(scope, source_ref)
-        if not made:
-            return None
-        memory_id, revision_id = made[-1]
-        if item.kind == "create" or as_new:
-            try:
-                return self.store.read(scope, memory_id)
-            except MemoryNotFoundError:  # retracted since: it was applied; never add it again
-                return self.store.retracted_history(scope, memory_id)[-1]
-        if memory_id != item.memory_id:
-            return None
-        if item.kind == "update":
-            try:
-                current = self.store.read(scope, memory_id)
-            except MemoryNotFoundError:
-                return None
-            return current if current.revision_id == revision_id else None
-        try:
-            history = self.store.retracted_history(scope, memory_id)
-        except MemoryNotFoundError:
-            return None
-        if history[-1].revision_id != revision_id:
-            return None
-        # The retraction is there; the kept originals may not have been erased yet (the crash came between).
-        before = history[-2] if len(history) > 1 else None
-        if before is not None:
-            kept = _kept_chain(self.store, scope, [], found=_kept_in(dict(before.source.metadata)))
-            erase_kept_for(self.store, self.control, scope, kept, leaving=[memory_id])
-        return history[-1]
-
-    def reject(self, review_id: int) -> ReviewItem:
-        item = self._pending(review_id)
-        self.control.resolve_review(review_id, REVIEW_REJECTED, "rejected by the user")
-        self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
-                            outcome="rejected-by-user", memory_id=item.memory_id, title=item.title)
-        return item
-
-    def _pending(self, review_id: int) -> ReviewItem:
-        item = self.control.review(review_id)
-        if item.status != REVIEW_PENDING:
-            raise ControlStoreError("That review item was already handled. Nothing was changed.")
-        return item
-
-
-__all__ = ["APPROVED_SOURCE_TYPE", "AUTO_SOURCE_TYPE", "AutoMemoryWriter", "MAX_WRITES_PER_HOUR", "ReviewService",
-           "review_scope"]

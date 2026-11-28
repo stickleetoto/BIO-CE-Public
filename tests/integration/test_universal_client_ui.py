@@ -21,7 +21,6 @@ from bio_ce.engine.community import CommunityEngineAdapter
 from bio_ce.engine.contract import Capability, EngineState, Support, WriteOutcome, WriteStatus
 from bio_ce.engine.external import ExternalEngineAdapter
 from bio_ce.engine.switching import EngineSelection, SwitchPhase
-from bio_ce.ui.hub.data import REVIEWS
 from tests.engine_fixtures import SyntheticTransport
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.integration.test_desktop_ui_redesign import FakeConnections
@@ -32,14 +31,6 @@ READS = {capability: Support.SUPPORTED for capability in (
     Capability.MEMORY_SEARCH, Capability.MEMORY_GET, Capability.MEMORY_LIST, Capability.MEMORY_HISTORY)}
 CORE_ACTIVE = EngineSelection(SwitchPhase.ACTIVE, "core", 1)
 EDIT_ACTIONS = ("create", "edit", "retract")
-
-
-class PendingCommunity(CommunityEngineAdapter):
-    """A Community adapter whose direct edits come back as proposals (exercises the pending path)."""
-
-    def create(self, *, title, content, source_ref):
-        return WriteOutcome(self.engine_id, WriteStatus.PENDING_REVIEW, review_id="7",
-                            reasons=("synthetic pending",))
 
 
 class UniversalClientTests(unittest.TestCase):
@@ -82,7 +73,7 @@ class UniversalClientTests(unittest.TestCase):
         self.assertEqual(app.engine_banner().title, "Using Community Engine")
         self.assertIn("Community Engine", app.engine_label.cget("text"))
         self.assertTrue(all(app.allowed(action).enabled for action in
-                            ("browse", "search", "create", "edit", "retract", "review", "backup", "restore")))
+                            ("browse", "search", "create", "edit", "retract", "backup", "restore")))  # V5: no review
         app.show_page("settings")
         rows = app.settings.engine_rows
         self.assertEqual(list(rows), ["community", "core"])

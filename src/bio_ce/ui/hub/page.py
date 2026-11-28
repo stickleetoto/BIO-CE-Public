@@ -1,7 +1,8 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""The unified memory screen (v0.4.4 §2.2): memories, the inbox, suggestions, and reviews on one page.
+"""The unified memory screen (v0.4.4 §2.2). v0.5 V5: only memories (and the retracted ones); the inbox, suggestions,
+reviews and the "To check" tab are gone (BIO_CE_V05_MODEL.md §9.1; the Tk screens change minimally until the webview).
 
 The search box is always on top, then the space chips (a filter that works with every state, and the targets of a
 drag), then the state tabs with their counts, then cards in as many columns as the window allows. A card opens the
@@ -15,10 +16,9 @@ import tkinter as tk
 
 from bio_ce.engine.contract import EngineUnavailable, MemoryView, UnsupportedCapability
 from bio_ce.ui.dialogs import HistoryDialog
-from bio_ce.ui.format import format_timestamp, preview
+from bio_ce.ui.format import preview
 from bio_ce.ui.hub.actions import HubActions
 from bio_ce.ui.hub.cards import CardGrid
-from bio_ce.ui.hub.check import ALL as CHECK_ALL, CheckChips, CheckView, FILTERS as CHECK_FILTERS, check_counts
 from bio_ce.ui.hub.common import (
     GAP,
     columns_for,
@@ -31,12 +31,9 @@ from bio_ce.ui.hub.common import (
 )
 from bio_ce.ui.hub.data import (
     ALL_SPACES,
-    INBOX,
     MEMORIES,
     RETRACTED,
-    REVIEWS,
     STATES,
-    SUGGESTIONS,
     HubData,
     HubItem,
 )
@@ -48,15 +45,13 @@ from bio_ce.ui.hub.keys import HubKeys
 from bio_ce.ui.hub.quick import QuickAdd, SelectionBar, copy_items
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
-from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXS
-from bio_ce.ui.widgets import Button, Card, EmptyState, FlowFrame, ScrollFrame, SearchBox, WrapLabel, later, section_label
+from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS
+from bio_ce.ui.widgets import Button, EmptyState, FlowFrame, ScrollFrame, SearchBox, later
 
-CHECK = "check"  # the "To check" tab (hub/check.py): reviews, candidates, suggestions, and the folded inbox
-TABS = (MEMORIES, CHECK)
-TAB_KEYS = {MEMORIES: "hub.tab.memories", CHECK: "hub.tab.check"}
-# The states each tab shows: Memories also shows the retracted ones (its filter menu), To check also the inbox's
-# card view (its inbox chip).
-TAB_STATES = {MEMORIES: (MEMORIES, RETRACTED), CHECK: (CHECK, INBOX)}
+TABS = (MEMORIES,)
+TAB_KEYS = {MEMORIES: "hub.tab.memories"}
+# The states each tab shows: Memories also shows the retracted ones (its filter menu).
+TAB_STATES = {MEMORIES: (MEMORIES, RETRACTED)}
 
 
 class HubPage(Page):
@@ -144,8 +139,6 @@ class HubPage(Page):
                                                      size="compact", command=lambda: self.show_state(MEMORIES),
                                                      tooltip=t("hub.retracted.tip")))
         self.tab_row.set_visible(self.retracted_tab, False)
-        self.check_filter = CHECK_ALL
-        self.check_counts: dict[str, int] = {}
         self.result_label = self.tab_row.add(tk.Label(self.tab_row, text="", font=theme.font("caption"),
                                                       background=c.bg, foreground=c.text_muted))
         self.tab_row.add(self.tab_tools)
@@ -153,7 +146,6 @@ class HubPage(Page):
         # Content and drawer ------------------------------------------------------------------------------------
         self.body = tk.Frame(self, background=c.bg)
         self.body.pack(fill="both", expand=True)
-        self.check_chips = CheckChips(self, self)  # above the content on the "To check" tab
         self.content = tk.Frame(self.body, background=c.bg)
         self.content.pack(side="left", fill="both", expand=True)
         self.drawer = Drawer(self.body, self)
@@ -169,12 +161,6 @@ class HubPage(Page):
         self.retracted_count = 0
         self.selection_bar = SelectionBar(self.tools, self)
         self._anchor_key: str | None = None
-        self.cleanup = Card(self.cards_view, theme, padding=SPACE_L)
-        section_label(self.cleanup.body, theme, t("hub.cleanup.title")).pack(fill="x")
-        WrapLabel(self.cleanup.body, t("hub.cleanup.note"), font=theme.font("caption"),
-                  foreground=c.text_secondary).pack(fill="x", pady=(theme.px(SPACE_XS), 0))
-        self.cleanup_rows = tk.Frame(self.cleanup.body, background=c.surface)
-        self.cleanup_rows.pack(fill="x", pady=(theme.px(SPACE_S), 0))
         self.scroll = ScrollFrame(self.cards_view, theme)
         self.grid = CardGrid(self.scroll.body, self)
         self.grid.pack(fill="x")
@@ -188,18 +174,10 @@ class HubPage(Page):
         self.empty_space = EmptyState(self.cards_view, theme, icon="memories", title=t("hub.empty.space"),
                                       message=t("hub.empty.space_message"),
                                       actions=((t("hub.add"), self.new_memory, "primary"),))
-        self.empty_inbox = EmptyState(self.cards_view, theme, icon="memories", title=t("hub.empty.inbox"),
-                                      message=t("hub.empty.inbox_message"),
-                                      actions=((t("hub.empty.open_connections"),
-                                                lambda: app.show_page("connections"), "secondary"),
-                                               (t("hub.import"), lambda: app.show_page("import"), "secondary")))
         self.empty_retracted = EmptyState(self.cards_view, theme, icon="retract", title=t("hub.retracted.empty"),
                                           message=t("hub.retracted.empty_message"),
                                           actions=((t("hub.retracted.back"), lambda: self.show_state(MEMORIES),
                                                     "secondary"),))
-        self.check = CheckView(self.content, self)
-        self.suggestions = self.check.suggestions
-        self.reviews = self.check.reviews
         self.keys = HubKeys(self)
         self.bind("<Configure>", lambda _e: later(self, self.relayout), add="+")
 
@@ -260,11 +238,7 @@ class HubPage(Page):
         except Exception:  # noqa: BLE001 - a count must never break the screen
             self.app.notify("error", t("hub.read_failed"), title=t("hub.read_failed_title"))
             self.counts = {state: 0 for state in STATES}
-        try:
-            self.check_counts = check_counts(self.data, self.space_filter)
-        except Exception:  # noqa: BLE001 - a count must never break the screen
-            self.check_counts = {}
-        numbers = {MEMORIES: self.counts.get(MEMORIES, 0), CHECK: self.check_counts.get(CHECK_ALL, 0)}
+        numbers = {MEMORIES: self.counts.get(MEMORIES, 0)}
         for state, button in self.tabs.items():
             button.set_text(f"{t(TAB_KEYS[state])} {numbers[state]:,}")
             button.set_variant("tab_selected" if self.state in TAB_STATES[state] else "tab")
@@ -274,34 +248,21 @@ class HubPage(Page):
         self.tab_row.set_visible(self.retracted_tab, self.state == RETRACTED)
         self.filter_bar.show_retracted(retracted if self.state == MEMORIES else None)
         self.tab_row.relayout()
-        if self.state in TAB_STATES[CHECK]:
-            self.check_chips.pack(fill="x", pady=(0, self.theme.px(SPACE_M)), before=self.body)
-            self.check_chips.show(self.check_counts, INBOX if self.state == INBOX else self.check_filter)
-        else:
-            self.check_chips.pack_forget()
-        for view in (self.cards_view, self.check):
-            view.pack_forget()
+        self.cards_view.pack_forget()
         query = self.query.get().strip()
-        if self.state in (MEMORIES, INBOX, RETRACTED):
-            self.cards_view.pack(fill="both", expand=True)
-            try:
-                found = self.data.items(self.state, self.space_filter, query)
-                view = self.filter_bar.view
-                self.items = filters.apply(found, view, filters.facts_for(self.app, found, view))
-            except Exception:  # noqa: BLE001
-                self.items = []
-            self.selected_keys &= {item.key for item in self.items}
-            self._show_tools()
-            self.grid.set_items(self.items)
-            self._render_cleanup()
-            self._empty_states(query)
-            for card in self.grid.card_list():
-                card.set_state(selected=card.key in self.selected_keys, opened=card.key == self.open_key)
-        else:
-            self.check.pack(fill="both", expand=True)
-            self.check.filter = self.check_filter
-            self.check.refresh(self.check_counts, query)
-            self.items = list(self.reviews.items)
+        self.cards_view.pack(fill="both", expand=True)
+        try:
+            found = self.data.items(self.state, self.space_filter, query)
+            view = self.filter_bar.view
+            self.items = filters.apply(found, view, filters.facts_for(self.app, found, view))
+        except Exception:  # noqa: BLE001
+            self.items = []
+        self.selected_keys &= {item.key for item in self.items}
+        self._show_tools()
+        self.grid.set_items(self.items)
+        self._empty_states(query)
+        for card in self.grid.card_list():
+            card.set_state(selected=card.key in self.selected_keys, opened=card.key == self.open_key)
         if query:
             self.result_label.configure(text=t("hub.results", count=len(self.items), query=preview(query, 40)))
         else:
@@ -310,7 +271,7 @@ class HubPage(Page):
         later(self, self.relayout)
 
     def _empty_states(self, query: str) -> None:
-        for state in (self.empty_all, self.no_results, self.empty_space, self.empty_inbox, self.empty_retracted):
+        for state in (self.empty_all, self.no_results, self.empty_space, self.empty_retracted):
             state.pack_forget()
         if self.items:
             self.scroll.pack(fill="both", expand=True)
@@ -320,8 +281,6 @@ class HubPage(Page):
             chosen = self.no_results
         elif self.state == RETRACTED:
             chosen = self.empty_retracted
-        elif self.state == INBOX:
-            chosen = self.empty_inbox
         elif self.space_filter == ALL_SPACES:
             chosen = self.empty_all
         else:
@@ -343,11 +302,9 @@ class HubPage(Page):
             self._show_in_drawer(item)  # re-read so it never shows a stale revision
 
     def _show_in_drawer(self, item: HubItem) -> bool:
-        if item.state == MEMORIES:
-            return self.drawer.show_memory(item)
         if item.state == RETRACTED:
             return self.drawer.show_retracted(item)
-        return self.drawer.show_inbox(item)
+        return self.drawer.show_memory(item)
 
     def _render_chips(self) -> None:
         spaces = list(self.app.spaces())
@@ -369,27 +326,6 @@ class HubPage(Page):
 
     def _chip_label(self, space) -> str:
         return space_label(space)  # "개인" as everywhere else (rc3: the chip said "개인(잠금)", the drawer "개인")
-
-    def _render_cleanup(self) -> None:
-        theme, c = self.theme, self.colors
-        for child in self.cleanup_rows.winfo_children():
-            child.destroy()
-        hidden = self.app.pending.hidden()
-        proposals = [p for p in self.app.cleanup_proposals() if f"cleanup:{p['item_id']}" not in hidden]
-        if self.state != INBOX or not proposals or not self.app.allowed("review").enabled:
-            self.cleanup.pack_forget()
-            return
-        self.cleanup.pack(fill="x", pady=(0, theme.px(SPACE_M)), before=self.scroll)
-        for proposal in proposals:
-            row = tk.Frame(self.cleanup_rows, background=c.surface)
-            row.pack(fill="x", pady=(theme.px(SPACE_XXS), 0))
-            due = format_timestamp(proposal.get("due_at") or "") if proposal.get("due_at") else t("hub.cleanup.soon")
-            tk.Label(row, text=t("hub.cleanup.row", count=len(proposal["memory_ids"]), due=due),
-                     font=theme.font("body"), background=c.surface, foreground=c.text, anchor="w").pack(side="left")
-            Button(row, theme, t("hub.cleanup.discard_now"), variant="link",
-                   command=lambda p=proposal: self.do.discard_proposal(p)).pack(side="right")
-            Button(row, theme, t("hub.cleanup.keep"), variant="link",
-                   command=lambda p=proposal: self.do.keep_proposal(p)).pack(side="right")
 
     # Layout -----------------------------------------------------------------------------------------------------
 
@@ -536,37 +472,14 @@ class HubPage(Page):
     # Tabs and spaces --------------------------------------------------------------------------------------------
 
     def show_state(self, state: str) -> None:
-        """A tab or a view. The suggestions and reviews of earlier versions are sections of "To check" now:
-        suggestions open its cleanup-suggestions chip (with "Find suggestions"), reviews everything (they come
-        first)."""
-        if state == SUGGESTIONS:
-            self.show_check("suggest")
-            return
-        if state == REVIEWS:
-            self.show_check(CHECK_ALL)
-            return
-        if state == CHECK and self.state == INBOX:
-            state, self.check_filter = CHECK, CHECK_ALL  # the tab itself, from its inbox view: everything
+        """A tab or a view: memories, or the retracted ones."""
+        if state not in (MEMORIES, RETRACTED):
+            raise ValueError(state)
         if state == self.state and not self.stale:
             return
         if self.drawer_open and not self.close_drawer():
             return
         self.state = state
-        self.selected_keys = set()
-        self.refresh()
-
-    def show_check(self, part: str) -> None:
-        """The "To check" tab on one of its chips (``check.FILTERS``), or the inbox's card view (``INBOX``)."""
-        if part == INBOX:
-            self.show_state(INBOX)
-            return
-        if part not in CHECK_FILTERS:
-            raise ValueError(part)
-        if self.state == CHECK and self.check_filter == part and not self.stale:
-            return
-        if self.drawer_open and not self.close_drawer():
-            return
-        self.state, self.check_filter = CHECK, part
         self.selected_keys = set()
         self.refresh()
 
@@ -773,26 +686,21 @@ class HubPage(Page):
         menu = tk.Menu(self, **style)
         single = "normal" if len(items) == 1 else "disabled"
         allowed = self.app.allowed
-        if items and items[0].state == INBOX:
-            menu.add_command(label=t("hub.card.to_memories"), command=lambda: self.do.to_memories(items[0]),
-                             state=single if allowed("review").enabled else "disabled")
-        else:
-            menu.add_command(label=t("hub.card.edit"), command=lambda: self.edit_item(items[0]),
-                             state=single if allowed("edit").enabled else "disabled")
-            menu.add_command(label=t("hub.drawer.history"), command=lambda: (
-                self.open_item(items[0]) and self.drawer.open_history()),
-                state=single if allowed("history").enabled else "disabled")
+        menu.add_command(label=t("hub.card.edit"), command=lambda: self.edit_item(items[0]),
+                         state=single if allowed("edit").enabled else "disabled")
+        menu.add_command(label=t("hub.drawer.history"), command=lambda: (
+            self.open_item(items[0]) and self.drawer.open_history()),
+            state=single if allowed("history").enabled else "disabled")
         spaces = tk.Menu(menu, **style)
         for space in self.move_targets(items):
             spaces.add_command(label=space_label(space), command=lambda s=space: self.do.move(items, s))
         menu.add_cascade(label=t("hub.menu.move_to"), menu=spaces,
                          state="normal" if items and spaces.index("end") is not None and allowed("edit").enabled
                          else "disabled")
-        if items and all(item.state in (MEMORIES, INBOX) for item in items):
+        if items and all(item.state == MEMORIES for item in items):
             menu.add_command(label=t("hub.copy"), command=lambda: copy_items(self.app, items))
         menu.add_separator()
-        delete = t("hub.card.discard") if items and items[0].state == INBOX else t("hub.card.delete")
-        menu.add_command(label=delete, command=lambda: self.do.delete(items),
+        menu.add_command(label=t("hub.card.delete"), command=lambda: self.do.delete(items),
                          state="normal" if items else "disabled")
         if items and items[0].state == MEMORIES and hasattr(self.app.service, "forget"):
             menu.add_command(label=t("hub.drawer.forget"), state=single,
@@ -816,7 +724,7 @@ class HubPage(Page):
     # Drag and drop --------------------------------------------------------------------------------------------
 
     def drop_targets(self, items: list[HubItem]) -> set[str]:
-        if not items or any(item.state not in (MEMORIES, INBOX) for item in items):
+        if not items or any(item.state != MEMORIES for item in items):
             return set()
         return {space.space_id for space in self.move_targets(items) if space.space_id in self.chips}
 
@@ -909,28 +817,8 @@ class HubPage(Page):
         except Exception:  # noqa: BLE001
             self.app.notify("error", t("hub.drawer.history_failed"), title=t("hub.drawer.history_failed_title"))
             return None
-        proposal = self.suggestion_result_of(item)
-        undo = (lambda: self.suggestions.undo([proposal])) if proposal is not None else None
-        self.history_dialog = HistoryDialog(self, self.theme, revisions, undo=undo).show()
+        self.history_dialog = HistoryDialog(self, self.theme, revisions).show()
         return self.history_dialog
-
-    def suggestion_result_of(self, item: HubItem | None) -> int | None:
-        service = self.suggestions.curation()
-        if service is None or item is None or item.space is None:
-            return None
-        try:
-            return service.result_of(item.space.curated, item.item_id)
-        except Exception:  # noqa: BLE001
-            return None
-
-    def merge_proposal_of(self, item: HubItem) -> int | None:
-        revision = item.record
-        if revision is None or not revision.source.metadata.get("merged_from") or item.space is None:
-            return None
-        service = self.suggestions.curation()
-        if service is None:
-            return None
-        return service.result_of(item.space.inbox, item.item_id)
 
     @property
     def selected(self) -> MemoryView | None:

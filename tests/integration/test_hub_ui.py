@@ -24,7 +24,7 @@ from bio_ce.inbox import inbox_scope
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from bio_ce.ui.hub import common
-from bio_ce.ui.hub.data import ALL_SPACES, INBOX, MEMORIES, RETRACTED, HubData
+from bio_ce.ui.hub.data import ALL_SPACES, MEMORIES, RETRACTED, HubData
 from bio_ce.ui.shortcuts import SHORTCUTS
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.tk_support import new_tk_root
@@ -153,11 +153,9 @@ class HubUiTests(unittest.TestCase):
     def test_one_screen_with_search_chips_tabs_and_cards_from_every_space(self):
         hub = self.hub
         self.assertEqual(list(hub.chips), [ALL_SPACES, "general", "personal"])  # Personal only while it is on
-        # Owner 2026-11-21 (D-110): two tabs; the inbox, suggestions, and reviews are sections of "To check", whose
-        # number leaves the folded inbox out (was: four tabs with their own numbers).
-        self.assertEqual({key: tab.text for key, tab in hub.tabs.items()},
-                         {"memories": "Memories 3", "check": "To check 0"})
-        self.assertEqual(hub.check_counts["inbox"], 1)
+        # Rule change, v0.5 V5 (BIO_CE_V05_MODEL.md §9.1): one tab; the inbox item an earlier version left is not
+        # listed (was, D-110: "Memories 3" and "To check 0" with the folded inbox at 1).
+        self.assertEqual({key: tab.text for key, tab in hub.tabs.items()}, {"memories": "Memories 3"})
         self.assertEqual({item.title for item in hub.items}, {"Editor", "Indent", "Running"})
         self.assertNotIn("Old phone", {item.title for item in hub.items}, "a retracted memory is never current")
         card = self.card(self.private.memory_id)
@@ -170,11 +168,11 @@ class HubUiTests(unittest.TestCase):
         hub.query.set("helix")
         hub.set_space_filter(ALL_SPACES)
         self.assertEqual([item.title for item in hub.items], ["Editor"])
-        hub.show_state(INBOX)
-        self.assertEqual(hub.query.get(), "helix", "the search stays when the tab changes")
+        hub.show_state(RETRACTED)  # Rule change, v0.5 V5: the retracted view (the inbox view is gone)
+        self.assertEqual(hub.query.get(), "helix", "the search stays when the view changes")
         self.assertEqual(hub.items, [])
         hub.search.clear()
-        self.assertEqual([item.title for item in hub.items], ["Weekly sync"])
+        self.assertEqual([item.title for item in hub.items], ["Old phone"])
 
     def test_card_buttons_show_on_hover_and_on_keyboard_focus(self):
         card = self.card(self.first.memory_id)

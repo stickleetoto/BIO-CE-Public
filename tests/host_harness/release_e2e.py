@@ -385,8 +385,10 @@ def main(argv: list[str]) -> int:
 
         # 3c. v0.4.3 data (Personal, an import, a suggestion): rollback and forward again -------------
         from bio_ce.core.models import SourceProvenance
-        from bio_ce.curation import CurationService
         from bio_ce.importer import ImportPlanner, ImportService, parse_text
+        if str(HERE.parents[1]) not in sys.path:  # the repository root, for the tests package
+            sys.path.insert(0, str(HERE.parents[1]))
+        from tests import legacy_v04  # v0.5 V5: suggestions and inbox rows as v0.4 wrote them
         from bio_ce.spaces import PERSONAL_SPACE
         from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -402,11 +404,18 @@ def main(argv: list[str]) -> int:
             "[unknown] - Imported release check: green tea after lunch."), source="chatgpt", destination="general")
         batch = ImportService(store, control, spaces).commit(preview)
         general_inbox = MemoryScope("bio-ce-personal", "default.inbox")
+        items = []
         for text in ("The user stretches every morning before work.",
                      "The user stretches every morning before work starts."):
             item = store.add(general_inbox, title="Stretching", content=text, source=user)
-            control.inbox_seen(item.memory_id)
-        suggestions = CurationService(store, control, spaces).find()
+            legacy_v04.inbox_seen(control, item.memory_id)
+            items.append((item.memory_id, item.revision_id))
+        # v0.5 V5: the merge suggestion an earlier version found for the two (CurationService is gone).
+        legacy_v04.add_curation_proposal(control, action="merge", space_id="general", items=items, target=None,
+                                         draft_title="Stretching",
+                                         draft_content="The user stretches every morning before work starts.",
+                                         reason="similar", batch_id=None, signature="release-e2e-stretching")
+        suggestions = len(control.curation_proposals())
         store.close()
         control.close()
         v043_only = everything()
@@ -430,7 +439,7 @@ def main(argv: list[str]) -> int:
         control = ControlStore(control_database_for(DATABASE))
         try:
             batch_after = control.import_batch(batch.batch_id)
-            waiting = control.pending_proposal_count()
+            waiting = len(control.curation_proposals())
         finally:
             control.close()
         run.step("re-upgrade-finds-personal-import-and-suggestions", ok

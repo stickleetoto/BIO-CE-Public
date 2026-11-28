@@ -32,14 +32,13 @@ from bio_ce.storage.backup import PAIR_MATCHED, BackupError, pair_path
 from bio_ce.storage.sidecars import LeftoverSidecarsError
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.exporter import UNENCRYPTED_NOTICE, ExportOptions, ExportRefused, write_export
-from bio_ce.ui.dialogs import (ChoiceDialog, ConfirmDialog, ExportDialog, NameDialog, ReviewEditDialog,
+from bio_ce.ui.dialogs import (ChoiceDialog, ConfirmDialog, ExportDialog, NameDialog,
                                explain_leftover_sidecars, export_sources)
 from bio_ce.ui.format import HOSTS, host_name
 from bio_ce.ui.i18n import resolve, set_language, t
 from bio_ce.ui.pending import PendingDeletes
 from bio_ce.ui.service_text import say
 from bio_ce.ui.hub.common import space_label
-from bio_ce.ui.hub.data import ALL_SPACES, INBOX, SUGGESTIONS
 from bio_ce.ui.hub.page import HubPage
 from bio_ce.ui.pages import Page
 from bio_ce.ui.pages.connections import ConnectionsPage
@@ -77,9 +76,6 @@ NAVIGATION = (  # (page, text key, icon, shortcut)
     ("connections", "nav.connections", "connections", "Ctrl+3"),
     ("settings", "nav.settings", "settings", "Ctrl+4"),
 )
-CAPTURE_FIRST_MS = 5_000  # R2 §3.2: the first collection pass 5 seconds after the app opens ...
-CAPTURE_EVERY_MS = 10 * 60 * 1000  # ... then every 10 minutes while it is open
-CAPTURE_CLOSED = True  # v0.5 V4: no collection pass runs (run_capture)
 DEFAULT_SIZE = (1200, 780)
 MINIMUM_SIZE = (860, 560)
 
@@ -184,13 +180,10 @@ class BIOCEDesktop:
         self.dashboard = DashboardPage(self, self.page_host)
         self._space_id = "general"
         self._maintenance_after: str | None = None
-        self._capture_after: str | None = None  # v0.4.5 R2 §3.2: reading conversations while the app is open
-        self._capture_busy = False
-        # v0.4.4: one memory screen for memories, the inbox, suggestions, and reviews (design §2.2). The add / edit
-        # form lives in its drawer; Import is still a page of its own, opened from there and from the dashboard.
+        # v0.4.4: one memory screen (design §2.2; v0.5 V5: memories only). The add / edit form lives in its drawer;
+        # Import is still a page of its own, opened from there and from the dashboard.
         self.memories = HubPage(self, self.page_host)
         self.editor = self.memories.drawer.editor
-        self.suggestions = self.memories.suggestions
         self.importer = ImportPage(self, self.page_host)
         self.connections = ConnectionsPage(self, self.page_host)
         self.settings = SettingsPage(self, self.page_host)
@@ -209,7 +202,6 @@ class BIOCEDesktop:
         self._apply_compact(root.winfo_width() < self.theme.px(SIDEBAR_COMPACT_BELOW))
         apply_window_chrome(root, c)
         self._maintenance_after = root.after(5000, self.inbox_maintenance)
-        self._capture_after = root.after(CAPTURE_FIRST_MS, self._capture_tick)
 
     # Layout ---------------------------------------------------------------
 
@@ -430,12 +422,10 @@ class BIOCEDesktop:
         if self.show_page("memories"):
             self.memories.open_memory(memory_id)
 
-    def open_state(self, state: str, *, batch_id: str | None = None) -> None:
-        """The memory screen on a tab or view: memories, the inbox; suggestions and reviews open "To check"."""
+    def open_state(self, state: str) -> None:
+        """The memory screen on a tab or view: memories, or the retracted ones."""
         if self.show_page("memories"):
             self.memories.show_state(state)
-            if state == SUGGESTIONS and batch_id is not None:
-                self.suggestions.show_batch(batch_id)
 
     FIRST_SETUP_NOTICE = "first_setup"
 
@@ -491,11 +481,6 @@ class BIOCEDesktop:
         if chosen and self.show_page("connections"):
             self.connections.setup_hosts(chosen)
         return chosen
-
-    def open_check(self, part: str) -> None:
-        """The memory screen's "To check" tab on one chip (hub/check.py FILTERS, or the inbox)."""
-        if self.show_page("memories"):
-            self.memories.show_check(part)
 
     def _bind_shortcuts(self) -> None:
         # The table in bio_ce.ui.shortcuts lists every key; the memory screen binds its own (hub/keys.py).
@@ -636,8 +621,6 @@ class BIOCEDesktop:
 
     def data_changed(self, select: str | None = None) -> None:
         """Mark pages stale after a write and refresh the visible one."""
-        # Connections too: an import makes reviews and Undo import closes them; its list stayed at 3 while the
-        # badge said 1 (GUI check, 2026-11-16).
         connections = self.pages.get("connections")
         for page in (self.dashboard, self.memories, self.settings, self.importer, connections):
             if page is not None:
@@ -649,61 +632,18 @@ class BIOCEDesktop:
             else:
                 self.current.refresh()
 
-    def pending_review_count(self) -> int | None:
-        """Review items waiting for the user, or None when the control database cannot be read."""
-        control = getattr(self.connection_manager, "control", None)
-        if control is None:
-            return None
-        try:
-            return int(control.pending_review_count())
-        except Exception:  # noqa: BLE001 - a count must never break the window
-            return None
-
-    def pending_check_counts(self) -> dict | None:
-        """What the "To check" tab holds, from the control file: reviews, conversation candidates, cleanup
-        suggestions, and (apart) the inbox; ``total`` leaves the folded inbox out (owner 2026-11-21). None when the
-        control file can't be read."""
-        control = getattr(self.connection_manager, "control", None)
-        if control is None:
-            return None
-        try:
-            reviews = int(control.pending_review_count())
-            proposals = int(control.pending_proposal_count())
-        except Exception:  # noqa: BLE001 - a count must never break the window
-            return None
-        try:
-            candidates = int(control.capture_count("pending"))
-        except Exception:  # noqa: BLE001 - an older control file has no candidates
-            candidates = 0
-        return {"reviews": reviews, "capture": candidates, "suggest": proposals, "inbox": self.inbox_count_all(),
-                "total": reviews + candidates + proposals}
-
-    def pending_cleanup_count(self) -> int | None:
-        """Inbox items to sort: proposed discards plus sorting suggestions; None when the control file can't be read."""
-        control = getattr(self.connection_manager, "control", None)
-        if control is None:
-            return None
-        try:
-            return int(control.pending_cleanup_count()) + int(control.pending_proposal_count())
-        except Exception:  # noqa: BLE001 - a count must never break the window
-            return None
-
     def connection_problem(self) -> bool:
         """A host whose settings need attention (a conflicting entry); shown as "!" on Connections."""
         return any(status is not None and status.configuration_conflict
                    for status in self._host_statuses.values())
 
     def refresh_badges(self) -> None:
-        """v0.4.4 owner decision Q1: the only number is what waits for the user's decision, the review queue, on
-        Memories (where the reviews are now). Suggestions and discard proposals show in the memory screen's tabs."""
-        reviews = self.pending_review_count()
+        """The "!" on Connections for a connection problem. v0.5 V5: nothing waits for the user's review any more, so
+        Memories has no number (it was the review queue, v0.4.4 owner decision Q1)."""
         if "memories" in self.nav:
-            self.nav["memories"].set_badge(reviews or 0)
+            self.nav["memories"].set_badge(0)
         if "connections" in self.nav:
             self.nav["connections"].set_alert(self.connection_problem())
-        dashboard = getattr(self, "dashboard", None)
-        if dashboard is not None:
-            dashboard.show_check_counts(self.pending_check_counts())
 
     # Spaces and the inbox -------------------------------------------------
 
@@ -827,10 +767,9 @@ class BIOCEDesktop:
                     action=(t("hub.selection.show_folder"), lambda: self.reveal_file(written)))
         return written
 
-    def move_memories(self, memory_ids: list[str], target, *, inbox: bool = False, source=None,
-                      notify: bool = True) -> int | None:
-        """Move memories (or inbox items) of ``source`` (a Space; default the shown one) to ``target`` after an
-        automatic backup. The memory screen's notice adds an Undo that moves them back the same way."""
+    def move_memories(self, memory_ids: list[str], target, *, source=None, notify: bool = True) -> int | None:
+        """Move memories of ``source`` (a Space; default the shown one) to ``target`` after an automatic backup. The
+        memory screen's notice adds an Undo that moves them back the same way."""
         control = getattr(self.connection_manager, "control", None)
         if control is None or not memory_ids or not self.require_action("edit"):
             return None
@@ -842,7 +781,7 @@ class BIOCEDesktop:
         try:
             if source is not None:
                 self.service.use_space(source.curated)
-            result = self.service.move_memories(control, memory_ids, target.curated, inbox=inbox)
+            result = self.service.move_memories(control, memory_ids, target.curated)
         except Exception:  # noqa: BLE001 - shown to the user
             self.notify("error", t("hub.move.failed"), title=t("hub.move.failed_title"))
             return None
@@ -875,106 +814,21 @@ class BIOCEDesktop:
         if refresh:
             self.data_changed()
 
-    def inbox_count_all(self) -> int:
-        """Inbox items of every space (the dashboard's count line)."""
-        try:
-            return len(self.memories.data.items(INBOX, ALL_SPACES))
-        except Exception:  # noqa: BLE001
-            return 0
-
-    def cleanup_proposals(self) -> tuple:
-        control = getattr(self.connection_manager, "control", None)
-        if control is None:
-            return ()
-        try:
-            return control.curation_items()
-        except Exception:  # noqa: BLE001
-            return ()
-
-    def edit_before_saving(self, *, title: str, content: str, reason: str) -> tuple[str, str] | None:
-        return ReviewEditDialog(self.root, self.theme, title=title, content=content, reason=reason).ask()
-
-    # Finding memory candidates in conversations (design R2 §3.2) -------------------------------------------
-
-    def _capture_tick(self) -> None:
-        self._capture_after = None
-        try:
-            self.run_capture(quiet=True)
-        finally:
-            try:
-                self._capture_after = self.root.after(CAPTURE_EVERY_MS, self._capture_tick)
-            except tk.TclError:
-                pass
-
-    def open_capture_settings(self) -> None:
-        """The dashboard's "expired this week" line (R2 §7.2): Settings → Capture, saying the text was erased."""
-        self.show_page("settings")
-        self.pages["settings"].show_capture(expired=True)
-
-    def capture_hosts_on(self) -> list[str]:
-        control = getattr(self.connection_manager, "control", None)
-        if control is None:
-            return []
-        try:
-            return [host for host in ("claude-code", "codex")
-                    if control.capture_setting(f"capture.enabled.{host}") == "1"]
-        except Exception:  # noqa: BLE001 - an older control file: nothing is on
-            return []
-
-    def run_capture(self, *, only: str | None = None, quiet: bool = True) -> bool:
-        """One collection pass on a worker thread, with connections of its own; nothing runs (no thread, no file
-        opened) while no host is turned on. Read now (``quiet=False``) says what it found.
-
-        v0.5 V4 (BIO_CE_V05_MODEL.md §2, §12): conversation capture is closed, so no new candidates are made; the
-        candidates already there go to the migration file. The code goes in V5."""
-        if CAPTURE_CLOSED:
-            return False
-        hosts = [host for host in self.capture_hosts_on() if only is None or host == only]
-        if not hosts or self._capture_busy:
-            return False
-        from bio_ce.capture.collector import run_pass
-
-        database = Path(self.paths.user_database)
-        roots = self.pages["connections"].capture_roots()
-        profile = os.environ.get("USERPROFILE")
-
-        counts: dict = {}
-
-        def work() -> int:
-            return run_pass(database, roots, hosts, profile=profile, counts=counts)
-
-        def done(found: int) -> None:
-            self._capture_busy = False
-            if found or counts.get("came_up") or counts.get("expired"):  # held ones came up: refresh the lists
-                self.data_changed()
-            if not quiet:
-                self.notify("success" if found else "info",
-                            t("capture.ran", count=found) if found else t("capture.ran_none"), title=t("capture.row"))
-            page = self.pages.get("connections")
-            if page is not None:
-                page.refresh_capture()
-
-        def failed(_error: BaseException) -> None:
-            self._capture_busy = False
-            if not quiet:
-                self.notify("error", t("capture.run_failed"), title=t("capture.row"))
-
-        self._capture_busy = True
-        self.run_task(work, done, failed)
-        return True
     def inbox_maintenance(self) -> None:
-        """Daily inbox pass (expiry proposals, due discards); every two minutes while a clean-up waits."""
+        """The daily pass; every two minutes while a "forget completely" clean-up waits for another reader.
+
+        v0.5 V5: the inbox expiry, sorting suggestions and conversation capture are gone. What stays: the 14-day
+        text expiry of capture candidates an earlier version left (M8, ``bio_ce.migration``), the recall counts, and
+        the retry of a clean-up the person already chose. (The name is kept for the timers and tests that use it.)"""
         self._maintenance_after = None
         own = getattr(self.connection_manager, "control", None)
-        if own is not None and not self._capture_busy:
-            # R2 §7.2: a candidate's 14 days run while capture is off too (turning it off keeps the candidates).
-            try:
-                expired, came_up = self.service.capture_upkeep(own)
-            except Exception:  # noqa: BLE001 - an older control file, or tried again on the next pass
-                expired = came_up = 0
-            if expired or came_up:
-                self.data_changed()
+        delay = 24 * 60 * 60 * 1000
         if own is not None:
+            try:
+                if self.service.expire_old_candidates(own):
+                    self.data_changed()
+            except Exception:  # noqa: BLE001 - an older control file, or tried again on the next pass
+                pass
             # R2 §10.3: recalls per session; the days before today, from the servers' and the hooks' count files
             try:
                 from bio_ce.recalls import collect as collect_recalls
@@ -982,48 +836,17 @@ class BIOCEDesktop:
                 collect_recalls(Path(self.service.database).parent, own)
             except Exception:  # noqa: BLE001 - numbers only; tried again on the next pass
                 pass
-        control = own if self.allowed("review").enabled else None
-        delay = 24 * 60 * 60 * 1000
-        if control is not None:
-            try:
-                result = self.service.run_inbox_expiry(control)
-            except Exception:  # noqa: BLE001 - retried on the next pass
-                result = None
-            if result is not None:
-                if result.proposed and not self._notice_busy():
-                    self.notify("info", t("hub.cleanup.proposed", count=result.proposed),
-                                title=t("hub.cleanup.proposed_title"),
-                                action=(t("hub.open_inbox"), lambda: self.open_state(INBOX)))
-                if result.proposed or result.discarded:
-                    self.data_changed()
-                if result.waiting_cleanup:
-                    delay = 2 * 60 * 1000
-            # The "Open suggestions" notice never showed (every caller was quiet; inventory §13 item 1): the daily
-            # pass now says so, unless another notice (an Undo, a result) is on screen.
-            self.find_suggestions(quiet=self._notice_busy())
+            if self.allowed("retract").enabled:
+                try:
+                    self.service.finish_cleanups(own)
+                    if own.curation_items(statuses=("cleanup_pending",)):
+                        delay = 2 * 60 * 1000
+                except Exception:  # noqa: BLE001 - retried on the next pass
+                    pass
         try:
             self._maintenance_after = self.root.after(delay, self.inbox_maintenance)
         except tk.TclError:
             pass
-
-    def find_suggestions(self, *, batch_id: str | None = None, quiet: bool = False) -> int:
-        """Look for sorting suggestions (daily, after an import, or on request); never fails the caller."""
-        control = getattr(self.connection_manager, "control", None)
-        if control is None or not self.allowed("review").enabled:
-            return 0
-        try:
-            added = self.service.curation(control, self.spaces()).find(batch_id=batch_id)
-        except Exception:  # noqa: BLE001 - tried again on the next pass
-            return 0
-        if added:
-            self.refresh_badges()
-            self.memories.stale = True
-            if self.current is self.memories:
-                self.memories.refresh()
-            if not quiet:
-                self.notify("info", t("hub.sugg.waiting", count=added), title=t("hub.sugg.title"),
-                            action=(t("hub.open_suggestions"), lambda: self.open_state(SUGGESTIONS)))
-        return added
 
     def _notice_busy(self) -> bool:
         """A notice is on screen (for example an Undo); background news must not replace it."""
@@ -1245,7 +1068,7 @@ class BIOCEDesktop:
                 backend.close()  # the Community adapter leaves the service to the line below
             except Exception:
                 pass
-        for timer in (self._maintenance_after, self._capture_after):
+        for timer in (self._maintenance_after,):
             if timer is not None:
                 try:
                     self.root.after_cancel(timer)

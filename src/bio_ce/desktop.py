@@ -25,16 +25,11 @@ import uuid
 
 from bio_ce import __version__
 from bio_ce.authorship import (
-    VIA_INBOX,
     author_of,
-    carried,
-    handled,
-    origin_of,
     revert_author,
     user_author,
     with_author,
 )
-from bio_ce.auto_memory import ReviewService
 from bio_ce.control_store import AUTO_BACKUP_KEEP, ControlStore, control_database_for
 from bio_ce.core.models import (
     MemoryNotFoundError,
@@ -43,7 +38,6 @@ from bio_ce.core.models import (
     SearchHit,
     SourceProvenance,
 )
-from bio_ce.db_diagnostics import note_step
 from bio_ce.storage.backup import (
     PAIR_MATCHED,
     BackupConflictError,
@@ -56,18 +50,12 @@ from bio_ce.storage.backup import (
 )
 from bio_ce.inbox import (
     ForgetResult,
-    discard_inbox_items,
     erase_kept_for,
     finish_pending_cleanups,
     forget_memory,
-    inbox_scope,
     kept_originals,
-    kept_scope,
-    kept_to_erase,
     kept_to_forget,
-    run_expiry,
 )
-from bio_ce.memory_policy import DUPLICATE_THRESHOLD, detect_secrets, normalize, similarity
 from bio_ce.storage.sidecars import DiskSpaceError, LeftoverSidecarsError
 from bio_ce.storage.sqlite_store import RetractedMemory, SQLiteMemoryStore
 from bio_ce.ui.app import BIOCEDesktop
@@ -179,16 +167,6 @@ def save_privacy_acknowledgement(settings_file: str | Path) -> None:
         raise DesktopSettingsError("BIO CE privacy setting could not be saved") from exc
 
 
-# D-114 (owner 2026-11-25): what is left when a step of the inbox move fails (each step before it is committed).
-_MOVE_LEFT = {
-    "read": {"item": "inbox", "memory_made": False},
-    "add": {"item": "inbox", "memory_made": False},
-    "revise": {"item": "inbox", "memory_made": False},
-    "keep_aside": {"item": "inbox", "memory_made": True},
-    "record": {"item": "kept", "memory_made": True},
-}
-
-
 class DesktopMemoryService:
     """Explicit user-directed memory operations over the real SQLite store."""
 
@@ -285,121 +263,17 @@ class DesktopMemoryService:
     def retracted_count(self) -> int:
         return self._store.count_retracted(self.scope)
 
-    def kept_count(self, memory_id: str, *, inbox: bool = False) -> int:
+    def kept_count(self, memory_id: str) -> int:
         """How many inbox items kept for this memory go with it when it is deleted (shown before): those no other
-        memory still keeps."""
-        if inbox:
-            return len(kept_to_erase(self._store, inbox_scope(self.scope), [memory_id]))
-        # A deleted memory too (V5): what "Forget completely" erases, read as the forget reads it.
+        memory still keeps. A deleted memory too (V5): what "Forget completely" erases, read as the forget reads
+        it. v0.5 V5: there is no inbox item to delete any more (it was ``inbox=True``)."""
         return len(kept_to_forget(self._store, self.scope, memory_id))
 
-    def approve_review(
-        self, control: ControlStore, review_id: int, *, title: str | None = None, content: str | None = None
-    ) -> MemoryRevision:
-        """Apply an AI host's queued proposal, optionally with the user's edits."""
-        return ReviewService(self._store, control, self.scope).approve(review_id, title=title, content=content)
-
-    def approve_review_as_new(self, control: ControlStore, review_id: int, *, title: str | None = None,
-                              content: str | None = None) -> MemoryRevision:
-        """"Add as a new memory" for a proposed change (v0.4.4 Reviews tab): the proposal becomes a new memory,
-        the memory it would have changed stays as it is, and the review is recorded as approved."""
-        return ReviewService(self._store, control, self.scope).approve(review_id, title=title, content=content,
-                                                                       as_new=True)
-
-    def reject_review(self, control: ControlStore, review_id: int) -> None:
-        ReviewService(self._store, control, self.scope).reject(review_id)
-
-    # Spaces and the inbox -------------------------------------------------
+    # Spaces ---------------------------------------------------------------
 
     def use_space(self, curated: MemoryScope) -> None:
         """Show and edit memories of another space (General or a project space)."""
         self.scope = curated
-
-    def inbox(self) -> tuple[MemoryRevision, ...]:
-        """Every inbox item of this space (an import can add thousands), newest first."""
-        items: list[MemoryRevision] = []
-        while True:
-            page = self._store.list_current(inbox_scope(self.scope), limit=500, offset=len(items))
-            items.extend(page)
-            if len(page) < 500:
-                return tuple(items)
-
-    def read_inbox(self, memory_id: str) -> MemoryRevision:
-        return self._store.read(inbox_scope(self.scope), memory_id)
-
-    def similar_curated(self, title: str, content: str) -> MemoryRevision | None:
-        """A curated memory in this space that says nearly the same, to update instead of adding a copy."""
-        candidate = f"{title}\n{content}"
-        for hit in self._store.search(self.scope, candidate[:4000], limit=5):
-            revision = self._store.read(self.scope, hit.memory_id)
-            text = f"{revision.title}\n{revision.content or ''}"
-            if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
-                return revision
-        return None
-
-    def move_inbox(self, control: ControlStore, memory_id: str, *, title: str, content: str,
-                   update: MemoryRevision | None = None) -> MemoryRevision:
-        """Make an inbox item a curated memory (or update ``update`` with it). The inbox copy is kept aside, not
-        deleted; it goes when the memory is retracted (owner rule 2026-11-16: only a delete removes rows)."""
-        if detect_secrets(title, content):
-            raise ValueError("This text contains a password, token, or key, so BIO CE won't store it.")
-        earlier = list(update.source.metadata.get("kept") or ()) if update is not None else []
-        # Work A (owner 2026-11-21; the defect fixed here): the item's author stays the author when its text is
-        # moved as it is (an item without one passes on unknown), its source is kept as ``origin``, and the user is
-        # recorded as who moved it. Text the user rewrote while moving is theirs.
-        # D-114 (owner 2026-11-25): the item is read, then three steps are committed one by one. When one fails,
-        # which one and what the earlier ones left is recorded (states, never text) and added to the error as a
-        # note. What the steps do, and what happens to the error, is unchanged.
-        step = "read"
-        try:
-            item = self._store.read(inbox_scope(self.scope), memory_id)
-            source = with_author(SourceProvenance("user-entered", "bio-ce-inbox",
-                                                  {"from_inbox": memory_id,
-                                                   "kept": sorted(set(earlier) | {memory_id})}),
-                                 carried(item, title, content), handled_by=handled(VIA_INBOX),
-                                 origin=origin_of(item.source, author=author_of(item)))  # owner A1: the writer stays
-            step = "revise" if update is not None else "add"
-            if update is not None:
-                revision = self._store.revise(self.scope, update.memory_id, expected_revision_id=update.revision_id,
-                                              title=title, content=content, source=source)
-            else:
-                revision = self._store.add(self.scope, title=title, content=content, source=source)
-            step = "keep_aside"
-            self._store.move(inbox_scope(self.scope), kept_scope(self.scope), [memory_id])
-            step = "record"
-            control.record(host="bio-ce-desktop", connection_id=None, action="inbox-move", outcome="moved",
-                           memory_id=revision.memory_id, revision_id=revision.revision_id, title=title,
-                           detail={"project": self.scope.project})
-        except Exception as exc:
-            note_step(exc, self.database, where="inbox.move", step=step, left=_MOVE_LEFT[step])
-            exc.add_note(f"inbox move: step {step} failed")
-            raise
-        return revision
-
-    def undo_move_inbox(self, control: ControlStore, memory_id: str, result: MemoryRevision) -> MemoryRevision:
-        """Undo :meth:`move_inbox` (v0.4.4 move table): the inbox item goes back to the inbox, and the memory goes
-        back too, as long as it is still ``result``: one the move made is retracted (its kept item is not
-        discarded, because it is the item given back), one it updated gets its earlier text and kept list back
-        as a new revision. Nothing is deleted; a memory changed since raises RevisionConflictError and nothing
-        changes. Returns the memory's new revision."""
-        if result.previous_revision_id is None:
-            revision = self._store.retract(self.scope, result.memory_id, expected_revision_id=result.revision_id,
-                                           source=with_author(SourceProvenance("user-undo", "bio-ce-inbox",
-                                                                               {"undo_of": result.revision_id}),
-                                                              revert_author(undo_of=result.revision_id)))
-        else:
-            earlier = self._store.read(self.scope, result.memory_id, revision_id=result.previous_revision_id)
-            metadata = {"undo_of": result.revision_id,
-                        "kept": [kept for kept in earlier.source.metadata.get("kept") or () if kept != memory_id]}
-            revision = self._store.revise(self.scope, result.memory_id, expected_revision_id=result.revision_id,
-                                          title=earlier.title, content=earlier.content or "",
-                                          source=with_author(SourceProvenance("user-undo", "bio-ce-inbox", metadata),
-                                                             revert_author(earlier.revision_id)))
-        self._store.move(kept_scope(self.scope), inbox_scope(self.scope), [memory_id])
-        control.record(host="bio-ce-desktop", connection_id=None, action="inbox-move", outcome="undone",
-                       memory_id=revision.memory_id, revision_id=revision.revision_id,
-                       detail={"project": self.scope.project})
-        return revision
 
     def revert_to(self, memory_id: str, *, expected_revision_id: str, target_revision_id: str) -> MemoryRevision:
         """An undo that puts an earlier revision's text back as a new revision (owner A3, 2026-11-22: the Undo after
@@ -492,25 +366,12 @@ class DesktopMemoryService:
                              revert_author(undo_of=expected_revision_id))
         return self._store.retract(self.scope, memory_id, expected_revision_id=expected_revision_id, source=source)
 
-    def discard_inbox(self, control: ControlStore, memory_ids: list[str], *, item_id: int | None = None):
-        return discard_inbox_items(self._store, control, inbox_scope(self.scope), memory_ids, item_id=item_id)
-
-    def discard_proposal(self, control: ControlStore, item: dict) -> int:
-        """Carry out one clean-up proposal now, across whatever spaces its items are in."""
-        where = {memory_id: MemoryScope(project, namespace)
-                 for memory_id, project, namespace, _created in self._store.inbox_items()}
-        by_scope: dict[MemoryScope, list[str]] = {}
-        for memory_id in item["memory_ids"]:
-            if memory_id in where:
-                by_scope.setdefault(where[memory_id], []).append(memory_id)
-        if not by_scope:
-            control.set_curation_status(int(item["item_id"]), "discarded")
-            return 0
-        return sum(discard_inbox_items(self._store, control, scope, ids, item_id=int(item["item_id"])).deleted
-                   for scope, ids in by_scope.items())
-
-    def run_inbox_expiry(self, control: ControlStore):
-        return run_expiry(self._store, control)
+    def expire_old_candidates(self, control: ControlStore) -> int:
+        """v0.5 V5 (BIO_CE_V05_MODEL.md §5.2, M8): conversation-capture candidates an earlier version left lose their
+        text after their 14 days, as before; returns how many. The capture code is gone; this stays in the
+        migration module while candidate rows remain."""
+        from bio_ce import migration
+        return migration.expire_candidates(control)
 
     def finish_cleanups(self, control: ControlStore) -> int:
         return finish_pending_cleanups(self._store, control)
@@ -557,31 +418,15 @@ class DesktopMemoryService:
         from bio_ce.context_copy import build_copy_text
         return build_copy_text(self._store, spaces, budget=budget, language=language)
 
-    def capture(self, control: ControlStore, spaces):
-        """Candidates found in conversations (design R2 stage C4) over this app's writable connection."""
-        from bio_ce.capture.service import CaptureService
-        return CaptureService(self._store, control, spaces, profile=os.environ.get("USERPROFILE"))
-
-    def capture_upkeep(self, control: ControlStore) -> tuple[int, int]:
-        """Expire candidates past their 14 days and bring held ones up (R2 §7.1-§7.2), whether capture is on or
-        off; returns (expired, came up)."""
-        from bio_ce.capture.collector import upkeep
-        return upkeep(self.capture(control, control.spaces()))
-
-    def curation(self, control: ControlStore, spaces) -> "CurationService":
-        """Sorting suggestions for the inbox (v0.4.3 C) over this app's writable connection."""
-        from bio_ce.curation import CurationService
-        return CurationService(self._store, control, spaces)
-
-    def move_memories(self, control: ControlStore, memory_ids: list[str] | tuple[str, ...], target: MemoryScope,
-                      *, inbox: bool = False) -> dict:
-        """Move memories of the current space (curated, or its inbox) to another space, after an automatic backup.
+    def move_memories(self, control: ControlStore, memory_ids: list[str] | tuple[str, ...],
+                      target: MemoryScope) -> dict:
+        """Move memories of the current space to another space, after an automatic backup.
 
         The same memory ids keep their whole revision history; only the space changes. Personal is a target only
-        while it is turned on (the caller checks), and the audit log keeps counts, never titles.
+        while it is turned on (the caller checks), and the audit log keeps counts, never titles. v0.5 V5: there is
+        no inbox to move between any more (it was ``inbox=True``).
         """
-        source = inbox_scope(self.scope) if inbox else self.scope
-        destination = inbox_scope(target) if inbox else target
+        source, destination = self.scope, target
         ids = sorted(set(memory_ids))
         if not ids or source == destination:
             return {"moved": 0, "backup": None}

@@ -313,39 +313,7 @@ WELCOME_POINTS = (
 )
 
 
-class ReviewEditDialog(Dialog):
-    """Let the user correct an AI-suggested memory before approving it."""
-
-    def __init__(self, parent: tk.Misc, theme: Theme, *, title: str, content: str, reason: str) -> None:
-        super().__init__(parent, theme, t("dialog.review_edit.title"), resizable=True)
-        c = theme.colors
-        tk.Label(self.content, text=t("dialog.review_edit.title"), font=theme.font("title"), background=c.surface,
-                 foreground=c.text, anchor="w").pack(fill="x")
-        WrapLabel(self.content, t("dialog.review_edit.reason", reason=reason), font=theme.font("caption"),
-                  foreground=c.text_secondary).pack(fill="x", pady=(theme.px(SPACE_XS), theme.px(SPACE_M)))
-        tk.Label(self.content, text=t("dialog.review_edit.title_label"), font=theme.font("body_strong"),
-                 background=c.surface, foreground=c.text, anchor="w").pack(fill="x")
-        self.title_value = tk.StringVar(master=self, value=title)
-        self.title_field = Field(self.content, theme, textvariable=self.title_value)
-        self.title_field.pack(fill="x", pady=(theme.px(SPACE_XS), theme.px(SPACE_M)))
-        tk.Label(self.content, text=t("dialog.review_edit.memory_label"), font=theme.font("body_strong"),
-                 background=c.surface, foreground=c.text, anchor="w").pack(fill="x")
-        self.body = TextArea(self.content, theme, height=8)
-        self.body.set(content)
-        self.body.pack(fill="both", expand=True, pady=(theme.px(SPACE_XS), 0))
-        self.add_button(t("dialog.review_edit.save"), self._save, variant="primary")
-        self.add_button(t("common.cancel"), self.cancel)
-
-    def _save(self) -> None:
-        title, content = self.title_value.get().strip(), self.body.get().strip()
-        if not title:
-            self.title_field.set_error(True)
-            return
-        self.finish((title, content))
-
-    def ask(self) -> tuple[str, str] | None:
-        self.present(focus=self.title_field, size=(self.theme.px(560), self.theme.px(440)))
-        return self.result  # type: ignore[return-value]
+# v0.5 V5: ReviewEditDialog (correcting an AI suggestion before approving it) is gone with the review queue.
 
 
 class NameDialog(Dialog):
@@ -643,39 +611,7 @@ class ContextCopyDialog(Dialog):
         return self.result
 
 
-class CaptureConsentDialog(Dialog):
-    """Consent to finding memory candidates in one AI tool's conversations (design R2 §9.2). The result is the
-    backfill choice in days (0 "only from now on", the default, or 30), or None. Enter never agrees: only a click on
-    "Agree and turn on" does."""
-
-    def __init__(self, parent: tk.Misc, theme: Theme, *, name: str, folder: str) -> None:
-        super().__init__(parent, theme, t("capture.consent.title", name=name), resizable=True)
-        c = theme.colors
-        tk.Label(self.content, text=t("capture.consent.title", name=name), font=theme.font("title"),
-                 background=c.surface, foreground=c.text, anchor="w", justify="left").pack(fill="x")
-        WrapLabel(self.content, t("capture.consent.message"), font=theme.font("body"),
-                  foreground=c.text_secondary).pack(fill="x", pady=(theme.px(SPACE_S), 0))
-        for key in ("reads", "ai", "keeps", "never", "secrets", "off"):
-            text = t(f"capture.consent.point_{key}", name=name, folder=folder)
-            WrapLabel(self.content, "• " + text, font=theme.font("body"), foreground=c.text).pack(
-                fill="x", pady=(theme.px(SPACE_XS), 0))
-        tk.Label(self.content, text=t("capture.consent.start"), font=theme.font("body_strong"), background=c.surface,
-                 foreground=c.text, anchor="w").pack(fill="x", pady=(theme.px(SPACE_M), 0))
-        self.start = tk.IntVar(master=self, value=0)
-        for days, key in ((0, "from_now"), (30, "last_30")):
-            tk.Radiobutton(self.content, text=t(f"capture.consent.{key}"), value=days, variable=self.start,
-                           font=theme.font("body"), background=c.surface, foreground=c.text,
-                           activebackground=c.surface, activeforeground=c.text, selectcolor=c.surface_alt,
-                           anchor="w", justify="left", highlightthickness=0, borderwidth=0,
-                           wraplength=theme.px(520)).pack(fill="x")
-        self.agree_button = self.add_button(t("capture.consent.agree"), lambda: self.finish(int(self.start.get())),
-                                            variant="primary")
-        self.cancel_button = self.add_button(t("common.cancel"), self.cancel)
-        self.result = None
-
-    def ask(self) -> int | None:
-        self.present(focus=self.cancel_button, size=(self.theme.px(620), self.theme.px(620)))
-        return self.result  # type: ignore[return-value]
+# v0.5 V5: CaptureConsentDialog is gone with conversation capture.
 
 
 class ChoiceDialog(Dialog):
@@ -850,7 +786,6 @@ __all__ = [
     "Dialog",
     "HistoryDialog",
     "NameDialog",
-    "ReviewEditDialog",
     "TextViewerDialog",
     "WELCOME_POINTS",
     "ask_privacy_consent",

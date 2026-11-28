@@ -21,6 +21,7 @@ from bio_ce.inbox import inbox_scope
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from bio_ce.ui import i18n
 from bio_ce.ui.hub.data import MEMORIES
+from tests import legacy_v04
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.tk_support import new_tk_root
 
@@ -51,9 +52,10 @@ class RevisionAuthorsUiTests(unittest.TestCase):
                                            source_ref="test")
         self.saved = saved
         # Moved into the memory, then undone: an undo that puts revision 2 back.
-        moved = self.service.move_inbox(self.connections.control, inbox.memory_id, title=inbox.title,
-                                        content=inbox.content or "", update=self.changed)
-        self.reverted = self.service.undo_move_inbox(self.connections.control, inbox.memory_id, moved)
+        # v0.5 V5: the v0.4 move and its undo (tests.legacy_v04, the writes the removed code made)
+        moved = legacy_v04.move_inbox(self.service, self.connections.control, inbox.memory_id, title=inbox.title,
+                                      content=inbox.content or "", update=self.changed)
+        self.reverted = legacy_v04.undo_move_inbox(self.service, self.connections.control, inbox.memory_id, moved)
         self.root = new_tk_root()
         self.addCleanup(self.connections.close)
         self.app = BIOCEDesktop(self.root, self.service, self.paths, self.connections)

@@ -44,7 +44,7 @@ class Capability(StrEnum):
     CONTEXT_PACK = "context_pack"
     MEMORY_PROPOSE = "memory_propose"
     DIRECT_USER_EDIT = "direct_user_edit"
-    REVIEW_QUEUE = "review_queue"
+    # v0.5 V5 (BIO_CE_V05_MODEL.md §10, owner 2026-11-28): REVIEW_QUEUE is gone with the review queue.
     BACKUP_RESTORE = "backup_restore"
     HOST_AUTH = "host_auth"
 
@@ -81,7 +81,7 @@ class EngineState(StrEnum):
 
 class WriteStatus(StrEnum):
     SAVED = "saved"                    # a memory revision was stored
-    PENDING_REVIEW = "pending_review"  # queued for the user; nothing stored yet
+    # v0.5 V5 (§10, owner 2026-11-28): PENDING_REVIEW ("queued for the user") is gone; nothing waits for review.
     DUPLICATE = "duplicate"            # an equivalent memory exists; nothing stored
     REJECTED = "rejected"              # refused by the engine's policy; nothing stored
     CONFLICT = "conflict"              # the memory changed meanwhile; nothing stored

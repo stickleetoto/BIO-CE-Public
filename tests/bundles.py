@@ -31,36 +31,19 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_no_silent_deletes.py": None,
     # Byte search
     "tests/integration/test_forget_completely.py": None,
-    "tests/integration/test_removed_v05_forget_completely.py": None,  # V5 split: moved, deleted in V5
     "tests/integration/test_backup_pair_and_discard.py": None,
-    "tests/integration/test_removed_v05_backup_pair_and_discard.py": None,  # V5 split: moved, deleted in V5
     "tests/integration/test_kept_originals_erase.py": None,
     "tests/integration/test_kept_still_referenced.py": None,  # rc4: forget never takes another memory's kept item
-    "tests/integration/test_forget_kept_ui.py": None,  # rc4: the same through the app (Ctrl+Z, a covered Undo)
     "tests/integration/test_moved_memory_kept.py": None,  # v0.4.5 V4: a moved memory's kept items go with it
     "tests/integration/test_forget_retracted_kept_count.py": None,  # v0.4.5 V5: the count is what forget erases
-    # v0.4.5 C4 capture candidates: approved once (twice, side by side, after a crash), text gone, backups clean
-    "tests/integration/test_capture_candidates.py": None,
-    # v0.4.5 collection pass: nothing read before consent, no stray text kept, memories never written by a pass
-    "tests/integration/test_capture_collector.py": None,
-    "tests/integration/test_capture_paste.py": ("kept_nowhere",),  # a pasted conversation leaves no text behind
-    "tests/integration/test_capture_upkeep.py": ("expires",),  # a candidate's text goes after 14 days, capture off too
-    "tests/integration/test_capture_repeats.py": ("backup", "only_a_signature"),  # no text kept; backups hold none
-    "tests/integration/test_capture_excluded.py": None,  # an excluded folder's conversations are never used
-    # dev7 (owner 2026-11-21): an excluded folder's name stays in its setting row: not in measurements, the
-    # preview, an export, a backup's other rows, or MCP answers
-    "tests/integration/test_capture_excluded_label.py": None,
+    # v0.5 V5 (BIO_CE_V05_MODEL.md §9.3): conversation capture is gone with its ten entries here (test_capture_*);
+    # the 14-day text expiry of candidates an earlier version left stays in test_v3_migration (data_safety).
     # dev7 R2 §10.3: the hooks' count lines hold no prompt text or session ID (byte search)
     "tests/integration/test_recalls.py": ("no_prompt_text",),
-    # Owner 2026-11-21: a candidate said again is kept unless the later one says all of it; a restore and reading
-    # the files again make no candidate twice
-    "tests/integration/test_capture_restated_kept.py": None,
-    "tests/integration/test_capture_restore_reread.py": None,
     "tests/integration/test_import.py": ("never_stored",),
     # Work A (owner 2026-11-21): authors are added only: earlier revisions and their old source fields are never
     # rewritten, and a rollback to rc4 and back keeps every revision byte for byte
     "tests/integration/test_revision_authors.py": ("rows_stay", "never_rewritten"),
-    "tests/integration/test_removed_v05_revision_authors.py": ("rows_stay", "never_rewritten"),  # V5 split, same words
     "tests/integration/test_authors_rc4_roundtrip.py": None,
     # D-114 c (owner 2026-11-22): leftover -wal/-shm beside a live database
     "tests/integration/test_stale_sidecars.py": None,
@@ -71,11 +54,10 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_process_liveness.py": None,
     # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
     "tests/integration/test_disk_full.py": None,
-    "tests/integration/test_removed_v05_disk_full.py": None,  # V5 split: moved, deleted in V5
     # BIO CE checkpoints itself (owner 2026-11-24): the -wal stays bounded; rc4 and other programs on the same file
     "tests/integration/test_wal_bounds.py": None,
-    # v0.5 V1 (owner 2026-11-24): the inbox expiry is off; nothing leaves the inbox before the migration question
-    "tests/integration/test_inbox_expiry_off.py": None,
+    # v0.5 V1 (owner 2026-11-24): nothing leaves the inbox before the migration question. V5: the inbox code is gone
+    # with test_inbox_expiry_off; the guarantee is in test_v3_migration (NoExpiryBeforeMigrationTests).
     # v0.5 V1: an AI retraction is restorable; the retract and edit brakes refuse and only a person releases them
     "tests/integration/test_v1_brakes_and_retract.py": None,
     # v0.5 V2: moves keep text and history, are recorded and undoable, never out of Personal by an AI tool; a
@@ -85,9 +67,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # v0.5 V3: the migration exports and backs up first, drops nothing silently, never touches kept items, and can
     # be undone; its backup is never pruned
     "tests/integration/test_v3_migration.py": None,
-    # D-114 (owner 2026-11-25): a failure at any step of the inbox move, or at an item of the migration, loses
-    # nothing, is recorded with its step, and is never called done.
-    "tests/integration/test_inbox_move_failures.py": None,
+    # D-114 (owner 2026-11-25): a failure at an item of the migration loses nothing, is recorded with its step, and
+    # is never called done. (V5: the inbox move and test_inbox_move_failures are gone; D-114 is closed.)
     "tests/integration/test_v3_migration_failed_item.py": None,
     # v0.5 V4 (owner 2026-11-24, Q4② "no wrong already-there"): a digit, case or symbol difference is never taken
     # for the same memory (create, update, import), and an exported file read back stores no heading
@@ -106,12 +87,11 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_stabilization_paths_and_reviews.py": ("backup_and_restore",),
     "tests/unit/test_desktop.py": ("backup", "restore"),
     "tests/integration/test_mcp_server_lifetime.py": ("restore",),
-    # Undo never overwrites a memory that changed meanwhile
-    "tests/integration/test_inbox_move_undo.py": None,
+    # Undo never overwrites a memory that changed meanwhile (v0.5 V5: the inbox move's undo is gone; the migration
+    # undo is in test_v3_migration)
     # Nothing is saved twice and nothing is lost when an import or an approval is done again (owner, 2026-11-19;
     # performance tests stay out)
     "tests/integration/test_day_rerun_after_crash.py": ("saves_every_entry_once",),  # B: importing again
-    "tests/integration/test_day_review_rerun.py": ("again_after_a_crash",),  # approving again
     "tests/integration/test_day_import_fuzz.py": None,  # E: broken files: no loss, explicit errors
     "tests/integration/test_import_control_chars.py": None,  # E: control characters kept visible and counted
     "tests/unit/test_unicode_forms.py": None,  # F: NFC/NFD/full-width give one search and duplicate answer

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Invariant (owner request, 2026-11-16): no user action physically removes a memory row, except an explicit delete
-(Discard, retracting a memory: its kept originals go with it, Undo import, Forget completely: v0.4.4) and the inbox
-expiry.
+(retracting a memory: its kept originals go with it, Undo import, Forget completely: v0.4.4). v0.5 V5: Discard and the
+inbox expiry are gone; the migration and the daily pass are checked as actions that never remove a row.
 
 Every action runs on one synthetic database; the memory and revision rows are compared before and after. Restore
 replaces the database by design, so every row it removes must be in the backup it makes first. A positive control
@@ -25,6 +25,7 @@ from bio_ce.exporter import ExportOptions
 from bio_ce.importer import parse_text
 from bio_ce.inbox import inbox_scope
 from bio_ce.spaces import PERSONAL_SPACE
+from tests import legacy_v04
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 INBOX = inbox_scope(GENERAL)
@@ -58,13 +59,10 @@ class NoSilentDeletesTests(unittest.TestCase):
     def spaces(self):
         return (*self.control.spaces(), PERSONAL_SPACE)
 
-    def curation(self):
-        return self.service.curation(self.control, self.spaces)
-
     def host_saves(self, title: str, content: str) -> str:
-        store = self.service._store  # what the MCP server does for a host in collect mode
+        store = self.service._store  # what the MCP server of an earlier version did for a host in collect mode
         revision = store.add(INBOX, title=title, content=content, source=HOST)
-        self.control.inbox_seen(revision.memory_id)
+        legacy_v04.inbox_seen(self.control, revision.memory_id)  # v0.5 V5: tests.legacy_v04
         return revision.memory_id
 
     def check(self, name: str, action, *, deletes: bool = False, restore: bool = False) -> object:
@@ -100,24 +98,11 @@ class NoSilentDeletesTests(unittest.TestCase):
             check("a host saves to the inbox", lambda t=title, x=text: self.host_saves(t, x))
         check("add a memory", lambda: self.service.add(title="Coffee", content="The user drinks two cups of coffee "
                                                        "every morning.", source_ref="test"))
-        check("find suggestions", lambda: self.curation().find())
-        found = {s.action: s for s in self.curation().suggestions()}
-        merge = next(s for s in self.curation().suggestions() if "Deploys" in s.draft_title)
-        check("approve a merge", lambda: self.curation().approve(merge.proposal_id))
-        check("undo the merge", lambda: self.curation().undo(merge.proposal_id))
-        check("approve an update", lambda: self.curation().approve(found["update_existing"].proposal_id))
-        check("undo the update", lambda: self.curation().undo(found["update_existing"].proposal_id))
-        rest = [s.proposal_id for s in self.curation().suggestions()]
-        check("approve all shown", lambda: self.curation().approve_many(rest[:1]))
-        check("reject", lambda: self.curation().reject_many(rest[1:]))
+        # v0.5 V5 (BIO_CE_V05_MODEL.md §9): sorting suggestions, the inbox move and Discard are gone (their steps
+        # were here). An item an earlier version moved to the memories still has a kept original (tests.legacy_v04).
         item = self.host_saves("Ramen", "The user likes miso ramen with extra corn.")
-        moved = check("move an inbox item to memories",
-                      lambda: self.service.move_inbox(self.control, item, title="Ramen", content="The user likes "
-                                                      "miso ramen with extra corn."))
-        check("undo the move to memories", lambda: self.service.undo_move_inbox(self.control, item, moved))
-        check("move it to memories again",
-              lambda: self.service.move_inbox(self.control, item, title="Ramen", content="The user likes miso ramen "
-                                              "with extra corn."))
+        legacy_v04.move_inbox(self.service, self.control, item, title="Ramen",
+                              content="The user likes miso ramen with extra corn.")
         target = self.service.add(title="Personal note", content="Something about the user.", source_ref="test")
         check("move a memory to Personal",
               lambda: self.service.move_memories(self.control, [target.memory_id], PERSONAL_SPACE.curated))
@@ -134,12 +119,19 @@ class NoSilentDeletesTests(unittest.TestCase):
         check("restore a backup", lambda: self.service.restore_backup(backup, control=self.control), restore=True)
         check("turn Personal off", lambda: self.control.set_personal_enabled(False))
         check("turn Personal on", lambda: self.control.set_personal_enabled(True))
-        check("the inbox expiry pass", lambda: self.service.run_inbox_expiry(self.control), deletes=True)
+        # Rule change, v0.5 V5: the daily pass is no delete any more (it was "the inbox expiry pass", deletes=True):
+        # the inbox expiry is gone; only a clean-up the person chose finishes, and candidates lose their text.
+        check("the daily pass", lambda: (self.service.finish_cleanups(self.control),
+                                         self.service.expire_old_candidates(self.control)))
+        # v0.5: the one-time migration never removes a row, in either choice, nor its undo (§5).
+        outcome = check("the migration: to memories",
+                        lambda: self.service.migrate_to_memories(self.control, self.root / "exports"))
+        check("undo the migration", lambda: self.service.undo_migration(self.control, outcome.batch_id))
+        self.host_saves("Left over", "An inbox item an earlier version left after the first migration.")
+        check("the migration: clear all", lambda: self.service.migrate_clear_all(self.control, self.root / "exports"))
         # Explicit deletes: allowed to remove rows.
         check("undo the import", lambda: self.service.import_service(self.control, self.spaces).undo(
             batch.batch_id), deletes=True)
-        inbox_now = [revision.memory_id for revision in self.service.inbox()]
-        check("discard", lambda: self.service.discard_inbox(self.control, inbox_now[:1]), deletes=True)
         current = self.service.read(note.memory_id)
         check("retract a memory", lambda: self.service.retract(current), deletes=True)
         self.assertIn(note.memory_id, rows(self.database)["memories"])  # retraction never removes the memory itself

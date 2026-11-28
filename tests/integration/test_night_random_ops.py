@@ -41,11 +41,11 @@ import unittest
 from bio_ce.authorship import AUTHOR, HANDLED_BY, author_of, revert_author
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, SourceProvenance
-from bio_ce.curation import MERGE, PROMOTE, UPDATE_EXISTING, CurationError
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.inbox import kept_scope
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.ui.pending import PendingDeletes
+from tests import legacy_v04
 
 HOST = SourceProvenance("ai-host-auto-memory", "codex:test", {"host": "codex", "stage": "inbox"})
 DEFAULT_SEEDS = (11, 23, 37)
@@ -242,7 +242,7 @@ class RandomOps:
         else:
             title, content = self.rng.choice(TOPICS), self.sentence(token)
         rev = self.store.add(space.inbox, title=title, content=content, source=HOST)
-        self.control.inbox_seen(rev.memory_id)
+        legacy_v04.inbox_seen(self.control, rev.memory_id)  # v0.5 V5: an item an earlier version saved
         self.model.entries[rev.memory_id] = Entry(INBOX, space.space_id, title, content, rev.revision_id)
         self.model.tokens[rev.memory_id] = token
         self.model.wrote(rev.memory_id, title, content)
@@ -288,19 +288,9 @@ class RandomOps:
         self.allowed_gone |= gone
         return f"delete {mid} (kept {sorted(gone)})"
 
-    def op_discard(self) -> str | None:
-        mid = self.pick(INBOX)
-        if mid is None:
-            return None
-        entry = self.model.entries[mid]
-        self.service.use_space(self.scope(entry.space, CURATED))
-        gone = self.model.chain(mid, entry.space) | {mid}
-        self.left_behind(mid, entry.space, "discard")
-        self.service.discard_inbox(self.control, [mid])
-        for item in gone:
-            self.retire(item)
-        self.allowed_gone |= gone
-        return f"discard {mid} (with {sorted(gone - {mid})})"
+    # v0.5 V5: "discard" and "suggestion" (and its undo) are gone with Discard and the sorting suggestions. The inbox
+    # items and the v0.4 "To memories" (and its undo) stay as tests.legacy_v04 writes them: they make the kept
+    # originals that delete, forget and moving between spaces still handle.
 
     def op_to_memories(self) -> str | None:
         mid = self.pick(INBOX)
@@ -314,7 +304,7 @@ class RandomOps:
         if self.rng.random() < 0.3:
             content = content[:-1] + " " + self.rng.choice(WORDS) + "."
         item_row = snapshot(self.database)[0][mid]
-        rev = self.service.move_inbox(self.control, mid, title=title, content=content, update=update)
+        rev = legacy_v04.move_inbox(self.service, self.control, mid, title=title, content=content, update=update)
         item.stage = KEPT
         if update is None:
             self.model.entries[rev.memory_id] = Entry(CURATED, item.space, title, content, rev.revision_id)
@@ -329,62 +319,9 @@ class RandomOps:
                                 "before": update, "space": item.space})
         return f"to memories {mid} -> {rev.memory_id} ({'update' if update else 'new'})"
 
-    def op_suggestion(self) -> str | None:
-        curation = self.service.curation(self.control, self.spaces)
-        curation.find()
-        suggestions = [s for s in curation.suggestions() if s.status == "pending"]
-        if not suggestions:
-            return None
-        suggestion = self.rng.choice(suggestions)
-        rows_before = snapshot(self.database)[0]
-        space = self.by_id[suggestion.space_id]
-        items = {mid: self.store.read(space.inbox, mid) for mid in suggestion.memory_ids
-                 if mid in self.model.entries and self.model.entries[mid].stage == INBOX}
-        target = None
-        if suggestion.target is not None:
-            try:
-                target = self.store.read(space.curated, suggestion.target[0])
-            except MemoryNotFoundError:
-                target = None
-        before = snapshot(self.database)
-        try:
-            rev = curation.approve(suggestion.proposal_id)
-        except CurationError as exc:
-            if snapshot(self.database) != before:
-                self.fail(f"a refused suggestion {suggestion.proposal_id} changed rows: {exc}")
-            self.count("suggestion refused")
-            return f"suggestion {suggestion.proposal_id} {suggestion.action} refused"
-        expected = (" ".join(suggestion.draft_title.split()), suggestion.draft_content.strip())
-        if (rev.title, rev.content) != expected:
-            self.fail(f"suggestion {suggestion.proposal_id} stored {rev.title!r}/{rev.content!r}, not its draft")
-        ids = list(suggestion.memory_ids)
-        if suggestion.action == MERGE:
-            result = self.model.entries[rev.memory_id]
-            result.title, result.content, result.rev = rev.title, rev.content, rev.revision_id
-            used = [mid for mid in ids if mid != rev.memory_id]
-            self.model.kept_by.setdefault(rev.memory_id, set()).update(used)
-        elif suggestion.action == UPDATE_EXISTING:
-            result = self.model.entries[rev.memory_id]
-            result.title, result.content, result.rev = rev.title, rev.content, rev.revision_id
-            used = ids
-            self.model.kept_by.setdefault(rev.memory_id, set()).update(used)
-        else:
-            self.model.entries[rev.memory_id] = Entry(CURATED, space.space_id, rev.title, rev.content,
-                                                      rev.revision_id)
-            self.model.tokens[rev.memory_id] = self.model.tokens.get(ids[0], "")
-            used = ids
-            self.model.kept_by[rev.memory_id] = set(used)
-        for mid in used:
-            self.model.entries[mid].stage = KEPT
-        self.model.wrote(rev.memory_id, rev.title, rev.content)
-        self.undo_stack.append({"kind": "suggestion", "proposal": suggestion.proposal_id,
-                                "action": suggestion.action, "result": rev, "used": used, "items": items,
-                                "target": target, "rows": rows_before, "space": space.space_id})
-        self.count(f"approve {suggestion.action}")
-        return f"approve {suggestion.action} {suggestion.proposal_id} -> {rev.memory_id} using {ids}"
-
     def op_space_move(self) -> str | None:
-        stage = CURATED if self.rng.random() < 0.7 else INBOX
+        stage = CURATED  # v0.5 V5: inbox items are no longer moved between spaces (was 30% of the moves)
+        self.rng.random()  # the draw stays, so a seed replays the same operations as before
         used = {entry.space for entry in self.model.entries.values() if entry.stage == stage}
         candidates = [space.space_id for space in self.spaces if space.space_id in used]
         if not candidates:
@@ -396,7 +333,7 @@ class RandomOps:
         ids = self.rng.sample(ids, min(len(ids), self.rng.randint(1, 3)))
         rows_before = snapshot(self.database)[0]
         self.service.use_space(source.curated)
-        result = self.service.move_memories(self.control, ids, target.curated, inbox=stage == INBOX)
+        result = self.service.move_memories(self.control, ids, target.curated)
         if result["moved"] != len(ids):
             self.fail(f"move of {ids} moved {result['moved']}")
         for mid in ids:
@@ -467,7 +404,7 @@ class RandomOps:
         self.service.use_space(self.scope(record["space"], CURATED))
         before = snapshot(self.database)
         try:
-            rev = self.service.undo_move_inbox(self.control, item, result)
+            rev = legacy_v04.undo_move_inbox(self.service, self.control, item, result)
         except (RevisionConflictError, MemoryNotFoundError) as exc:
             if undoable:
                 self.fail(f"undo of the move of {item} was refused though nothing changed: {exc!r}")
@@ -496,46 +433,6 @@ class RandomOps:
         self.count("undo to-memories")
         return f"undo to-memories {item} ({'new' if earlier is None else 'update'})"
 
-    def undo_suggestion(self, record: dict) -> str:
-        result = record["result"]
-        entry = self.model.entries.get(result.memory_id)
-        stage = INBOX if record["action"] == MERGE else CURATED
-        undoable = (entry is not None and entry.rev == result.revision_id and entry.stage == stage
-                    and entry.space == record["space"]
-                    and all(mid in self.model.entries and self.model.entries[mid].stage == KEPT
-                            for mid in record["used"]))
-        before = snapshot(self.database)
-        curation = self.service.curation(self.control, self.spaces)
-        try:
-            rev = curation.undo(record["proposal"])
-        except (CurationError, RevisionConflictError, MemoryNotFoundError) as exc:
-            if undoable:
-                self.fail(f"undo of suggestion {record['proposal']} was refused though nothing changed: {exc!r}")
-            return self.refused(before, f"suggestion {record['proposal']}", exc)
-        if not undoable:
-            self.fail(f"undo of suggestion {record['proposal']} ran though its result changed since (overwrite)")
-        after = snapshot(self.database)[0]
-        for mid in record["used"]:
-            if after[mid][2:] != record["rows"][mid][2:] or after[mid][:2] != record["rows"][mid][:2]:
-                self.fail(f"undo of suggestion {record['proposal']}: item {mid} came back as {after[mid]}, "
-                          f"not {record['rows'][mid]}")
-            self.model.entries[mid].stage = INBOX
-        action = record["action"]
-        if action == MERGE:
-            earlier = record["items"][result.memory_id]
-            self.same_after_undo(rev, earlier, record, drop=AUTHOR_KEYS)
-            entry.title, entry.content, entry.rev = rev.title, rev.content, rev.revision_id
-            self.model.kept_by[result.memory_id] = set(earlier.source.metadata.get("kept") or ())
-        elif action == UPDATE_EXISTING:
-            earlier = record["target"]
-            self.same_after_undo(rev, earlier, record, drop=("undid_suggestion", *AUTHOR_KEYS))
-            entry.title, entry.content, entry.rev = rev.title, rev.content, rev.revision_id
-            self.model.kept_by[result.memory_id] = set(earlier.source.metadata.get("kept") or ())
-        else:
-            self.retire(result.memory_id, retracted=True)
-        self.count(f"undo {action}")
-        return f"undo suggestion {record['proposal']} ({action})"
-
     def same_after_undo(self, rev, earlier, record: dict, *, drop: tuple[str, ...]) -> None:
         got = (rev.title, rev.content, rev.source.source_type, rev.source.source_ref,
                norm_meta(rev.source.metadata, drop=drop))
@@ -559,7 +456,7 @@ class RandomOps:
         # A memory deleted (retracted) since keeps its row in the space, so the Undo moves it back as well.
         deleted = [mid for mid in ids if stage == CURATED and self.model.retracted.get(mid) == target.space_id]
         self.service.use_space(target.curated)
-        result = self.service.move_memories(self.control, ids, source.curated, inbox=stage == INBOX)
+        result = self.service.move_memories(self.control, ids, source.curated)
         if result["moved"] != len(still) + len(deleted):
             self.fail(f"Undo of a move moved {result['moved']} of {ids}, expected {len(still)} ({still}) and "
                       f"{len(deleted)} deleted since ({deleted})")
@@ -660,8 +557,9 @@ class RandomOps:
 
     # Driver -----------------------------------------------------------------------------------------------------
 
-    OPS = (("add", 14), ("host_saves", 18), ("edit", 10), ("delete", 9), ("discard", 5), ("to_memories", 8),
-           ("suggestion", 6), ("space_move", 7), ("forget", 6), ("undo", 12))
+    # v0.5 V5: without ("discard", 5) and ("suggestion", 6).
+    OPS = (("add", 14), ("host_saves", 18), ("edit", 10), ("delete", 9), ("to_memories", 8),
+           ("space_move", 7), ("forget", 6), ("undo", 12))
 
     def run(self, operations: int) -> None:
         names = [name for name, _weight in self.OPS]
@@ -725,7 +623,7 @@ class NightRandomOpsTests(unittest.TestCase):
             print("by design:", note)
         # The run must reach the operations it is about, or it proves little.
         for name in ("add", "edit", "delete", "undo delete", "to_memories", "undo to-memories", "space_move",
-                     "undo space move", "forget", f"approve {MERGE}", f"undo {MERGE}"):
+                     "undo space move", "forget"):  # v0.5 V5: the merge approve and undo are gone
             self.assertGreater(totals.get(name, 0), 0, f"no {name!r} ran: {totals}")
 
 
@@ -748,7 +646,7 @@ class NightFoundReproTests(unittest.TestCase):
 
     def host_saves(self, space, title: str, content: str) -> str:
         revision = self.store.add(space.inbox, title=title, content=content, source=HOST)
-        self.control.inbox_seen(revision.memory_id)
+        legacy_v04.inbox_seen(self.control, revision.memory_id)
         return revision.memory_id
 
     # NIGHT 2026-11-19 DATA LOSS REPRO: forgetting a retracted memory erases an inbox item that is kept for another,
@@ -762,19 +660,21 @@ class NightFoundReproTests(unittest.TestCase):
     def test_forgetting_a_retracted_memory_keeps_what_another_memory_kept(self):
         self.service.use_space(self.general.curated)
         item = self.host_saves(self.general, "Ramen", "The user likes miso ramen with extra corn.")
-        first = self.service.move_inbox(self.control, item, title="Ramen",
-                                        content="The user likes miso ramen with extra corn.")
-        self.service.undo_move_inbox(self.control, item, first)  # M1 retracted, A back in the inbox
+        # v0.5 V5: the v0.4 moves and their undo (tests.legacy_v04)
+        first = legacy_v04.move_inbox(self.service, self.control, item, title="Ramen",
+                                      content="The user likes miso ramen with extra corn.")
+        legacy_v04.undo_move_inbox(self.service, self.control, item, first)  # M1 retracted, A back in the inbox
         other = self.service.add(title="Food", content="The user likes noodles.", source_ref="test")
-        second = self.service.move_inbox(self.control, item, title="Food",
-                                         content="The user likes miso ramen with extra corn.", update=other)
+        second = legacy_v04.move_inbox(self.service, self.control, item, title="Food",
+                                       content="The user likes miso ramen with extra corn.", update=other)
         retracted = [r.last for r in self.service.retracted() if r.last.memory_id == first.memory_id]
         self.service.forget(retracted[0], control=self.control)
         # A is kept for M2: it must still be there, and the Undo of the second move must give it back.
         self.assertEqual(self.store.read(kept_scope(self.general.inbox), item).content,
                          "The user likes miso ramen with extra corn.")
-        self.service.undo_move_inbox(self.control, item, second)
-        self.assertEqual(self.service.read_inbox(item).content, "The user likes miso ramen with extra corn.")
+        legacy_v04.undo_move_inbox(self.service, self.control, item, second)
+        self.assertEqual(self.store.read(self.general.inbox, item).content,
+                         "The user likes miso ramen with extra corn.")
 
     # NIGHT 2026-11-19 FORGET-LEAVES-TEXT REPRO (not data loss: text stays that should go): a memory made from an
     # inbox item and then moved to another space keeps its original in the old space's kept area. Deleting or
@@ -785,7 +685,7 @@ class NightFoundReproTests(unittest.TestCase):
         alpha = self.control.create_space("Alpha")
         self.service.use_space(self.general.curated)
         item = self.host_saves(self.general, "Invoices", "Invoices go out on the first business day kmq7.")
-        made = self.service.move_inbox(self.control, item, title="Invoices",
+        made = legacy_v04.move_inbox(self.service, self.control, item, title="Invoices",
                                        content="Invoices go out on the first business day kmq7.")
         self.service.move_memories(self.control, [made.memory_id], alpha.curated)
         self.service.use_space(alpha.curated)

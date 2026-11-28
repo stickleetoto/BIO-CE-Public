@@ -41,9 +41,6 @@ CHANGE_TYPES = {
     "conflict": "Information disagrees with the stored fact and it is unclear which is right",
 }
 TRUSTED_EVIDENCE = ("user_stated", "user_confirmed")
-# Collect mode also takes the assistant's inferences (marked as such) and, when the user asked for it, content from
-# a file or page. Tool output is never collected.
-COLLECT_EVIDENCE = ("user_stated", "user_confirmed", "inferred", "external_content")
 FILE_CONTENT_LIMIT = 2000  # title + content of file-derived text; a setting may lower it, never raise it
 MIN_FILE_CONTENT_LIMIT = 200
 DUPLICATE_THRESHOLD = 0.82
@@ -51,7 +48,6 @@ MIN_CONTENT_CHARS = 12
 
 STORE = "store"
 DUPLICATE = "duplicate"
-REVIEW = "review"
 REJECT = "reject"
 
 # v0.5 V4 (BIO_CE_V05_MODEL.md §1.1, §10): every refusal carries one of these codes and says what to do next.
@@ -221,10 +217,6 @@ def redact_profile_paths(text: str, profile: str | None) -> tuple[str, bool]:
     return result, result != text
 
 
-PERSONAL_PATH_REASON = ("contains a local absolute path, which can identify you or your PC; it waits for your "
-                        "review instead of being stored")
-
-
 def detect_injection(*texts: str | None) -> bool:
     return any(pattern.search(text) for text in texts if text for pattern in _INJECTION_PATTERNS)
 
@@ -303,53 +295,6 @@ def decide_create(
     # v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): nothing waits for review. Category and confidence are recorded and never
     # decide; a credential word without a value is stored (a value is refused by the secret check).
     return Decision(STORE, ("user-stated durable information",), similar=tuple(similar))
-
-
-def decide_collect(
-    *,
-    title: str,
-    content: str,
-    category: str,
-    confidence: str,
-    evidence: str,
-    reason: str,
-    existing: tuple[tuple[str, str], ...] = (),
-) -> Decision:
-    """Collect mode: what may go into the inbox. STORE here means "store in the inbox", never curated.
-
-    Secrets and injected instructions are refused as in curated mode. Guesses (evidence "inferred") are allowed and
-    marked; text from a file or page only when ``reason`` says the user asked for it. Tool output is refused.
-    """
-    secrets_found = detect_secrets(title, content)
-    if secrets_found:
-        return Decision(REJECT, ("secrets and sensitive identifiers are never stored (" + ", ".join(secrets_found)
-                                 + ")",), secret_kinds=secrets_found)
-    if evidence not in EVIDENCE:
-        return Decision(REJECT, (f"evidence must be one of: {', '.join(EVIDENCE)}",))
-    if confidence not in CONFIDENCE:
-        return Decision(REJECT, (f"confidence must be one of: {', '.join(CONFIDENCE)}",))
-    if evidence not in COLLECT_EVIDENCE:
-        return Decision(REJECT, ("tool output is not stored; the user must state or confirm it",))
-    if evidence == "external_content" and len((reason or "").strip()) < 8:
-        return Decision(REJECT, ("text from a file or page is collected only when the user asked for it; say so in "
-                                 "reason",))
-    if detect_injection(title, content):
-        return Decision(REJECT, ("the text contains instructions aimed at an AI assistant",))
-    if category not in CATEGORIES:
-        return Decision(REJECT, (f"category must be one of: {', '.join(CATEGORIES)}",))
-    if confidence == "low":
-        return Decision(REJECT, ("low-confidence guesses are not stored",))
-    if _TRIVIAL.match(content or "") or len((content or "").strip()) < MIN_CONTENT_CHARS:
-        return Decision(REJECT, ("too short or trivial to be a lasting memory",))
-    if (content or "").rstrip().endswith(("?", "？")):
-        return Decision(REJECT, ("a question is not a lasting fact; store the answer the user confirmed instead",))
-    candidate = f"{title}\n{content}"
-    for memory_id, text in existing:
-        if similarity(candidate, text) >= DUPLICATE_THRESHOLD or normalize(content) in normalize(text):
-            return Decision(DUPLICATE, ("an equivalent memory already exists",), duplicate_of=memory_id)
-    if _CREDENTIAL_WORDS.search(f"{title} {content}"):
-        return Decision(REVIEW, ("mentions credentials or sensitive identifiers",))
-    return Decision(STORE, ("collected in the inbox" + (" (marked as a guess)" if evidence == "inferred" else ""),))
 
 
 def decide_update(
@@ -435,19 +380,15 @@ __all__ = [
     "REFUSED_CONTENT",
     "CATEGORIES",
     "CHANGE_TYPES",
-    "COLLECT_EVIDENCE",
     "CONFIDENCE",
     "FILE_CONTENT_LIMIT",
     "MIN_FILE_CONTENT_LIMIT",
-    "decide_collect",
     "DUPLICATE",
     "Decision",
     "EVIDENCE",
     "POLICY_TEXT",
     "REJECT",
-    "REVIEW",
     "STORE",
-    "PERSONAL_PATH_REASON",
     "PreparedText",
     "decide_create",
     "decide_update",

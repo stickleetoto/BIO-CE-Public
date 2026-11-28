@@ -36,6 +36,9 @@ ALLOWED_SERVICE_CALLS = {
     "capture",
     # v0.4.5 candidates expire after 14 days and held ones come up, also while capture is off (R2 §7.1-§7.2)
     "capture_upkeep",
+    # v0.5 V5 (BIO_CE_V05_MODEL.md §5.2, M8): the 14-day text expiry of candidates an earlier version left, and the
+    # retry of a "forget completely" clean-up (both were inside run_inbox_expiry and capture_upkeep above)
+    "expire_old_candidates", "finish_cleanups",
     # v0.4.3 how many inbox items are kept for an undo (Community-only, read only; said in the delete dialogs)
     "kept_count",
     # v0.4.5 LLM-only stage 1 (owner 2026-11-22, a rule change): the "wrong" mark, bringing a deleted memory back,

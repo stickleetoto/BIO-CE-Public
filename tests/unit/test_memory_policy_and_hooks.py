@@ -12,7 +12,6 @@ from bio_ce import host_hooks
 from bio_ce.memory_policy import (
     DUPLICATE,
     REJECT,
-    REVIEW,
     STORE,
     decide_create,
     decide_update,

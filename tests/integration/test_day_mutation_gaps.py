@@ -17,10 +17,10 @@ from unittest import mock
 
 from bio_ce.control_store import ControlStore, ControlStoreError, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
-from bio_ce.curation import MERGE, UPDATE_EXISTING, CurationError, CurationService, kept_scope
 from bio_ce.importer import CONFLICT, ImportPlanner, ImportService, parse_text
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 INBOX = MemoryScope("bio-ce-personal", "default.inbox")
@@ -47,11 +47,10 @@ class _Data(unittest.TestCase):
 
 
 class ForgetGapTests(_Data):
-    """Discard, forget completely and the waiting clean-ups: the control file's log is emptied when they finish."""
+    """Forget completely and the waiting clean-ups: the control file's log is emptied when they finish.
 
-    def setUp(self) -> None:
-        super().setUp()
-        self.service = CurationService(self.store, self.control, self.spaces)
+    v0.5 V5: inbox items and suggestion drafts are rows an earlier version left (``tests.legacy_v04``, the SQL the
+    removed v0.4 code used); the clean-up of them stays."""
 
     def wal(self) -> Path:
         return Path(f"{control_database_for(self.database)}-wal")
@@ -65,7 +64,7 @@ class ForgetGapTests(_Data):
 
     def inbox(self, title: str, content: str, *, recorded: str | None = None):
         revision = self.store.add(INBOX, title=title, content=content, source=HOST, recorded_at=recorded or day(1))
-        self.control.inbox_seen(revision.memory_id)
+        legacy_v04.inbox_seen(self.control, revision.memory_id)
         return revision
 
     def test_a_finished_forget_empties_the_control_log(self):
@@ -88,7 +87,7 @@ class ForgetGapTests(_Data):
         # Refused before the control file changes (the store would refuse the erase too, but only after a clean-up
         # was opened and the control file's text about the item was cleared).
         self.assertEqual(self.control.curation_items(statuses=("pending", "cleanup_pending", "discarded")), ())
-        self.assertIn(item.memory_id, self.control.inbox_usage())
+        self.assertIn(item.memory_id, legacy_v04.inbox_usage(self.control))
 
     def test_finishing_an_interrupted_clean_up_removes_the_control_files_text_and_empties_its_log(self):
         # Mutants 226 and 230: the suggestion draft that quotes the item loses its text, and the log is emptied.
@@ -96,8 +95,13 @@ class ForgetGapTests(_Data):
 
         marker = "day-h-cleanup-marker"
         old = self.inbox("Deploys", f"The team deploys on Fridays. Releases need a tag. {marker}", recorded=day(2))
-        self.inbox("Deploys", f"The team deploys on Fridays. {marker}", recorded=day(1))
-        self.service.find(now=NOW)
+        new = self.inbox("Deploys", f"The team deploys on Fridays. {marker}", recorded=day(1))
+        # Rule change, v0.5 V5: the merge suggestion an earlier version made for the two (it was self.service.find()).
+        legacy_v04.add_curation_proposal(
+            self.control, action="merge", space_id="general",
+            items=[(old.memory_id, old.revision_id), (new.memory_id, new.revision_id)], target=None,
+            draft_title="Deploys", draft_content=f"The team deploys on Fridays. Releases need a tag. {marker}",
+            reason="similar", batch_id=None, signature="sig-day-h")
         self.control.checkpoint()
         self.assertIn(marker.encode(), self.control_bytes())  # positive control: the draft quotes it
         ids = [r.memory_id for r in self.store.list_current(INBOX, limit=10)]

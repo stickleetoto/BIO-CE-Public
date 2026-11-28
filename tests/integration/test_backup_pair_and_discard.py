@@ -51,6 +51,7 @@ from bio_ce.storage.backup import (
     validate_database,
 )
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 
 CURATED = MemoryScope("bio-ce-personal", "default")
@@ -156,6 +157,30 @@ class BackupPairTests(unittest.TestCase):
         activity = self.control.recent_activity(limit=1000)
         self.assertEqual(len(activity), audit_before + 1)
         self.assertEqual((activity[0].action, activity[0].outcome), ("restore", "restored"))
+
+    def test_pending_discards_come_back_with_a_fresh_wait_and_orphaned_reviews_fail(self):
+        # v0.5 V5: back from test_removed_v05_backup_pair_and_discard.py. The discard and the review are rows an
+        # earlier version left (tests.legacy_v04); a restore still handles them as before, until the migration.
+        store = SQLiteMemoryStore(self.database)
+        try:
+            item = store.add(INBOX, title="Collected", content="An inbox item kept in the backup.", source=USER)
+        finally:
+            store.close()
+        self.control.open_discard([item.memory_id], status=CURATION_PENDING, due_at="2026-01-01T00:00:00Z")
+        backup = self.service.create_backup(self.root / "with-inbox.sqlite3")
+        for pending in self.control.curation_items():
+            self.control.set_curation_status(pending["item_id"], CURATION_DISCARDED)
+        later = self.service.add(title="Made after the backup", content="Not in the backup file.", source_ref="t")
+        review_id = legacy_v04.enqueue_review(self.control, host="codex", connection_id=None, kind="update",
+                                              title="Edit", content="Change it.", review_reason="test",
+                                              memory_id=later.memory_id, expected_revision_id=later.revision_id)
+        report = self.service.restore_backup(backup, control=self.control)
+        self.assertEqual((report["discards_restored"], report["reviews_failed"]), (1, 1))
+        restored = self.control.curation_items()
+        self.assertEqual(restored[0]["memory_ids"], [item.memory_id])
+        due = datetime.fromisoformat(restored[0]["due_at"].replace("Z", "+00:00"))
+        self.assertGreater(due, datetime.now(timezone.utc) + timedelta(days=6, hours=23))
+        self.assertEqual(self.control.review(review_id).status, "failed")
 
     def test_restore_keeps_the_current_app_settings(self):
         # The backup holds looser settings than the user has now; restoring must not bring them back.

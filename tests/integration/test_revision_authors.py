@@ -24,16 +24,16 @@ import sqlite3
 import tempfile
 import unittest
 
-from bio_ce.auto_memory import AutoMemoryWriter, ReviewService
+from bio_ce.auto_memory import AutoMemoryWriter
+from bio_ce.migration import ReviewService
 from bio_ce.authorship import UNKNOWN, ai_author, author_of, handled_by_of
-from bio_ce.capture.judge import NEW, USER, Judgement
-from bio_ce.capture.service import CaptureService
 from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_COLLECT, ControlStore, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.importer import entry_source
-from bio_ce.inbox import inbox_scope, kept_scope
+from bio_ce.inbox import inbox_scope
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 INBOX = inbox_scope(GENERAL)
@@ -73,6 +73,56 @@ class _Fixture(unittest.TestCase):
 
     def codex_author(self) -> dict:
         return {"kind": "ai", "host": "codex", "connection_id": self.grant.connection_id}
+
+
+class ReviewTests(_Fixture):
+    """v0.5 V5: back from test_removed_v05_revision_authors.py. The review queue is gone; the migration's "To
+    memories" approves what an earlier version queued (bio_ce.migration.ReviewService, unchanged), and the authors
+    stay as before. The waiting items are written as v0.4 wrote them (tests.legacy_v04). The test of a text the user
+    rewrote before approving is gone: nothing approves with edits any more."""
+
+    def queue_a_guess(self) -> int:
+        # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): a guess is refused now; the waiting guess is one the v0.4
+        # writer queued, with the author it recorded (the migration approves such items).
+        return legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id=self.grant.connection_id, kind="create", title="Theme",
+            content="The user seems to like dark themes.", review_reason="inferred",
+            metadata={"project": GENERAL.project, "namespace": GENERAL.namespace,
+                      "author": ai_author("codex", self.grant.connection_id, client=CLIENT)})
+
+    def test_an_approved_ai_proposal_keeps_the_connection_as_author(self):
+        review_id = self.queue_a_guess()
+        revision = ReviewService(self.store(), self.control, GENERAL).approve(review_id)
+        self.assertEqual(author_of(revision)["host"], "codex")
+        self.assertEqual(author_of(revision)["client"], CLIENT)
+        self.assertEqual(handled_by_of(revision), {"kind": "user_app", "via": "review"})
+
+    def test_undoing_an_approval_is_a_revert(self):
+        """Owner A3 (2026-11-22): the app's Undo after approving a review is recorded as an undo (revert), not as the
+        user's own edit: a change approved is put back to the revision before it; a memory made is retracted."""
+        before = self.service.add(title="Theme", content="The user likes light themes.", source_ref="t")
+        review_id = legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id=self.grant.connection_id, kind="update", title="Theme",
+            content="The user likes dark themes.", memory_id=before.memory_id,
+            expected_revision_id=before.revision_id, review_reason="medium",
+            metadata={"author": self.codex_author()})
+        after = ReviewService(self.store(), self.control, GENERAL).approve(review_id)
+        back = self.service.revert_to(after.memory_id, expected_revision_id=after.revision_id,
+                                      target_revision_id=before.revision_id)
+        self.assertEqual((back.title, back.content), (before.title, before.content))
+        self.assertEqual(author_of(back), {"kind": "revert", "reverted_to": before.revision_id})
+        made_id = self.queue_a_guess()
+        made = ReviewService(self.store(), self.control, GENERAL).approve(made_id)
+        gone = self.service.undo_by_retracting(made.memory_id, expected_revision_id=made.revision_id)
+        self.assertEqual(author_of(gone), {"kind": "revert", "undo_of": made.revision_id})
+
+    def test_an_item_queued_by_an_earlier_version_passes_on_unknown(self):
+        review_id = legacy_v04.enqueue_review(self.control, host="codex", connection_id=self.grant.connection_id,
+                                              kind="create", title="Tea", content="The user drinks barley tea.",
+                                              review_reason="inferred")
+        revision = ReviewService(self.store(), self.control, GENERAL).approve(review_id)
+        self.assertEqual(author_of(revision), {"kind": UNKNOWN})
+        self.assertEqual(handled_by_of(revision), {"kind": "user_app", "via": "review"})
 
 
 class OtherPathTests(_Fixture):

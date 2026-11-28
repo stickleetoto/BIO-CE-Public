@@ -14,7 +14,7 @@ from bio_ce.exporter import UNENCRYPTED_NOTICE, write_export
 from bio_ce.memory_policy import detect_secrets
 from bio_ce.ui.format import preview
 from bio_ce.ui.hub.common import in_space, space_label
-from bio_ce.ui.hub.data import INBOX, MEMORIES
+from bio_ce.ui.hub.data import MEMORIES
 from bio_ce.ui.i18n import t
 from bio_ce.ui.service_text import say
 from bio_ce.ui.theme import SPACE_M, SPACE_S, SPACE_XS, SPACE_XXS
@@ -89,8 +89,7 @@ class QuickAdd(Field):
             self.app.notify("error", t("hub.editor.engine_down"), title=t("hub.engine_down_title"))
             return None
         if saved is None:
-            kind = "info" if outcome.status is WriteStatus.PENDING_REVIEW else "warning"
-            self.app.notify(kind, say("; ".join(outcome.reasons)) or t("hub.quick.not_saved"),
+            self.app.notify("warning", say("; ".join(outcome.reasons)) or t("hub.quick.not_saved"),
                             title=t("hub.quick.not_saved"))
             return None
         self.text.set("")
@@ -145,7 +144,7 @@ class SelectionBar(FlowFrame):
         self.count_label.configure(text=t("hub.selection.count", count=len(items)))
         memories = all(item.state == MEMORIES for item in items)
         self.set_visible(self.export_button, memories)
-        self.set_visible(self.copy_button, all(item.state in (MEMORIES, INBOX) for item in items))
+        self.set_visible(self.copy_button, memories)
         self.relayout()
         return True
 
@@ -180,7 +179,7 @@ def copy_items(app, items: list) -> bool:
     """F10: the memories' text to the clipboard (title and text), to paste into a conversation."""
     parts = []
     for item in items:
-        if item.state not in (MEMORIES, INBOX):
+        if item.state != MEMORIES:
             continue
         text = (item.text or "").strip()
         parts.append(f"{item.title}\n{text}" if item.title and not text.startswith(item.title) else text)

@@ -137,8 +137,9 @@ class ExternalEngineTests(unittest.TestCase):
 
     def test_a_pending_proposal_is_not_reported_as_saved(self):
         verified = {capability: Support.SUPPORTED for capability in Capability}
-        for answer, expected in (("pending_review", WriteStatus.PENDING_REVIEW), ("rejected", WriteStatus.REJECTED),
-                                 ("saved", WriteStatus.SAVED)):
+        # Rule change, v0.5 V5 (BIO_CE_V05_MODEL.md §10): "pending_review" is no answer any more (no review queue);
+        # it is a protocol error now (test_unknown_proposal_answers_are_protocol_errors).
+        for answer, expected in (("rejected", WriteStatus.REJECTED), ("saved", WriteStatus.SAVED)):
             with self.subTest(answer=answer):
                 adapter = ExternalEngineAdapter("core", SyntheticTransport(proposal_status=answer), verified=verified)
                 adapter.connect()
@@ -152,7 +153,7 @@ class ExternalEngineTests(unittest.TestCase):
 
     def test_unknown_proposal_answers_are_protocol_errors(self):
         verified = {capability: Support.SUPPORTED for capability in Capability}
-        for answer in ("approved_probably", "", None):
+        for answer in ("approved_probably", "", None, "pending_review"):  # v0.5 V5: pending_review too
             with self.subTest(answer=answer):
                 adapter = ExternalEngineAdapter("core", SyntheticTransport(proposal_status=answer), verified=verified)
                 adapter.connect()

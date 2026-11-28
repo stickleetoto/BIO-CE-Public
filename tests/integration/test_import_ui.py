@@ -20,7 +20,7 @@ from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from bio_ce.core.models import MemoryScope
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.ui.dialogs import EntryEditDialog
-from bio_ce.ui.hub.data import INBOX, REVIEWS
+from bio_ce.ui.hub.data import MEMORIES
 from bio_ce.ui.widgets import ScrollFrame
 from tests.ui_audit import HEADING_DIVIDER, style_padding_x
 
@@ -117,7 +117,8 @@ class ImportUiTests(unittest.TestCase):
         self.assertIn(GENERAL_NOTE, asked.call_args.kwargs["points"])
         # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories at once (were inbox items).
         self.assertEqual(len(self.imported(GENERAL)), 2)
-        self.assertEqual(len(self.service.inbox()), 0)
+        self.assertEqual(self.service._store.list_current(MemoryScope(GENERAL.project, GENERAL.namespace + ".inbox"),
+                                                          limit=10), ())  # v0.5 V5: was service.inbox()
 
     def test_short_columns_show_their_text_in_full_in_a_normal_window(self):
         """GUI check I6 (2026-11-15) at about 1,000 px: "DESTINATIO", "2025-06-30 (unconfirme", "Blocked:
@@ -268,17 +269,18 @@ class ImportUiTests(unittest.TestCase):
     def test_the_inbox_lists_every_imported_item_and_shows_dates_apart(self):
         from bio_ce.importer import ImportPlanner, ImportService, parse_text
         from bio_ce.ui.hub.drawer import import_line
-        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): an import no longer goes to the inbox, so the 600 items are
-        # a batch an earlier version put there (tests/v04_import.py); the inbox list still pages them until the
-        # migration.
-        from tests.v04_import import v04_import
+        # Rule change, v0.5 V5 (BIO_CE_V05_MODEL.md §3, §9.1): an import makes memories and the inbox screen is gone,
+        # so the 600 imported items are memories, listed on the Memories tab, a page at a time (were: an earlier
+        # version's inbox batch on the inbox chip).
+        from bio_ce.core.models import SourceProvenance
         general = next(space for space in self.app.spaces() if space.space_id == "general")
-        v04_import(self.service._store, self.control, general,
-                   [f"Imported list fact {n} about place {n * 37}." for n in range(600)], source="claude")
-        self.app.open_state(INBOX)
-        self.assertEqual(len(self.app.memories.items), 600)  # more than one page of 500
-        self.assertEqual(self.app.memories.check_chips.chips[INBOX].text, "Inbox 600")  # D-110 (was a tab)
-        self.assertLess(len(self.app.memories.grid.cards), 600)  # cards are made a page at a time
+        for n in range(600):
+            self.service._store.add(general.curated, title=f"Fact {n}", content=f"Imported list fact {n} about place "
+                                    f"{n * 37}.", source=SourceProvenance("import", "claude", {"batch_id": "b1"}))
+        self.app.open_state(MEMORIES)
+        self.assertEqual(len(self.app.memories.items), 500)  # the screen lists up to 500 per space (PER_SPACE_LIMIT)
+        self.assertEqual(self.app.memories.tabs[MEMORIES].text, "Memories 500")
+        self.assertLess(len(self.app.memories.grid.cards), 500)  # cards are made a page at a time
         self.assertTrue(self.app.memories.grid.more_button.winfo_manager())
         self.assertIsInstance(ImportPlanner, type)
         self.assertIsInstance(ImportService, type)
@@ -315,7 +317,7 @@ class ImportUiTests(unittest.TestCase):
         back = next(child for child in self.page.actions.winfo_children())
         back.invoke()
         self.assertIs(self.app.current, self.app.memories)
-        self.assertEqual(self.app.memories.state, INBOX)
+        self.assertEqual(self.app.memories.state, MEMORIES)  # Rule change, v0.5 V5: there is no inbox view to go to
 
     def test_a_cut_text_cell_ends_in_an_ellipsis_and_the_row_tooltip_shows_it_all(self):
         """v0.4.4 K3: in a narrow window the TEXT column was cut off at its edge, with no "…" and no way to read the

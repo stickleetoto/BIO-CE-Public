@@ -34,6 +34,7 @@ from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.inbox import inbox_scope
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 ROOT = Path(__file__).resolve().parents[2]
 TAG = "v0.4.4-rc4"
@@ -116,8 +117,8 @@ class AuthorsRollbackTests(unittest.TestCase):
         # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §1.1): a guess is refused now, so the queued review is one an
         # earlier version wrote, with its author as that version recorded it (AutoMemoryWriter._queue).
         from bio_ce.authorship import AUTHOR, ai_author
-        queued = {"review_id": control.enqueue_review(
-            host="codex", connection_id=grant.connection_id, kind="create", title="Theme",
+        queued = {"review_id": legacy_v04.enqueue_review(
+            control, host="codex", connection_id=grant.connection_id, kind="create", title="Theme",
             content="The user seems to like dark themes.",
             review_reason="not stated or confirmed by the user with high confidence",
             metadata={"category": "preference", "confidence": "medium", "evidence": "inferred",
@@ -136,9 +137,10 @@ class AuthorsRollbackTests(unittest.TestCase):
         for_rc4 = store.add(inbox_scope(GENERAL), title="Units", content="The user measures in metric units.",
                             source=source)
         store.close()
-        moved = service.move_inbox(control, to_undo.memory_id, title=to_undo.title, content=to_undo.content or "",
-                                   update=changed)
-        reverted = service.undo_move_inbox(control, to_undo.memory_id, moved)
+        # v0.5 V5: the v0.4 move and its Undo (tests.legacy_v04, the writes the removed code made).
+        moved = legacy_v04.move_inbox(service, control, to_undo.memory_id, title=to_undo.title,
+                                      content=to_undo.content or "", update=changed)
+        reverted = legacy_v04.undo_move_inbox(service, control, to_undo.memory_id, moved)
         # LLM-only stage 1 (owner 2026-11-22): a memory deleted and brought back, and one marked wrong.
         phone = service.add(title="Phone", content="The phone number was 555-0100.", source_ref="test")
         service.retract(phone)

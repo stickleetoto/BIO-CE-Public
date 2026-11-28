@@ -21,7 +21,6 @@ from bio_ce.ui.dialogs import (
     ExportDialog,
     HistoryDialog,
     NameDialog,
-    ReviewEditDialog,
     export_sources,
     ask_privacy_consent,
 )
@@ -137,8 +136,7 @@ class SettingsAndDialogsInKoreanTests(unittest.TestCase):
             problems += self.show(case, NameDialog(root, theme, **options), f"name {index}", (480, 260))
         revisions = app.memory_engine().history(case.editor_note.memory_id)
         problems += self.show(case, HistoryDialog(root, theme, revisions, undo=lambda: False), "history", (720, 560))
-        problems += self.show(case, ReviewEditDialog(root, theme, title="편집기", content="helix로 편집한다.",
-                                                     reason="test"), "review edit", (560, 440))
+        # v0.5 V5: the review-edit dialog is gone with the review queue.
         problems += self.show(case, EntryEditDialog(root, theme, content="자전거를 탄다.", source_date="2025-07-02"),
                               "entry edit", (560, 420))
         export = ExportDialog(root, theme, spaces=app.spaces(), current="general",

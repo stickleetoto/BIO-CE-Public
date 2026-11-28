@@ -34,6 +34,7 @@ from bio_ce.engine.contract import (
 )
 from bio_ce.engine.external import ExternalEngineAdapter
 from bio_ce.engine.switching import EngineRouter, SelectionStore, SwitchError, SwitchHooks, SwitchPhase
+from tests import legacy_v04
 from tests.engine_fixtures import SyntheticTransport
 
 
@@ -121,7 +122,7 @@ class CommunityAdapterTests(unittest.TestCase):
             self.assertIsNone(pending.review_id)
             self.assertEqual(session.propose(STATED, request_id="r3").status, WriteStatus.DUPLICATE)
             self.assertEqual(self.service.count(), 3, "the refused proposal must not be stored")
-            self.assertEqual(self.control.pending_review_count(), 0)
+            self.assertEqual(legacy_v04.pending_review_count(self.control), 0)  # v0.5 V5: the old queue's rows
         finally:
             session.close()
 

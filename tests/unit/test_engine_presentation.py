@@ -81,7 +81,7 @@ class PresentationTests(unittest.TestCase):
         self.assertIn("Limited", states["open"].note)
         self.assertFalse(states["browse"].enabled)
         self.assertIn("Not yet verified", states["browse"].note)
-        for action in ("create", "edit", "retract", "review", "backup", "restore"):
+        for action in ("create", "edit", "retract", "backup", "restore"):  # v0.5 V5: "review" is gone
             self.assertFalse(states[action].enabled, action)
             self.assertIn("does not offer", states[action].note)
 
@@ -91,8 +91,8 @@ class PresentationTests(unittest.TestCase):
             self.assertEqual(message.stored, status is WriteStatus.SAVED, status)
             if status is not WriteStatus.SAVED:
                 self.assertNotIn("saved", message.title.lower())
-        pending = outcome_message(WriteOutcome("core", WriteStatus.PENDING_REVIEW))
-        self.assertIn("Nothing is stored until you approve", pending.message)
+        # v0.5 V5 (§10): there is no "pending review" outcome any more to describe.
+        self.assertNotIn("PENDING_REVIEW", WriteStatus.__members__)
 
 
 if __name__ == "__main__":

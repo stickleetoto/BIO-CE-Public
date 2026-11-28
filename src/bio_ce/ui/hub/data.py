@@ -1,8 +1,9 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""What the unified memory screen lists (v0.4.4 §2.2): memories, inbox items, suggestions, and reviews, from one
-space or all of them, as one kind of item. Reads only; the actions are in ``bio_ce.ui.hub.actions``."""
+"""What the unified memory screen lists (v0.4.4 §2.2): memories (and the retracted ones), from one space or all of
+them, as one kind of item. Reads only; the actions are in ``bio_ce.ui.hub.actions``. v0.5 V5: inbox items,
+suggestions and reviews are no longer listed (BIO_CE_V05_MODEL.md §9.1)."""
 
 from __future__ import annotations
 
@@ -10,10 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 MEMORIES = "memories"
-INBOX = "inbox"
-SUGGESTIONS = "suggestions"
-REVIEWS = "reviews"
-STATES = (MEMORIES, INBOX, SUGGESTIONS, REVIEWS)
+STATES = (MEMORIES,)
 # Retracted memories (owner decision 2026-11-16: they can be forgotten completely, so the user must find them). Not a
 # fifth tab: a view reached from the Memories tab, and never counted or listed among current memories.
 RETRACTED = "retracted"
@@ -31,13 +29,6 @@ class HubItem:
     text: str
     when: str  # timestamp (ISO) for sorting and "3 days ago"
     record: Any = field(compare=False, default=None)
-
-
-def _space_of_scope(spaces, project: str | None, namespace: str | None):
-    for space in spaces:
-        if space.curated.project == project and namespace in (space.curated.namespace, space.inbox.namespace):
-            return space
-    return None
 
 
 def _matches(item: HubItem, words: list[str]) -> bool:
@@ -67,12 +58,10 @@ class HubData:
     def items(self, state: str, space_filter: str, query: str = "") -> list[HubItem]:
         words = [word for word in query.casefold().split() if word]
         hidden = self.app.pending.hidden()
-        found = {MEMORIES: self._memories, INBOX: self._inbox, SUGGESTIONS: self._suggestions,
-                 REVIEWS: self._reviews, RETRACTED: self._retracted}[state](space_filter)
-        # A memory or inbox item waits under its id; a review or suggestion under its key (their ids are numbers
-        # and could match each other).
+        found = {MEMORIES: self._memories, RETRACTED: self._retracted}[state](space_filter)
+        # A memory waits under its id, a retracted one under its key.
         found = [item for item in found if item.key not in hidden
-                 and (item.state not in (MEMORIES, INBOX) or item.item_id not in hidden) and _matches(item, words)]
+                 and (item.state != MEMORIES or item.item_id not in hidden) and _matches(item, words)]
         return sorted(found, key=lambda item: item.when or "", reverse=True)
 
     # Each state --------------------------------------------------------------------------------------------
@@ -101,14 +90,6 @@ class HubData:
             return [HubItem(MEMORIES, f"{MEMORIES}:{view.memory_id}", view.memory_id, space, view.title,
                             view.content or "", view.recorded_at, view)
                     for view in engine.list(limit=PER_SPACE_LIMIT)]
-
-        return self._each_space(space_filter, read)
-
-    def _inbox(self, space_filter: str) -> list[HubItem]:
-        def read(space):
-            return [HubItem(INBOX, f"{INBOX}:{item.memory_id}", item.memory_id, space, item.title,
-                            item.content or "", item.recorded_at, item)
-                    for item in self.app.service.inbox()]
 
         return self._each_space(space_filter, read)
 
@@ -142,45 +123,5 @@ class HubData:
         except Exception:  # noqa: BLE001
             return []
 
-    def _suggestions(self, space_filter: str) -> list[HubItem]:
-        control = getattr(self.app.connection_manager, "control", None)
-        if control is None:
-            return []
-        spaces = {space.space_id: space for space in self.spaces(space_filter) if space is not None}
-        try:
-            suggestions = self.app.service.curation(control, self.app.spaces()).suggestions()
-        except Exception:  # noqa: BLE001
-            return []
-        found = [HubItem(SUGGESTIONS, f"{SUGGESTIONS}:{s.proposal_id}", str(s.proposal_id), spaces[s.space_id],
-                         s.draft_title, s.draft_content, s.run_at, s)
-                 for s in suggestions if s.space_id in spaces]
-        # Candidates found in conversations (R2 §7.4: the "Found in conversations" part of this tab), under
-        # "capture:<id>" so a decision waiting its 8 seconds hides the card.
-        try:
-            candidates = control.capture_candidates(status="pending")
-        except Exception:  # noqa: BLE001 - an older control file, or a busy one: the tab still shows suggestions
-            candidates = []
-        found += [HubItem(SUGGESTIONS, f"capture:{c.candidate_id}", str(c.candidate_id), spaces[c.space_id], c.title,
-                          c.content, c.created_at, c) for c in candidates if c.space_id in spaces]
-        return found
 
-    def _reviews(self, space_filter: str) -> list[HubItem]:
-        control = getattr(self.app.connection_manager, "control", None)
-        if control is None:
-            return []
-        all_spaces = list(self.app.spaces())
-        wanted = {space.space_id for space in self.spaces(space_filter) if space is not None}
-        items = []
-        for review in control.reviews(limit=200):
-            meta = dict(review.metadata or {})
-            space = _space_of_scope(all_spaces, meta.get("project"), meta.get("namespace"))
-            if space is None:
-                space = next((s for s in all_spaces if s.is_general), None)  # older reviews: General
-            if space_filter != ALL_SPACES and (space is None or space.space_id not in wanted):
-                continue
-            items.append(HubItem(REVIEWS, f"{REVIEWS}:{review.review_id}", str(review.review_id), space,
-                                 review.title, review.content or "", review.created_at, review))
-        return items
-
-
-__all__ = ["ALL_SPACES", "HubData", "HubItem", "INBOX", "MEMORIES", "RETRACTED", "REVIEWS", "STATES", "SUGGESTIONS"]
+__all__ = ["ALL_SPACES", "HubData", "HubItem", "MEMORIES", "RETRACTED", "STATES"]

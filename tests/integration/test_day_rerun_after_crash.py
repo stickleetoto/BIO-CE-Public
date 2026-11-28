@@ -22,7 +22,6 @@ from unittest import mock
 
 from bio_ce.control_store import ControlStore, ControlStoreError, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
-from bio_ce.curation import MERGE, CurationError, CurationService, kept_scope
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.importer import ImportPlanner, ImportService, parse_text
 from bio_ce.spaces import PERSONAL_SPACE

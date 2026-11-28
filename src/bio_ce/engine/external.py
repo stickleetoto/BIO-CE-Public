@@ -15,7 +15,7 @@ Safety rules enforced here:
   release lists it in ``verified``. The default list is empty, so a real
   external engine is shown with every capability "unverified" until a client
   release has verified it end to end.
-* Direct user edits, review decisions, and backup/restore are never sent to an
+* Direct user edits and backup/restore are never sent to an
   external engine through this client; they need that engine's own authority.
 * A host proposal is a proposal: only an explicit ``saved`` answer is reported
   as stored. Any unknown answer is a protocol error, never a success.
@@ -66,11 +66,12 @@ OP_CONTEXT = "session.context"
 OP_PROPOSE = "session.propose"
 
 # Capabilities this client never routes to an external engine (they need that engine's own authority).
-CLIENT_NEVER_ROUTES = frozenset({Capability.DIRECT_USER_EDIT, Capability.REVIEW_QUEUE, Capability.BACKUP_RESTORE})
+CLIENT_NEVER_ROUTES = frozenset({Capability.DIRECT_USER_EDIT, Capability.BACKUP_RESTORE})
 
+# v0.5 V5 (§10): "pending_review" is no answer any more (no review queue); like any unknown answer it is a protocol
+# error, never a success.
 _PROPOSAL_STATUS = {
     "saved": WriteStatus.SAVED,
-    "pending_review": WriteStatus.PENDING_REVIEW,
     "duplicate": WriteStatus.DUPLICATE,
     "rejected": WriteStatus.REJECTED,
     "conflict": WriteStatus.CONFLICT,

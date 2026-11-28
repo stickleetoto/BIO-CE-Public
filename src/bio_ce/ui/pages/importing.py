@@ -1,7 +1,8 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""Import memories from another AI (v0.4.3 B): paste or open a file, preview every entry, then import to the inbox.
+"""Import memories from another AI (v0.4.3 B): paste or open a file, preview every entry, then import (v0.5: as
+memories at once).
 
 The destination space is always chosen by the user. The list starts empty, Personal is recommended, and nothing
 goes to General unless the user picks it (with one more sentence about what General means).
@@ -9,7 +10,6 @@ goes to General unless the user picks it (with one more sentence about what Gene
 
 from __future__ import annotations
 
-import os
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -36,7 +36,7 @@ from bio_ce.importer import (
 from bio_ce.ui.dialogs import Dialog, EntryEditDialog
 from bio_ce.ui.format import format_timestamp, preview as short
 from bio_ce.ui.hub.common import space_label
-from bio_ce.ui.hub.data import INBOX, SUGGESTIONS
+from bio_ce.ui.hub.data import MEMORIES
 from bio_ce.ui.i18n import t
 from bio_ce.ui.service_text import say
 from bio_ce.ui.pages import Page
@@ -67,8 +67,8 @@ def general_note() -> str:
 
 
 def source_labels() -> tuple[tuple[str, str], ...]:
-    return (("chatgpt", "ChatGPT"), ("claude", "Claude"), ("other", t("import.source.other")),
-            ("conversation", t("import.source.conversation")))  # v0.4.5 R2 §8.2: a pasted conversation
+    # v0.5 V5: "a pasted conversation" (R2 §8.2) is gone with conversation capture.
+    return (("chatgpt", "ChatGPT"), ("claude", "Claude"), ("other", t("import.source.other")))
 
 
 def filters() -> tuple[tuple[str, str], ...]:
@@ -120,7 +120,7 @@ class ImportPage(Page):
         self._progress = [0, 0]
         self._destinations: list[tuple[str, str]] = []
         Button(self.actions, theme, t("import.back"), icon="back", variant="subtle",
-               command=lambda: app.open_state(INBOX)).pack(side="right")
+               command=lambda: app.open_state(MEMORIES)).pack(side="right")
         scroll = ScrollFrame(self, theme)
         scroll.pack(fill="both", expand=True)
         body = scroll.body
@@ -341,38 +341,7 @@ class ImportPage(Page):
 
     # Preview --------------------------------------------------------------------------------------------
 
-    def paste_conversation(self) -> int | None:
-        """A pasted web conversation → candidates in Suggestions (design R2 §8.2). The text itself is kept nowhere;
-        without speaker lines the user is asked whether it is all theirs first."""
-        from bio_ce.capture.paste import suggest
-
-        destination, text, control = self.destination_id(), self.text.get(), self.control
-        if not destination or not text.strip() or control is None or not self.app.require_action("review"):
-            return None
-        space = next((s for s in self.app.spaces() if s.space_id == destination), None)
-        if space is None:
-            return None
-        service = self.app.service.capture(control, self.app.spaces())
-        profile = os.environ.get("USERPROFILE")
-        result = suggest(service, space, text, profile=profile)
-        if result.ask_whose:
-            if not self.app.confirm(title=t("import.paste.whose_title"), message=t("import.paste.whose_message"),
-                                    confirm_text=t("import.paste.whose_yes")):
-                self.app.notify("info", t("import.paste.only_mine"), title=t("import.paste.title"))
-                return 0
-            result = suggest(service, space, text, all_mine=True, profile=profile)
-        self.app.data_changed()
-        self.app.notify("success" if result.candidates else "info",
-                        t("import.paste.found", count=result.candidates) if result.candidates
-                        else t("import.paste.none"), title=t("import.paste.title"),
-                        action=(t("hub.open_suggestions"), lambda: self.app.open_state(SUGGESTIONS))
-                        if result.candidates else None)
-        return result.candidates
-
     def start_preview(self) -> None:
-        if self.source.get() == "conversation":
-            self.paste_conversation()
-            return
         destination = self.destination_id()
         text = self.text.get()
         control = self.control
@@ -715,7 +684,6 @@ class ImportPage(Page):
 
     def _imported(self, result) -> None:
         self.app.data_changed()
-        suggested = self.app.find_suggestions(batch_id=result.batch_id, quiet=True)
         self.render_history()
         # v0.5 V4c (BIO_CE_V05_MODEL.md §3): entries are memories at once; ones that may conflict are listed in a file.
         if result.status == "partial":
@@ -727,8 +695,6 @@ class ImportPage(Page):
                        else t("import.done", count=result.stored))
             if result.skipped_file:
                 message += " " + t("import.skipped_file", path=result.skipped_file)
-            if suggested:
-                message += " " + t("import.suggested", count=suggested)
             self.app.notify("success", message, title=t("import.done_title"))
         self.preview = None
         self.result.pack_forget()
@@ -773,24 +739,7 @@ class ImportPage(Page):
             if batch["status"] != "undone":
                 Button(row, theme, t("import.undo_button"), variant="link",
                        command=lambda b=batch["batch_id"]: self.undo_batch(b)).pack(side="right")
-                if "inbox" in counts:  # v0.5 V4c: only a batch an earlier version put in the inbox
-                    Button(row, theme, t("import.review_keep_button"), variant="link",
-                           command=lambda b=batch["batch_id"]: self.review_and_keep(b)).pack(side="right")
             self.batch_rows[batch["batch_id"]] = row
-
-    def review_and_keep(self, batch_id: str) -> int:
-        """Rule (c): suggest keeping every entry of this import that is still in the inbox, then show them."""
-        control = self.control
-        if control is None or not self.app.require_action("review"):
-            return 0
-        try:
-            added = self.app.service.curation(control, self._planner_spaces()).promote_batch(batch_id)
-        except Exception:  # noqa: BLE001 - shown to the user
-            self.app.notify("error", t("import.review_keep_failed"), title=t("import.review_keep_failed_title"))
-            return 0
-        self.app.refresh_badges()
-        self.app.open_state(SUGGESTIONS, batch_id=batch_id)
-        return added
 
     def undo_batch(self, batch_id: str) -> dict | None:
         control = self.control

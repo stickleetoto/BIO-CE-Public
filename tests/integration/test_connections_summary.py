@@ -83,7 +83,8 @@ class ConnectionsSummaryTests(unittest.TestCase):
         self.assertTrue(shown(card.details.toggle))
         # D22-3: the access segment and the settings line moved under Advanced (they were the summary's).
         # Rule change, v0.5 V1: the support pill and detail are gone.
-        for hidden in (card.mode_buttons["read_only"], card.settings_line, card.message, card.spaces_label, card.saving_label, card.hooks_label, card.skill_label,
+        # Rule change, v0.5 V5: the saving row (saving_label) is gone.
+        for hidden in (card.mode_buttons["read_only"], card.settings_line, card.message, card.spaces_label, card.hooks_label, card.skill_label,
                        card.diagnose_button):
             self.assertFalse(shown(hidden), f"{hidden} is under Advanced")
         line = card.settings_line.cget("text")
@@ -108,7 +109,7 @@ class ConnectionsSummaryTests(unittest.TestCase):
             self.root.update()
         self.assertTrue(card.details.opened)
         for visible in (card.message, card.spaces_label, card.spaces_button,
-                        card.saving_label, card.saving_button, card.hooks_label, card.skill_label,
+                        card.hooks_label, card.skill_label,  # v0.5 V5: no saving row
                         card.mode_buttons["read_only"], card.settings_line, card.diagnose_button):
             self.assertTrue(shown(visible), f"{visible} is shown in the details")
         self.assertTrue(shown(card.disconnect_button), "the one button stays in the summary (D22-3)")

@@ -13,17 +13,7 @@ from unittest.mock import patch
 from bio_ce.connections import CodeModeResult, ConnectionResult, HostStatus, SkillResult
 from bio_ce.control_store import ControlStore, MODE_AUTO_MEMORY, MODE_PAUSED, control_database_for
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
-from bio_ce.ui.dialogs import ReviewEditDialog
-from bio_ce.ui.hub.data import REVIEWS, HubItem
 from tests.integration.test_desktop_ui_redesign import new_root
-
-
-def review_item(app, review_id) -> HubItem:
-    """The Reviews tab's item for a review, also for one already handled (a stale card)."""
-    review = app.connection_manager.control.review(int(review_id))
-    general = next(space for space in app.spaces() if space.is_general)
-    return HubItem(REVIEWS, f"{REVIEWS}:{review.review_id}", str(review.review_id), general, review.title,
-                   review.content or "", review.created_at, review)
 
 
 def _all_widgets(widget):

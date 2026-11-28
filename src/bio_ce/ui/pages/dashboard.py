@@ -10,7 +10,6 @@ import tkinter as tk
 from bio_ce.connections import HostStatus
 from bio_ce.engine.contract import EngineUnavailable
 from bio_ce.ui.format import HOSTS, body_without_title, host_name, preview, relative_time
-from bio_ce.ui.hub.data import INBOX
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
 from bio_ce.ui.theme import RECENT_TWO_COLUMNS_FROM, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXS
@@ -24,7 +23,6 @@ from bio_ce.ui.widgets import (
     ScrollFrame,
     WrapLabel,
     caption_label,
-    later,
     section_label,
 )
 
@@ -86,8 +84,8 @@ class DashboardPage(Page):
         self.status_card = Card(stats, theme, padding=SPACE_L)
         self.count_card = Card(stats, theme, padding=SPACE_L)
         self.hosts_card = Card(stats, theme, padding=SPACE_L)
-        self.review_card = Card(stats, theme, padding=SPACE_L)
-        self._stat_cards = (self.status_card, self.count_card, self.hosts_card, self.review_card)
+        # v0.5 V5: the "To check" card is gone (nothing waits for review; BIO_CE_V05_MODEL.md §9.1).
+        self._stat_cards = (self.status_card, self.count_card, self.hosts_card)
 
         caption_label(self.status_card.body, theme, t("dashboard.status")).pack(fill="x")
         self.status_pill = Pill(self.status_card.body, theme, t("dashboard.ready"), "success")
@@ -109,28 +107,6 @@ class DashboardPage(Page):
         self.hosts_detail = caption_label(self.hosts_card.body, theme,
                                           t("dashboard.connected_of", count=len(HOSTS)), muted=True)
         self.hosts_detail.pack(fill="x")
-
-        # One number: everything on the memory screen's "To check" tab except the folded inbox, whose number stands
-        # small beside it (owner 2026-11-21; it was the review queue only, v0.4.4 §2.4). Both open the tab.
-        caption_label(self.review_card.body, theme, t("dashboard.check")).pack(fill="x")
-        number_row = tk.Frame(self.review_card.body, background=c.surface)
-        number_row.pack(fill="x")
-        self.review_value = tk.Label(number_row, text="0", font=theme.font("stat"), background=c.surface,
-                                     foreground=c.text, anchor="w", cursor="hand2")
-        self.review_value.pack(side="left")
-        self.inbox_value = tk.Label(number_row, text="", font=theme.font("caption"), background=c.surface,
-                                    foreground=c.text_muted, anchor="w", cursor="hand2")
-        self.inbox_value.pack(side="left", anchor="s", padx=(theme.px(SPACE_S), 0), pady=(0, theme.px(SPACE_XS)))
-        self.inbox_value.bind("<ButtonRelease-1>", lambda _e: app.open_check(INBOX))
-        self.review_detail = Button(self.review_card.body, theme, t("dashboard.check_open"), variant="link",
-                                    command=lambda: app.open_check("all"))
-        self.review_detail.pack(anchor="w")
-        self.review_value.bind("<ButtonRelease-1>", lambda _e: app.open_check("all"))
-        # v0.4.5 R2 §7.2: candidates found in conversations (not in the sidebar badge) and this week's expired ones.
-        self.capture_line = Button(self.review_card.body, theme, "", variant="link",
-                                   command=lambda: app.open_check("capture"))
-        self.expired_line = Button(self.review_card.body, theme, "", variant="link",
-                                   command=lambda: app.open_capture_settings())
 
         lower = tk.Frame(body, background=c.bg)
         lower.pack(fill="both", expand=True, pady=(theme.px(SPACE_L), 0))
@@ -281,7 +257,6 @@ class DashboardPage(Page):
             self.status_detail.configure(text=t("dashboard.ready_detail"))
         self.count_value.configure(text="—" if count is None else f"{count:,}")
         self.count_detail.configure(text=t("dashboard.stored_detail", count=count))
-        self.show_capture()
 
         for child in self.recent_list.winfo_children():
             child.destroy()
@@ -321,58 +296,6 @@ class DashboardPage(Page):
                 connected += 1
         self.hosts_value.configure(text=str(connected))
         self.hosts_detail.configure(text=t("dashboard.connected_of", count=len(self.host_rows)))
-        self.show_check_counts(self.app.pending_check_counts())
-        try:
-            inbox = int(self.app.inbox_count_all())
-            control = getattr(self.app.connection_manager, "control", None)
-            suggestions = int(control.pending_proposal_count()) if control is not None else 0
-        except Exception:  # noqa: BLE001 - a count must never break the dashboard
-            inbox = suggestions = 0
-        if count is not None and (inbox or suggestions):
-            self.count_detail.configure(text=t("dashboard.inbox_and_suggestions", inbox=inbox,
-                                               suggestions=suggestions))
-
-    def show_capture(self) -> tuple[int, int]:
-        """R2 §7.2: "n candidates found in conversations" (while any waits or capture is on) and "n candidates
-        expired this week" (the week starts on Monday; hidden at 0). Returns (waiting, expired)."""
-        from datetime import datetime, time as day_time, timedelta, timezone
-
-        control = getattr(self.app.connection_manager, "control", None)
-        waiting = expired = 0
-        on = bool(self.app.capture_hosts_on())
-        if control is not None:
-            try:
-                waiting = control.capture_count("pending")
-                local = datetime.now().astimezone()
-                monday = datetime.combine((local - timedelta(days=local.weekday())).date(), day_time(0),
-                                          tzinfo=local.tzinfo).astimezone(timezone.utc)
-                expired = control.capture_count("expired", decided_since=monday.isoformat().replace("+00:00", "Z"))
-            except Exception:  # noqa: BLE001 - an older control file: no lines
-                waiting = expired = 0
-        for line, count, key, shown in ((self.capture_line, waiting, "dashboard.capture_waiting", waiting or on),
-                                        (self.expired_line, expired, "dashboard.capture_expired", expired)):
-            if shown:
-                line.set_text(t(key, count=count))
-                line.pack(anchor="w")
-            else:
-                line.pack_forget()
-        # The number of cards in a row follows their widest line (_card_need), and that is only measured on a resize:
-        # a line that appears or grows after the page was drawn would be cut off (self check, 2026-11-21).
-        self.update_idletasks()
-        self._relayout()
-        return waiting, expired
-
-    def show_check_counts(self, counts: dict | None) -> None:
-        """"To check": reviews, conversation candidates, and cleanup suggestions; the inbox small beside it. The
-        number is in the warning colour while a review waits (a memory change)."""
-        c = self.colors
-        total = None if counts is None else counts["total"]
-        self.review_value.configure(text="—" if total is None else str(total),
-                                    foreground=c.warning if counts and counts["reviews"] else c.text)
-        inbox = counts["inbox"] if counts else 0
-        self.inbox_value.configure(text=t("dashboard.check_inbox", count=inbox) if inbox else "")
-        self.review_detail.set_text(t("dashboard.check_open") if total else t("dashboard.nothing_waiting"))
-        later(self, self._relayout)  # a longer button text may need fewer cards per row
 
 
 __all__ = ["DashboardPage", "host_pill"]

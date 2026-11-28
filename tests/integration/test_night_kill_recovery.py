@@ -39,7 +39,6 @@ import unittest
 
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import MemoryNotFoundError, MemoryScope, SourceProvenance
-from bio_ce.curation import CurationService, kept_scope
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.importer import ImportPlanner, parse_text
 from bio_ce.inbox import inbox_scope
@@ -118,10 +117,6 @@ if op == "import":
     preview = ImportPlanner(service._store, spaces).preview(parse_text(text), source="chatgpt",
                                                             destination="personal")
     say("START"); service.import_service(control, spaces).commit(preview)
-elif op == "merge":
-    curation = service.curation(control, spaces)
-    ids = [s.proposal_id for s in curation.suggestions() if s.action == "merge"]
-    say("START"); curation.approve_many(ids)
 elif op == "backup":
     say("START")
     for _ in range(3):
@@ -272,11 +267,13 @@ class _KillHarness(unittest.TestCase):
         return found
 
     def startup(self, db: Path, probe: str) -> tuple[DesktopMemoryService, ControlStore]:
-        """The app's own startup path: the service, the control file, the inbox pass, then a search."""
+        """The app's own startup path: the service, the control file, the daily pass, then a search. (v0.5 V5: the
+        pass is the clean-up retry and the candidates' expiry; it was the inbox pass, which did only the retry.)"""
         service = DesktopMemoryService(db)
         control = ControlStore(control_database_for(db))
         try:
-            service.run_inbox_expiry(control)
+            service.finish_cleanups(control)
+            service.expire_old_candidates(control)
             service.search(probe, limit=5)
             service.count()
         except Exception:

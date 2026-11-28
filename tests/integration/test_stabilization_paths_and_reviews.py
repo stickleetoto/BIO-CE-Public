@@ -20,12 +20,13 @@ from pathlib import Path
 
 from mcp import Client, StdioServerParameters, stdio_client
 
-from bio_ce.auto_memory import AutoMemoryWriter, ReviewService
+from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.control_store import ControlStore, MODE_AUTO_MEMORY, control_database_for
 from bio_ce.core.models import MemoryNotFoundError, MemoryScope
 from bio_ce.desktop import AppDataPaths, DesktopMemoryService
 from bio_ce.mcp_server import TOKEN_ENVIRONMENT_VARIABLE
 from bio_ce.storage.backup import validate_database
+from tests import legacy_v04
 
 
 SCOPE = MemoryScope("bio-ce-personal", "default")
@@ -127,13 +128,13 @@ class DuplicateReviewRequestTests(unittest.TestCase):
         first, second = self.propose(), self.propose()
         for result in (first, second):
             self.assertEqual((result["status"], result["code"]), ("refused", "needs_user_confirmation"))
-        self.assertEqual(self.control.pending_review_count(), 0)
+        self.assertEqual(legacy_v04.pending_review_count(self.control), 0)  # v0.5 V5: the old queue's rows
         self.assertEqual(self.service.count(), 0)
 
     def test_a_different_proposal_is_queued_separately(self):
         self.propose()
         self.propose(content="The user might prefer a quiet room for long calls.")
-        self.assertEqual(self.control.pending_review_count(), 0)
+        self.assertEqual(legacy_v04.pending_review_count(self.control), 0)
 
     def test_a_repeated_retraction_request_is_queued_once(self):
         # Rule change, v0.5 V1 (owner 2026-11-24): a retraction happens at once, so nothing is queued; the same
@@ -143,7 +144,7 @@ class DuplicateReviewRequestTests(unittest.TestCase):
         self.assertEqual(first["status"], "retracted")
         with self.assertRaises(MemoryNotFoundError):
             self.writer.request_retract(memory_id=memory.memory_id, expected_revision_id=memory.revision_id)
-        self.assertEqual(self.control.pending_review_count(), 0)
+        self.assertEqual(legacy_v04.pending_review_count(self.control), 0)
 
 
 if __name__ == "__main__":

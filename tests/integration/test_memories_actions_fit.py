@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from bio_ce.spaces import PERSONAL_SPACE
-from bio_ce.ui.hub.data import ALL_SPACES, INBOX, MEMORIES
+from bio_ce.ui.hub.data import ALL_SPACES, MEMORIES
 from bio_ce.ui.widgets import FlowFrame
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.integration.test_desktop_ui_redesign import new_root
@@ -87,7 +87,7 @@ class MemoriesActionsFitTests(unittest.TestCase):
         problems: list[str] = []
         for space in (ALL_SPACES, "personal"):
             self.hub.set_space_filter(space)
-            for state in (MEMORIES, INBOX):
+            for state in (MEMORIES,):  # v0.5 V5: the Inbox view is gone
                 for width in range(860, 1301, 20):
                     self.show(width, 700, state)
                     for name, widget in self.buttons(state).items():

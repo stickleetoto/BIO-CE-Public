@@ -25,6 +25,7 @@ from bio_ce.desktop import DesktopMemoryService
 from bio_ce.importer import parse_text
 from bio_ce.inbox import inbox_scope, kept_scope, still_kept_for_others
 from bio_ce.spaces import PERSONAL_SPACE
+from tests import legacy_v04
 from tests.integration.test_backup_pair_and_discard import file_bytes
 
 HOST = SourceProvenance("ai-host-auto-memory", "codex:test", {"host": "codex", "stage": "inbox"})
@@ -55,18 +56,19 @@ class KeptStillReferencedTests(unittest.TestCase):
 
     def host_saves(self, title: str, content: str) -> str:
         revision = self.store.add(self.general.inbox, title=title, content=content, source=HOST)
-        self.control.inbox_seen(revision.memory_id)
+        legacy_v04.inbox_seen(self.control, revision.memory_id)
         return revision.memory_id
 
     def reused_item(self, said: str):
-        """A made into M1, the move undone (M1 retracted, still listing A), then A used to update M2."""
+        """A made into M1, the move undone (M1 retracted, still listing A), then A used to update M2. (v0.5 V5: the
+        v0.4 moves, tests.legacy_v04; they made the kept originals v0.5 still handles.)"""
         item = self.host_saves("Ramen", f"The user likes miso ramen with extra corn. {said}")
-        first = self.service.move_inbox(self.control, item, title="Ramen",
-                                        content=f"The user likes miso ramen with extra corn. {said}")
-        self.service.undo_move_inbox(self.control, item, first)
+        first = legacy_v04.move_inbox(self.service, self.control, item, title="Ramen",
+                                      content=f"The user likes miso ramen with extra corn. {said}")
+        legacy_v04.undo_move_inbox(self.service, self.control, item, first)
         other = self.service.add(title="Food", content="The user likes noodles.", source_ref="test")
-        second = self.service.move_inbox(self.control, item, title="Food",
-                                         content=f"The user likes miso ramen with extra corn. {said}", update=other)
+        second = legacy_v04.move_inbox(self.service, self.control, item, title="Food",
+                                       content=f"The user likes miso ramen with extra corn. {said}", update=other)
         (retracted,) = [r.last for r in self.service.retracted() if r.last.memory_id == first.memory_id]
         return item, retracted, second
 
@@ -82,9 +84,10 @@ class KeptStillReferencedTests(unittest.TestCase):
         self.assertEqual(self.store.read(self.aside, item).content,
                          f"The user likes miso ramen with extra corn. {said}")
         # The Undo of the second move gives M2 its earlier text and A back to the inbox, unchanged.
-        undone = self.service.undo_move_inbox(self.control, item, second)
+        undone = legacy_v04.undo_move_inbox(self.service, self.control, item, second)
         self.assertEqual(undone.content, "The user likes noodles.")
-        self.assertEqual(self.service.read_inbox(item).content, f"The user likes miso ramen with extra corn. {said}")
+        self.assertEqual(self.store.read(self.general.inbox, item).content,
+                         f"The user likes miso ramen with extra corn. {said}")
 
     def test_the_kept_item_goes_when_the_memory_still_keeping_it_is_forgotten(self):
         """Positive control: once M2 goes too, nothing names A, and A is erased with M2 (byte search)."""
@@ -115,16 +118,16 @@ class KeptStillReferencedTests(unittest.TestCase):
         spaces = (*self.control.spaces(), PERSONAL_SPACE)
         imports = self.service.import_service(self.control, spaces)
         batch = v04_import(self.store, self.control, self.general, [f"The team deploys on Fridays. {said}"])
-        (item,) = [revision.memory_id for revision in self.service.inbox()]
+        (item,) = [revision.memory_id for revision in self.store.list_current(self.general.inbox, limit=10)]
         other = self.service.add(title="Deploys", content="The team deploys weekly.", source_ref="test")
-        moved = self.service.move_inbox(self.control, item, title="Deploys",
-                                        content=f"The team deploys on Fridays. {said}", update=other)
+        moved = legacy_v04.move_inbox(self.service, self.control, item, title="Deploys",
+                                      content=f"The team deploys on Fridays. {said}", update=other)
         imports.undo(batch.batch_id)
         # The memory is "already sorted" and stays; the item it keeps stays with it, so its Undo still works.
         self.assertEqual(self.store.read(self.aside, item).content, f"The team deploys on Fridays. {said}")
-        self.service.undo_move_inbox(self.control, item, moved)
+        legacy_v04.undo_move_inbox(self.service, self.control, item, moved)
         self.assertEqual(self.service.read(other.memory_id).content, "The team deploys weekly.")
-        self.assertEqual(self.service.read_inbox(item).content, f"The team deploys on Fridays. {said}")
+        self.assertEqual(self.store.read(self.general.inbox, item).content, f"The team deploys on Fridays. {said}")
 
     def test_an_import_undo_still_removes_kept_items_nothing_names(self):
         """Positive control: an imported item merged into another imported item goes with the import's undo."""
@@ -135,10 +138,10 @@ class KeptStillReferencedTests(unittest.TestCase):
         imports = self.service.import_service(self.control, spaces)
         batch = v04_import(self.store, self.control, self.general,
                            [f"The team deploys on Fridays. {first}", f"The team deploys on Fridays always. {second}"])
-        curation = self.service.curation(self.control, spaces)
-        curation.find()
-        (merge,) = curation.suggestions()
-        curation.approve(merge.proposal_id)
+        # v0.5 V5: the merge an earlier version approved (it was curation().approve()), newest item first.
+        items = [r.memory_id for r in self.store.list_current(self.general.inbox, limit=10)]
+        legacy_v04.approved_suggestion(self.store, self.general, items, title="Deploys",
+                                       content=f"The team deploys on Fridays always. {second}", merge=True)
         self.assertEqual(len(self.store.list_current(self.aside, limit=10)), 1)
         imports.undo(batch.batch_id)
         self.assertEqual(self.store.list_current(self.aside, limit=10), ())

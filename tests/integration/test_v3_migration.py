@@ -31,6 +31,7 @@ from bio_ce.core.models import MemoryNotFoundError, MemoryScope, SourceProvenanc
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.inbox import inbox_scope, kept_scope
 from bio_ce.storage.backup import automatic_backups, prune_automatic_backups
+from tests import legacy_v04
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
 INBOX = inbox_scope(GENERAL)
@@ -52,35 +53,37 @@ class _Fixture(unittest.TestCase):
         self.inbox_item = store.add(INBOX, title="Theme", content="The user may like dark themes.", source=AI)
         # An item kept for an earlier "To memories" undo, and the memory that refers to it.
         source_item = store.add(INBOX, title="Ramen", content="The user likes miso ramen.", source=AI)
-        self.control.inbox_seen(source_item.memory_id)
-        self.kept_memory = self.service.move_inbox(self.control, source_item.memory_id, title="Ramen",
-                                                   content="The user likes miso ramen.")
+        # v0.5 V5: what waits here is what an earlier version left, written with the SQL the removed code used
+        # (tests.legacy_v04): the move, the review items, the discard proposal and the capture candidate.
+        legacy_v04.inbox_seen(self.control, source_item.memory_id)
+        self.kept_memory = legacy_v04.move_inbox(self.service, self.control, source_item.memory_id, title="Ramen",
+                                                 content="The user likes miso ramen.")
         self.kept_before = self.kept_rows()
         self.base = self.service.add(title="Deploy", content="The user deploys on Fridays.", source_ref="t")
         self.stale_base = self.service.add(title="Editor", content="The user edits in vim.", source_ref="t")
         changed = self.service.revise(self.stale_base, title="Editor", content="The user edits in helix.",
                                       source_ref="t")
         meta = {"project": GENERAL.project, "namespace": GENERAL.namespace, "author": AI.metadata["author"]}
-        self.create_id = self.control.enqueue_review(
-            host="codex", connection_id="conn_test", kind="create", title="Tea", content="The user drinks green tea.",
-            review_reason="inferred", metadata=meta)
-        self.update_id = self.control.enqueue_review(
-            host="codex", connection_id="conn_test", kind="update", title="Deploy",
+        self.create_id = legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id="conn_test", kind="create", title="Tea",
+            content="The user drinks green tea.", review_reason="inferred", metadata=meta)
+        self.update_id = legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id="conn_test", kind="update", title="Deploy",
             content="The user deploys on Thursdays.", review_reason="inferred", memory_id=self.base.memory_id,
             expected_revision_id=self.base.revision_id, metadata=meta)
-        self.stale_id = self.control.enqueue_review(
-            host="codex", connection_id="conn_test", kind="update", title="Editor", content="The user edits in emacs.",
-            review_reason="inferred", memory_id=self.stale_base.memory_id,
+        self.stale_id = legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id="conn_test", kind="update", title="Editor",
+            content="The user edits in emacs.", review_reason="inferred", memory_id=self.stale_base.memory_id,
             expected_revision_id=self.stale_base.revision_id, metadata=meta)
-        self.retract_id = self.control.enqueue_review(
-            host="codex", connection_id="conn_test", kind="retract", title="Deploy", content=None,
+        self.retract_id = legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id="conn_test", kind="retract", title="Deploy", content=None,
             review_reason="retraction always needs the user's approval", memory_id=self.base.memory_id,
             expected_revision_id=self.base.revision_id, metadata=meta)
         self.changed_editor = changed
         due = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-        self.control.propose_discard([self.inbox_item.memory_id], due_at=due)
-        self.control.add_capture_candidate(
-            flags=[], created_at="2026-11-20T00:00:00Z", host="claude", rule_id="R1", category="preference",
+        legacy_v04.propose_discard(self.control, [self.inbox_item.memory_id], due_at=due)
+        legacy_v04.add_capture_candidate(
+            self.control, flags=[], created_at="2026-11-20T00:00:00Z", host="claude", rule_id="R1", category="preference",
             title="Morning walks", content="The user walks every morning.", quote="I walk every morning",
             signature="sig-1", status="pending")
         self.export_folder = self.root / "exports"
@@ -174,6 +177,50 @@ class BackupTests(_Fixture):
         before = migration.inventory(self.service._store, self.control).counts
         self.assertIsNone(self.control.migration_state())
         self.assertEqual(migration.inventory(self.service._store, self.control).counts, before)
+
+
+class NoExpiryBeforeMigrationTests(_Fixture):
+    """v0.5 V5 (owner 2026-11-28): test_inbox_expiry_off went with the inbox code; its guarantee stays here. Nothing an
+    earlier version left in the inbox leaves it before the migration question: not old, unused items, not a discard
+    that fell due long ago. Only the capture candidates' text still goes after their 14 days (M8)."""
+
+    def test_old_items_and_due_discards_stay_through_the_daily_pass(self):
+        store = self.service._store
+        old = store.add(INBOX, title="Old", content="An inbox item nobody used for 100 days.", source=AI,
+                        recorded_at=(datetime.now(timezone.utc) - timedelta(days=100)).isoformat())
+        legacy_v04.propose_discard(self.control, [old.memory_id],
+                                   due_at=(datetime.now(timezone.utc) - timedelta(days=30)).isoformat())
+        before = migration.inventory(store, self.control)
+        # What the app's daily pass does now (BIOCEDesktop.inbox_maintenance): the clean-ups the person chose, and
+        # the candidates' 14 days.
+        self.service.finish_cleanups(self.control)
+        self.service.expire_old_candidates(self.control)
+        after = migration.inventory(store, self.control)
+        self.assertEqual(after.inbox, before.inbox)
+        self.assertEqual(store.read(INBOX, old.memory_id).revision_id, old.revision_id)
+        self.assertEqual(after.discards, before.discards, "a due discard is never carried out")
+        self.assertIn(old.memory_id, after.discards[-1]["memory_ids"])
+
+    def test_a_candidate_loses_its_text_after_its_14_days_and_a_fresh_one_waits(self):
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        legacy_v04.add_capture_candidate(
+            self.control, flags=[], created_at="2026-12-01T00:00:00Z", expires_at="2026-12-15T00:00:00Z",
+            host="claude", rule_id="R1", category="preference", title="Expired walk",
+            content="The user walks at night. kmexpired01", quote="I walk at night", signature="sig-old",
+            status="pending")
+        legacy_v04.add_capture_candidate(
+            self.control, flags=[], created_at="2026-12-19T00:00:00Z", expires_at="2027-01-02T00:00:00Z",
+            host="claude", rule_id="R1", category="preference", title="Fresh walk",
+            content="The user walks at noon.", quote="I walk at noon", signature="sig-new", status="pending")
+        self.assertEqual(migration.expire_candidates(self.control, now=now), 1)
+        waiting = {row.title for row in self.control.capture_candidates(status="pending")}
+        self.assertEqual(waiting, {"Morning walks", "Fresh walk"})  # the fixture's own one has no expiry
+        (gone,) = self.control.capture_candidates(status="expired")
+        self.assertEqual((gone.title, gone.content, gone.quote), ("", "", ""))
+        self.control.checkpoint()
+        with closing(sqlite3.connect(control_database_for(self.database))) as raw:
+            dump = "\n".join(raw.iterdump())
+        self.assertNotIn("kmexpired01", dump)
 
 
 if __name__ == "__main__":

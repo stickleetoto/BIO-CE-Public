@@ -61,7 +61,6 @@ COMMUNITY_CAPABILITIES: dict[Capability, Support] = {
     Capability.CONTEXT_PACK: Support.LIMITED,
     Capability.MEMORY_PROPOSE: Support.SUPPORTED,
     Capability.DIRECT_USER_EDIT: Support.SUPPORTED,
-    Capability.REVIEW_QUEUE: Support.SUPPORTED,
     Capability.BACKUP_RESTORE: Support.SUPPORTED,
     Capability.HOST_AUTH: Support.SUPPORTED,
 }
@@ -73,7 +72,6 @@ _WRITER_STATUS = {
     "already_exists": WriteStatus.DUPLICATE,  # v0.5 V4 name of "duplicate"
     "unchanged": WriteStatus.DUPLICATE,
     "rejected": WriteStatus.REJECTED,
-    "queued_for_review": WriteStatus.PENDING_REVIEW,
     "conflict": WriteStatus.CONFLICT,
 }
 

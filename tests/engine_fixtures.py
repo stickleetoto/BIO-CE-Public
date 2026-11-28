@@ -29,7 +29,9 @@ class SyntheticTransport:
     """Answers protocol v1 requests from fixed data and records every request it receives."""
 
     def __init__(self, *, engine_id: str = "core", protocol=(1, 1), capabilities: Mapping[str, str] | None = None,
-                 proposal_status: str = "pending_review", running: bool = True, token: str = "synthetic-token"):
+                 proposal_status: str = "rejected", running: bool = True, token: str = "synthetic-token"):
+        # v0.5 V5 (§10): the default answer was "pending_review", which is no answer any more; "rejected" is the
+        # other one that stores nothing.
         self.engine_id = engine_id
         self.protocol = protocol
         self.capabilities = dict(ALL_CAPABILITIES if capabilities is None else capabilities)
@@ -77,8 +79,6 @@ class SyntheticTransport:
             return {"text": "Synthetic engine context."}
         if operation == "session.propose":
             answer: dict[str, Any] = {"status": self.proposal_status, "reasons": ["synthetic"]}
-            if self.proposal_status == "pending_review":
-                answer["review_id"] = "syn-review-1"
             if self.proposal_status == "saved":
                 answer.update(memory_id="syn-new", revision_id="syn-new-rev")
             return answer

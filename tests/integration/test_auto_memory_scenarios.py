@@ -25,7 +25,8 @@ import unittest
 
 from mcp import Client, StdioServerParameters, stdio_client
 
-from bio_ce.auto_memory import AutoMemoryWriter, ReviewService
+from bio_ce.auto_memory import AutoMemoryWriter
+from bio_ce.migration import ReviewService  # v0.5 V5: the migration approves what an earlier version queued
 from bio_ce.control_store import AccessDenied, ControlStore, MODE_AUTO_MEMORY, MODE_PAUSED, control_database_for
 from bio_ce.core.models import MemoryNotFoundError, MemoryScope, RevisionKind, SourceProvenance
 from bio_ce.mcp_server import TOKEN_ENVIRONMENT_VARIABLE
@@ -579,8 +580,10 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         self.assertEqual((refused["status"], refused["code"]), ("refused", "needs_user_confirmation"))
         # ... so the waiting guess is one the v0.4 writer queued, as it recorded it (the migration approves these).
         from bio_ce.authorship import AUTHOR, ai_author
-        review_id = self.control.enqueue_review(
-            host="codex", connection_id=self.grant.connection_id, kind="create", title=title, content=content,
+        from tests import legacy_v04  # v0.5 V5: the SQL the removed writer used
+        review_id = legacy_v04.enqueue_review(
+            self.control, host="codex", connection_id=self.grant.connection_id, kind="create", title=title,
+            content=content,
             review_reason="not stated or confirmed by the user with high confidence",
             metadata={"category": "preference", "confidence": "medium", "evidence": "inferred",
                       "project": SCOPE.project, "namespace": SCOPE.namespace,

@@ -28,9 +28,8 @@ from bio_ce.control_store import (
 )
 from bio_ce.server_registry import ServerRecord, end_idle, running
 from bio_ce.ui.dialogs import TextViewerDialog
-from bio_ce.ui.format import HOST_COMMANDS, HOSTS, format_timestamp, host_name, preview, relative_time
+from bio_ce.ui.format import HOST_COMMANDS, HOSTS, host_name, preview, relative_time
 from bio_ce.ui.hub.common import when
-from bio_ce.ui.hub.data import REVIEWS
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
 from bio_ce.ui.pages.dashboard import host_pill
@@ -47,10 +46,6 @@ from bio_ce.ui.widgets import (
     caption_label,
     section_label,
 )
-
-
-# The cards that can find memory candidates in conversations, and the host name capture stores (R2 §11.1).
-CAPTURE_HOSTS = {"claude": "claude-code", "codex": "codex"}
 
 
 class _Texts(Mapping):
@@ -136,9 +131,8 @@ def settings_summary(settings: dict | None) -> str:
     settings = settings or {"all_projects": True, "save_mode": "curated"}
     projects = t("connections.summary.all") if settings.get("all_projects", True) \
         else t("connections.summary.general_only")
-    saving = t("connections.summary.collect") if settings.get("save_mode") == "collect" \
-        else t("connections.summary.curated")
-    return t("connections.summary", projects=projects, saving=saving)
+    # v0.5 V5: there are no saving modes; a "collect" value an old version left is ignored (BIO_CE_V05_MODEL.md §9.1).
+    return t("connections.summary", projects=projects, saving=t("connections.summary.curated"))
 
 
 def host_message(host: str, status: HostStatus | None) -> str:
@@ -304,18 +298,9 @@ class HostCard(Card):
         self.personal_button = Button(self.personal_row, theme, t("connections.personal.allow"), variant="link",
                                       command=lambda: page.change_personal(host))
         self.personal_button.pack(side="left", padx=(theme.px(SPACE_S), 0))
-        saving = tk.Frame(self.rows, background=c.surface)
-        saving.pack(fill="x", pady=(theme.px(SPACE_S), 0))
-        self.saving_row = saving
-        tk.Label(saving, text=t("connections.row.saving"), font=theme.font("body_strong"), background=c.surface,
-                 foreground=c.text, width=12, anchor="w").pack(side="left")
-        self.saving_label = tk.Label(saving, text="", font=theme.font("body"), background=c.surface,
-                                     foreground=c.text_secondary, anchor="w")
-        self.saving_label.pack(side="left")
-        self.saving_button = Button(saving, theme, t("connections.saving.to_collect"), variant="link",
-                                    command=lambda: page.toggle_save_mode(host))
-        self.saving_button.pack(side="left", padx=(theme.px(SPACE_S), 0))
+        # v0.5 V5: the saving-mode row is gone (one way of saving for every connection).
         hooks = tk.Frame(self.rows, background=c.surface)
+        self.hooks_row = hooks
         if host != DESKTOP:
             hooks.pack(fill="x", pady=(theme.px(SPACE_S), 0))
         tk.Label(hooks, text=t("connections.row.hooks"), font=theme.font("body_strong"), background=c.surface,
@@ -326,22 +311,6 @@ class HostCard(Card):
         self.hooks_button = Button(hooks, theme, t("connections.action.install"), variant="link",
                                    command=lambda: page.toggle_hooks(host))
         self.hooks_button.pack(side="left", padx=(theme.px(SPACE_S), 0))
-        # v0.4.5 design R2 §9.2: finding memory candidates in this tool's conversations (off by default).
-        self.capture_label: tk.Label | None = None
-        self.capture_buttons: dict[str, Button] = {}
-        if host in CAPTURE_HOSTS:
-            capture = tk.Frame(self.rows, background=c.surface)
-            capture.pack(fill="x", pady=(theme.px(SPACE_S), 0))
-            tk.Label(capture, text=t("capture.row"), font=theme.font("body_strong"), background=c.surface,
-                     foreground=c.text, width=12, anchor="w").pack(side="left")
-            self.capture_label = tk.Label(capture, text="", font=theme.font("body"), background=c.surface,
-                                          foreground=c.text_secondary, anchor="w")
-            self.capture_label.pack(side="left")
-            for key, command in (("on", lambda: page.toggle_capture(host)), ("now", lambda: page.capture_now(host)),
-                                 ("pause", page.pause_capture), ("clear", lambda: page.clear_capture(host))):
-                button = Button(capture, theme, t(f"capture.action.{key}"), variant="link", command=command)
-                button.pack(side="left", padx=(theme.px(SPACE_S), 0))
-                self.capture_buttons[key] = button
         self.code_mode_label: tk.Label | None = None
         self.code_mode_button: Button | None = None
         if host == "codex":
@@ -394,25 +363,6 @@ class HostCard(Card):
                                       tooltip=t("connections.action.diagnose_tip"))
         self.diagnose_button.pack(side="left")
         self.results = tk.Frame(details, background=c.surface)
-
-    def show_capture(self, state: dict) -> None:
-        """The capture row: off, paused, or on with when it last read and how many candidates wait."""
-        if self.capture_label is None:
-            return
-        on, paused = state.get("on"), state.get("paused")
-        if not on:
-            text = t("capture.state.off")
-        elif paused:
-            text = t("capture.state.paused_forever") if paused == "forever" else t("capture.state.paused", until=paused)
-        elif state.get("read"):
-            text = t("capture.state.on_read", when=state["read"], count=state.get("waiting", 0))
-        else:
-            text = t("capture.state.on", count=state.get("waiting", 0))
-        self.capture_label.configure(text=text)
-        self.capture_buttons["on"].set_text(t("capture.action.off") if on else t("capture.action.on"))
-        self.capture_buttons["pause"].set_text(t("capture.action.resume") if paused else t("capture.action.pause"))
-        for key in ("now", "pause", "clear"):
-            self.capture_buttons[key].set_enabled(bool(on))
 
     @property
     def primary(self) -> Button:
@@ -554,7 +504,7 @@ class HostCard(Card):
             if personal is None:
                 self.personal_row.pack_forget()
             else:
-                self.personal_row.pack(fill="x", pady=(self.page.theme.px(SPACE_S), 0), before=self.saving_row)
+                self.personal_row.pack(fill="x", pady=(self.page.theme.px(SPACE_S), 0), before=self.hooks_row)
                 read, write = personal
                 access = t("connections.personal.read_write") if write \
                     else t("connections.personal.read") if read else t("connections.off")
@@ -562,13 +512,9 @@ class HostCard(Card):
                 self.personal_button.set_text(t("connections.personal.change") if read
                                               else t("connections.personal.allow"))
                 line.append(t("connections.line.personal", access=access))
-            collect = settings.get("save_mode") == "collect"
-            line.append(t("connections.summary.collect") if collect else t("connections.summary.curated"))
+            # v0.5 V5: one way of saving; an old "collect" setting is ignored.
+            line.append(t("connections.summary.curated"))
             self.settings_line.configure(text=" · ".join(line))
-            self.saving_label.configure(text=t("connections.saving.collect") if collect
-                                        else t("connections.saving.curated"))
-            self.saving_button.set_text(t("connections.saving.to_curated") if collect
-                                        else t("connections.saving.to_collect"))
             self.hooks_label.configure(text=t("connections.hooks.on") if status.hooks_installed
                                        else t("connections.off"))
             self.hooks_button.set_text(t("connections.action.remove") if status.hooks_installed
@@ -734,14 +680,11 @@ class ConnectionsPage(Page):
             card.pack(fill="x", pady=(theme.px(SPACE_L), 0))  # page cards 16 apart (POLISH §2.4)
             self.cards[host] = card
 
-        # v0.4.4: what hosts ask to change is reviewed on the memory screen (Memories → Reviews), not here.
+        # v0.5 V5: nothing waits for review, so there is no link to the reviews any more.
         self.activity_card = Card(body, theme, padding=SPACE_L)
         self.activity_card.pack(fill="x", pady=(theme.px(SPACE_L), 0))
         activity_head = tk.Frame(self.activity_card.body, background=c.surface)
         activity_head.pack(fill="x")
-        self.reviews_link = Button(activity_head, theme, t("connections.open_reviews"), variant="link",
-                                   command=lambda: app.open_state(REVIEWS))
-        self.reviews_link.pack(side="right")
         section_label(activity_head, theme, t("connections.activity.title")).pack(side="left")
         caption_label(self.activity_card.body, theme, t("connections.activity.note"), muted=True).pack(
             fill="x", pady=(theme.px(SPACE_XS), theme.px(SPACE_S)))
@@ -803,7 +746,6 @@ class ConnectionsPage(Page):
         self.show_switch(statuses)
         self.refresh_activity()
         self.refresh_servers()
-        self.refresh_capture()
 
     def automatic(self, host: str, status: HostStatus | None) -> bool:
         manager = self.app.connection_manager
@@ -869,118 +811,6 @@ class ConnectionsPage(Page):
             return 0
         control = getattr(self.app.connection_manager, "control", None)
         return recalls.missed_recalls(Path(paths.user_database).parent, control, status.connection_id)
-
-    # Capture: finding memory candidates in conversations (design R2 §9.2-§9.3) ---------------------------------
-
-    def capture_roots(self) -> dict[str, Path]:
-        """Each capture host's conversation folder (CLAUDE_CONFIG_DIR or ~/.claude; CODEX_HOME or ~/.codex)."""
-        env = getattr(self.app.connection_manager, "env", None) or os.environ
-        home = Path(env.get("USERPROFILE") or Path.home())
-        return {"claude-code": Path(env.get("CLAUDE_CONFIG_DIR") or home / ".claude"),
-                "codex": Path(env.get("CODEX_HOME") or home / ".codex")}
-
-    def capture_state(self, host: str) -> dict:
-        control = self.control
-        if control is None:
-            return {}
-        name = CAPTURE_HOSTS[host]
-        try:
-            on = control.capture_setting(f"capture.enabled.{name}") == "1"
-            until = control.capture_setting("capture.paused_until")
-            waiting = len([c for c in control.capture_candidates(status="pending", limit=500) if c.host == name])
-            rows = control.capture_files_of(name)
-        except Exception:  # noqa: BLE001 - an older control file: shown as off
-            return {}
-        paused = None
-        if until:
-            from datetime import datetime, timezone
-            moment = datetime.fromisoformat(until)
-            if moment > datetime.now(timezone.utc):
-                paused = "forever" if moment.year >= 9000 else format_timestamp(until)
-        read = max((row.get("updated_at") or "" for row in rows), default="")
-        return {"on": on, "paused": paused, "waiting": waiting, "read": relative_time(read) if read else ""}
-
-    def refresh_capture(self) -> None:
-        for host in CAPTURE_HOSTS:
-            card = self.cards.get(host)
-            if card is not None:
-                card.show_capture(self.capture_state(host))
-
-    def toggle_capture(self, host: str) -> bool:
-        """Turn on (after the consent dialog) or off. Turning on is the user's own choice each time (R2 §9.2)."""
-        from bio_ce.capture import collector
-
-        control = self.control
-        if control is None or not self.app.require_action("review"):
-            return False
-        name = CAPTURE_HOSTS[host]
-        root = self.capture_roots()[name]
-        if self.capture_state(host).get("on"):
-            collector.turn_off(control, name)
-        else:
-            days = self.ask_capture_consent(host, root)
-            if days is None:
-                return False
-            collector.turn_on(control, name, root, backfill_days=days)
-            self.capture_now(host)
-        self.refresh_capture()
-        return True
-
-    def ask_capture_consent(self, host: str, root: Path) -> int | None:
-        from bio_ce.ui.dialogs import CaptureConsentDialog
-
-        return CaptureConsentDialog(self.app.root, self.app.theme, name=host_name(host),
-                                    folder=str(root / ("projects" if host == "claude" else "sessions"))).ask()
-
-    def capture_now(self, host: str | None = None) -> None:
-        """Read now (the host card's button; the app also runs this 5 seconds after start and every 10 minutes)."""
-        self.app.run_capture(only=CAPTURE_HOSTS.get(host) if host else None, quiet=host is None)
-
-    def pause_capture(self) -> bool:
-        from datetime import datetime, timedelta, timezone
-
-        from bio_ce.capture import collector
-        from bio_ce.ui.dialogs import ChoiceDialog
-
-        control = self.control
-        if control is None:
-            return False
-        if any(self.capture_state(host).get("paused") for host in CAPTURE_HOSTS):
-            collector.resume(control, self.capture_roots())
-            self.refresh_capture()
-            return True
-        choice = ChoiceDialog(self.app.root, self.app.theme, title=t("capture.pause.title"),
-                              message=t("capture.pause.message"), confirm_text=t("capture.pause.confirm"),
-                              choices=[(key, t(f"capture.pause.{key}"), "") for key in ("hour", "today", "forever")]).ask()
-        if choice is None:
-            return False
-        now = datetime.now(timezone.utc)
-        if choice == "hour":
-            until = now + timedelta(hours=1)
-        elif choice == "today":
-            local = datetime.now().astimezone()
-            until = local.replace(hour=23, minute=59, second=59, microsecond=0)
-        else:
-            until = datetime(9999, 12, 31, tzinfo=timezone.utc)
-        collector.pause(control, until)
-        self.refresh_capture()
-        return True
-
-    def clear_capture(self, host: str) -> bool:
-        from bio_ce.capture import collector
-
-        control = self.control
-        if control is None or not self.app.require_action("review"):
-            return False
-        name = host_name(host)
-        if not self.app.confirm(title=t("capture.clear.title", name=name), message=t("capture.clear.message"),
-                                confirm_text=t("capture.clear.confirm"), danger=True):
-            return False
-        removed, _files = collector.turn_off_and_clear(control, CAPTURE_HOSTS[host])
-        self.app.notify("info", t("capture.cleared", count=removed), title=t("capture.row"))
-        self.app.data_changed()
-        self.refresh_capture()
-        return True
 
     def on_show(self) -> None:
         was_stale = self.stale
@@ -1073,12 +903,6 @@ class ConnectionsPage(Page):
             child.destroy()
         control = self.control
         activity: tuple[AuditEntry, ...] = control.recent_activity(limit=15) if control is not None else ()
-        try:
-            waiting = int(control.pending_review_count()) if control is not None else 0
-        except Exception:  # noqa: BLE001
-            waiting = 0
-        self.reviews_link.set_text(t("connections.open_reviews_count", count=waiting) if waiting
-                                   else t("connections.open_reviews"))
         refresh_badges = getattr(self.app, "refresh_badges", None)
         if refresh_badges is not None:
             refresh_badges()
@@ -1386,64 +1210,6 @@ class ConnectionsPage(Page):
                         t("connections.spaces.now_general", name=name), title=t("connections.spaces.title", name=name))
         self.app.hosts_changed()
 
-    def toggle_save_mode(self, host: str) -> None:
-        """Curated (default) or Collect for one host, after the user confirms what changes."""
-        current = (self.connection_settings(host) or {}).get("save_mode", "curated")
-        wanted = "curated" if current == "collect" else "collect"
-        name = host_name(host)
-        if wanted == "collect":
-            points = (
-                t("connections.saving.collect_point_what", name=name),
-                t("connections.saving.collect_point_use"),
-                t("connections.saving.collect_point_cleanup"),
-                t("connections.saving.collect_point_review"),
-                t("connections.saving.collect_point_skill"),
-            )
-            title = t("connections.saving.collect_title", name=name)
-            message, confirm = t("connections.saving.collect_message"), t("connections.saving.to_collect")
-            done = t("connections.saving.now_collect", name=name)
-        else:
-            points = (t("connections.saving.curated_point_what"), t("connections.saving.curated_point_inbox"),
-                      t("connections.saving.curated_point_skill"))
-            title = t("connections.saving.curated_title", name=name)
-            message, confirm = t("connections.saving.curated_message"), t("connections.saving.to_curated")
-            done = t("connections.saving.now_curated", name=name)
-        if not self.app.confirm(title=title, message=message, points=points, confirm_text=confirm):
-            return
-        try:
-            self.app.connection_manager.set_connection_settings(host, save_mode=wanted)
-        except Exception as exc:  # noqa: BLE001 - shown to the user
-            self.app.notify("error", say(exc) or t("connections.setting_failed"),
-                            title=t("connections.saving.title", name=name))
-            return
-        self.app.notify("success", done, title=t("connections.saving.title", name=name))
-        self._rewrite_skill_for_mode(host)
-        self.app.hosts_changed()
-
-    def _rewrite_skill_for_mode(self, host: str) -> None:
-        """The managed skill follows the saving mode. An edited skill is replaced only if the user says so."""
-        status = self.cards[host].status
-        state = (status.skill if status is not None else None) or memory_skill.ABSENT
-        if state == memory_skill.ABSENT:
-            return
-        name = host_name(host)
-        replacing = state == memory_skill.MODIFIED
-        if replacing and not self.app.confirm(
-            title=t("connections.skill.replace_title", name=name),
-            message=t("connections.skill.rewrite_message"),
-            points=(t("connections.skill.point_edited_backup"),
-                    t("connections.skill.point_keep")),
-            confirm_text=t("connections.action.replace"), cancel_text=t("connections.skill.keep_mine"), danger=True,
-        ):
-            return
-        agents = status is not None and status.agents_block not in (None, memory_skill.ABSENT)
-        manager = self.app.connection_manager
-        self.cards[host].set_busy(t("connections.skill.updating"))
-        self.app.run_task(lambda: manager.install_memory_skill(host, approved=True, replace_modified=replacing,
-                                                               agents_md=agents),
-                          lambda results: self._skill_done(host, results),
-                          lambda error: self._failed(host, error, "skill"))
-
     def toggle_hooks(self, host: str) -> None:
         name = host_name(host)
         status = self.cards[host].status
@@ -1505,8 +1271,7 @@ class ConnectionsPage(Page):
 
     def _show_skill(self, host: str, parent: tk.Misc | None = None) -> None:
         path = self.app.connection_manager.memory_skill_path(host)
-        mode = (self.connection_settings(host) or {}).get("save_mode", memory_skill.CURATED)
-        body = t("connections.skill.location", path=path) + "\n\n" + memory_skill.render(mode=mode)
+        body = t("connections.skill.location", path=path) + "\n\n" + memory_skill.render()
         TextViewerDialog(parent or self, self.theme, t("connections.skill.viewer_title"), body).show(
             modal=parent is not None)
 
@@ -1598,10 +1363,6 @@ class ConnectionsPage(Page):
         """After "Disconnect" took everything away (R2 D22-6): say so, and which files only lost our items because
         another program changed them meanwhile."""
         self._finish(host)
-        if host in CAPTURE_HOSTS and self.control is not None:  # R2 §9.2: disconnecting turns its capture off
-            from bio_ce.capture.collector import turn_off
-
-            turn_off(self.control, CAPTURE_HOSTS[host])
         name = host_name(host)
         message = t("connections.disconnected.all", name=name)
         changed = getattr(result, "changed_meanwhile", ())

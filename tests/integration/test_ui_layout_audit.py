@@ -27,7 +27,7 @@ from bio_ce.ui import i18n
 from bio_ce.ui.app import MINIMUM_SIZE
 from bio_ce.ui.dialogs import ExportDialog, export_sources
 from bio_ce.ui.hub.common import READING_WIDTH, columns_for
-from bio_ce.ui.hub.data import INBOX as INBOX_TAB, MEMORIES, RETRACTED, REVIEWS, SUGGESTIONS
+from bio_ce.ui.hub.data import MEMORIES, RETRACTED
 from bio_ce.ui.theme import CONTENT_MAX_WIDTH, RECENT_TWO_COLUMNS_FROM
 from bio_ce.ui.widgets import ClampLabel
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
@@ -76,12 +76,6 @@ class LayoutAuditTests(unittest.TestCase):
         self.control.set_personal_enabled(True)
         self.control.set_personal_access(self.connections.grant.connection_id, can_read=True, can_write=True)
         self.control.create_space("Alpha Project With A Long Name")
-        common = dict(host="codex", connection_id=self.connections.grant.connection_id, review_reason="test")
-        self.control.enqueue_review(kind="update", title="Editor", content="The user writes meeting notes in "
-                                    "Markdown.", memory_id=self.editor_note.memory_id,
-                                    expected_revision_id=self.editor_note.revision_id, **common)
-        self.control.enqueue_review(kind="create", title="시험용: 작업 폴더", content="작업 폴더는 D 드라이브에 있다.",
-                                    **common)
         self.service.use_space(PERSONAL_SPACE.curated)
         self.service.add(title="시험용: 개인 메모", content="개인", source_ref="test")
         self.service.use_space(self.control.space("general").curated)
@@ -159,14 +153,7 @@ class LayoutAuditTests(unittest.TestCase):
         self.app.set_space("personal")
         problems += self.visit("memories", "memories (Personal)")
         self.hub.set_space_filter("all")
-        self.app.open_state(INBOX_TAB)
-        if self.hub.items:
-            self.hub.open_item(self.hub.items[0])
-        problems += self.visit("memories", "inbox (item selected)")
-        self.hub.close_drawer(force=True)
-        self.app.suggestions.find()
-        problems += self.state(SUGGESTIONS, "suggestions")
-        problems += self.state(REVIEWS, "reviews")
+        # v0.5 V5: the inbox, suggestions and reviews screens are gone (BIO_CE_V05_MODEL.md §9.1).
         problems += self.state(RETRACTED, "retracted")
         if self.hub.items:
             self.hub.open_item(self.hub.items[0])
@@ -224,13 +211,14 @@ class LayoutAuditTests(unittest.TestCase):
         found = audit(self.root, "memories")
         self.assertTrue(any("button" in p and "Move to a space" in p for p in found), found)
         self.hub.close_drawer(force=True)
-        self.app.open_state(REVIEWS)
+        # v0.5 V5: the review cards' pills are gone; a connection card's pill is the badge checked now.
+        self.app.show_page("connections")
         self.settle()
-        pills = [w for w in _walk(self.hub.reviews) if w.winfo_class() == "Label" and hasattr(w, "kind")]
+        pills = [w for w in _walk(self.app.pages["connections"]) if w.winfo_class() == "Label" and hasattr(w, "kind")]
         self.assertTrue(pills)
         pills[0].configure(text="Change: " + "a very long note " * 40)
         self.settle()
-        found = audit(self.root, "memories")
+        found = audit(self.root, "connections")
         self.assertTrue(any("badge" in p and "a very long note" in p for p in found), found)
 
     def test_a_title_that_pushes_the_rest_out_is_caught_and_the_drawer_keeps_its_buttons(self):

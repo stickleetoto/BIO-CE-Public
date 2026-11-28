@@ -25,7 +25,6 @@ another memory still names (an Undo gave it back and it was used again) stays un
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 
 from bio_ce.control_store import (
     CURATION_CLEANUP_PENDING,
@@ -288,27 +287,8 @@ def finish_pending_cleanups(store: SQLiteMemoryStore, control: ControlStore) -> 
     return len(waiting)
 
 
-@dataclass(frozen=True, slots=True)
-class ExpiryResult:
-    proposed: int
-    discarded: int
-    waiting_cleanup: bool
+# v0.5 V5: the daily inbox pass (run_expiry; its expiry was off since V1 and it only retried clean-ups) is gone with
+# the inbox. The app's daily pass calls finish_pending_cleanups itself (DesktopMemoryService.finish_cleanups).
 
-
-def run_expiry(store: SQLiteMemoryStore, control: ControlStore, *, now: datetime | None = None) -> ExpiryResult:
-    """The daily inbox pass.
-
-    v0.5 model (owner 2026-11-24, stage V1): **the inbox expiry is off.** Items left in the inbox wait for the
-    one-time migration question, so this pass proposes no discard (D7's 30 days unused) and carries out none that
-    falls due (D7's 7 days to keep), also when an earlier version proposed it. It only retries the clean-up of a
-    discard or a "forget completely" the person already chose, whose final step was held back earlier.
-    ``now`` stays for the callers and tests that pass it.
-    """
-    del now  # nothing here depends on the time any more
-    finish_pending_cleanups(store, control)
-    waiting = bool(control.curation_items(statuses=(CURATION_CLEANUP_PENDING,)))
-    return ExpiryResult(0, 0, waiting)
-
-
-__all__ = ["DISCARD_NOTICE", "kept_to_forget", "ExpiryResult", "run_expiry", "DiscardResult", "discard_inbox_items", "finish_pending_cleanups", "inbox_scope",
-           "ForgetResult", "forget_memory", "kept_to_erase", "still_kept_for_others"]
+__all__ = ["DISCARD_NOTICE", "kept_to_forget", "DiscardResult", "discard_inbox_items", "finish_pending_cleanups",
+           "inbox_scope", "ForgetResult", "forget_memory", "kept_to_erase", "still_kept_for_others"]

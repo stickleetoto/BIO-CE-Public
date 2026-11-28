@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from bio_ce.authorship import AUTHOR, import_author
 from bio_ce.core.models import SourceProvenance
 from bio_ce.importer import SOURCE_TYPE, make_title
+from tests import legacy_v04
 
 
 def v04_import(store, control, space, contents, *, source: str = "chatgpt",
@@ -29,7 +30,7 @@ def v04_import(store, control, space, contents, *, source: str = "chatgpt",
             "import_source": source, "batch_id": batch_id, "imported_at": created, "stage": "inbox",
             "line_no": line, AUTHOR: import_author(), **((extra or {}).get(line) or {})})))
     revisions = store.add_many(rows)
-    control.inbox_seen_many([revision.memory_id for revision in revisions], first_seen=created)
+    legacy_v04.inbox_seen_many(control, [revision.memory_id for revision in revisions], first_seen=created)
     control.update_import_batch(batch_id, memory_ids=[(line, revision.memory_id)
                                                       for line, revision in enumerate(revisions, start=1)])
     control.update_import_batch(batch_id, status="complete", counts={"inbox": len(revisions), "review": 0,

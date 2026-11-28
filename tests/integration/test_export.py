@@ -18,6 +18,7 @@ from bio_ce.importer import EXISTS, ImportPlanner, ImportService, parse_text
 from bio_ce.inbox import discard_inbox_items
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
@@ -108,8 +109,8 @@ class ExportTests(unittest.TestCase):
         self.store.retract(GENERAL, gone.memory_id, expected_revision_id=gone.revision_id, source=USER)
         dropped = self.store.add(GENERAL_INBOX, title="Dropped", content="A discarded inbox note.", source=HOST)
         discard_inbox_items(self.store, self.control, GENERAL_INBOX, [dropped.memory_id])
-        self.control.enqueue_review(host="codex", connection_id=None, kind="create", title="Queued",
-                                    content="A queued proposal.", review_reason="test")
+        legacy_v04.enqueue_review(self.control, host="codex", connection_id=None, kind="create", title="Queued",
+                                  content="A queued proposal.", review_reason="test")  # v0.5 V5: left by v0.4
         text = build_export(self.store, self.spaces, ExportOptions(("general",), include_inbox=True),
                             personal_allowed=True, now=NOW).text
         for word in ("Old phone", "discarded inbox note", "queued proposal"):

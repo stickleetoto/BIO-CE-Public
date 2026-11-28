@@ -10,7 +10,7 @@ import tkinter as tk
 
 from bio_ce.ui.format import body_without_title
 from bio_ce.ui.hub.common import space_label, when
-from bio_ce.ui.hub.data import INBOX, MEMORIES, RETRACTED
+from bio_ce.ui.hub.data import RETRACTED
 from bio_ce.ui.i18n import t
 from bio_ce.ui.theme import SPACE_M, SPACE_S, SPACE_XS
 from bio_ce.ui.widgets import Button, ClampLabel, ElideLabel, pointer_inside, surface_of
@@ -55,10 +55,6 @@ class HubCard(tk.Frame):
         self.bar = tk.Frame(self, background=c.surface)
         if item.state == RETRACTED:  # only "Forget completely" (owner decision 2026-11-16)
             specs = (("forget", t("hub.drawer.forget"), lambda: hub.forget_item(item)),)
-        elif item.state == INBOX:
-            specs =(("to_memories", t("hub.card.to_memories"), lambda: hub.do.to_memories(item)),
-                     ("move", t("hub.card.move"), lambda: hub.move_menu([item], self)),
-                     ("delete", t("hub.card.discard"), lambda: hub.delete_items([item])))
         else:
             specs = (("edit", t("hub.card.edit"), lambda: hub.edit_item(item)),
                      ("move", t("hub.card.move"), lambda: hub.move_menu([item], self)),
@@ -70,8 +66,7 @@ class HubCard(tk.Frame):
                             command=command, size="small")
             button.pack(side="left", padx=(theme.px(SPACE_XS), 0))
             self.buttons[key] = button
-        gates = {"edit": "edit", "move": "edit", "delete": "retract" if item.state == MEMORIES else "review",
-                 "to_memories": "review", "forget": "retract"}
+        gates = {"edit": "edit", "move": "edit", "delete": "retract", "forget": "retract"}
         for key, button in self.buttons.items():
             hub.app.gate(button, gates[key])
 

@@ -233,14 +233,7 @@ class DrawerEditor(tk.Frame):
             return None
         if saved is None:
             message = outcome_message(outcome)
-            if outcome.status is WriteStatus.PENDING_REVIEW:
-                # A proposal is not a memory: close the form, but never say it was saved.
-                self._baseline = self.values()
-                self.load(None, space)
-                self.hub.close_drawer(force=True)
-                self.app.notify("info", say(message.message), title=say(message.title))
-            else:
-                self.app.notify("warning", say(message.message), title=say(message.title))
+            self.app.notify("warning", say(message.message), title=say(message.title))
             return None
         self._baseline = self.values()
         self.editing = None

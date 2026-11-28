@@ -355,13 +355,7 @@ BRAKE_EDIT = "edit"
 BRAKES = (BRAKE_RETRACT, BRAKE_EDIT)
 BRAKE_LIMITS = {BRAKE_RETRACT: 3, BRAKE_EDIT: 5}
 BRAKE_WINDOW_MINUTES = 10
-CAPTURE_KEY = "capture.hmac_key"  # app_settings row (§11.1): the key of the candidates' signatures
-CAPTURE_OPEN = ("held", "pending")
-CAPTURE_SHOWN_KEY = "capture.shown"  # app_settings row: "YYYY-MM-DD:n", candidates come up that day (D6)
-CAPTURE_SHOWN_R9_KEY = "capture.shown_r9"  # the same for R9 ones (R2 §7.2: at most 3 a day)
-# R2 §7.2: held ones come up by seen_count, then this rank, then the most recent.
-_CAPTURE_RANK = ("CASE WHEN rule_id IN ('R1', 'R2', 'R4') THEN 0 WHEN rule_id IN ('R3', 'R5', 'R6', 'R7', 'R8') "
-                 "THEN 1 WHEN rule_id = 'R4b' THEN 2 ELSE 3 END")
+# v0.5 V5: conversation capture's keys and ranking are gone with it (its app_settings rows stay, unread).
 
 
 SAVE_CURATED = "curated"
@@ -889,43 +883,8 @@ class ControlStore:
                 (_now(), connection_id, json.dumps({"kinds": released, "by": str(released_by)[:80]})))
         return released
 
-    # Review queue -----------------------------------------------------------
-
-    def enqueue_review(
-        self,
-        *,
-        host: str,
-        connection_id: str | None,
-        kind: str,
-        title: str,
-        content: str | None,
-        review_reason: str,
-        memory_id: str | None = None,
-        expected_revision_id: str | None = None,
-        metadata: Mapping[str, Any] | None = None,
-    ) -> int:
-        payload = json.dumps(dict(metadata or {}), ensure_ascii=False, sort_keys=True)
-        with self._write():
-            cursor = self._connection.execute(
-                "INSERT INTO review_queue (created_at, connection_id, host, kind, memory_id, "
-                "expected_revision_id, title, content, metadata_json, review_reason) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (_now(), connection_id, host, kind, memory_id, expected_revision_id, title, content,
-                 payload, review_reason),
-            )
-            return int(cursor.lastrowid)
-
-    def pending_reviews_like(
-        self, *, kind: str, memory_id: str | None, expected_revision_id: str | None
-    ) -> tuple[ReviewItem, ...]:
-        """Pending items of the same kind for the same memory revision (or new memories when IDs are None)."""
-        with self._lock:
-            rows = self._connection.execute(
-                "SELECT * FROM review_queue WHERE status = 'pending' AND kind = ? AND memory_id IS ? "
-                "AND expected_revision_id IS ? ORDER BY review_id",
-                (kind, memory_id, expected_revision_id),
-            ).fetchall()
-        return tuple(_review(row) for row in rows)
+    # Review items an earlier version left (v0.5 V5: the queue is gone; BIO_CE_V05_MODEL.md §9.1, §9.2). What stays
+    # is what the migration reads and closes, what Forget completely erases, and what a restore marks failed.
 
     def reviews(self, *, status: str | None = REVIEW_PENDING, limit: int = 100) -> tuple[ReviewItem, ...]:
         query, values = "SELECT * FROM review_queue", []
@@ -946,12 +905,6 @@ class ControlStore:
         if row is None:
             raise ControlStoreError("That review item no longer exists.")
         return _review(row)
-
-    def pending_review_count(self) -> int:
-        with self._lock:
-            return int(self._connection.execute(
-                "SELECT COUNT(*) FROM review_queue WHERE status = 'pending'"
-            ).fetchone()[0])
 
     def resolve_review(self, review_id: int, status: str, resolution: str) -> None:
         if status not in (REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_FAILED):
@@ -1300,16 +1253,8 @@ class ControlStore:
 
     # Personal -----------------------------------------------------------------
 
-    # Capture candidates (v0.4.5 design R2 stage C4) ------------------------------------------------------
-
-    def capture_key(self) -> bytes:
-        """The signatures' HMAC key, made once (a random value kept in app_settings)."""
-        with self._write():
-            self._connection.execute(
-                "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                (CAPTURE_KEY, secrets.token_hex(32), _now()))
-            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (CAPTURE_KEY,)).fetchone()
-        return bytes.fromhex(row[0])
+    # Capture candidates an earlier version left (v0.5 V5: capture is gone; BIO_CE_V05_MODEL.md §5.2, M8). The
+    # migration reads and closes them, and their text still goes after 14 days (bio_ce.migration.expire_candidates).
 
     @staticmethod
     def _capture_row(row: sqlite3.Row) -> CaptureCandidate:
@@ -1319,40 +1264,6 @@ class ControlStore:
         except ValueError:
             flags = ()
         return CaptureCandidate(flags=flags, **values)
-
-    def add_capture_candidate(self, *, flags, counted: bool = True, **values) -> CaptureCandidate | None:
-        """Insert a candidate; None when its signature is already known (the existing one counts it again)."""
-        values["flags_json"] = json.dumps(sorted(set(flags)))
-        columns = ", ".join(values)
-        marks = ", ".join("?" for _ in values)
-        with self._write():
-            cursor = self._connection.execute(
-                f"INSERT INTO capture_candidates ({columns}) VALUES ({marks}) ON CONFLICT(signature) DO UPDATE "
-                "SET seen_count = seen_count + 1", tuple(values.values()))
-            if not cursor.lastrowid or self._connection.execute(
-                    "SELECT seen_count FROM capture_candidates WHERE signature = ?",
-                    (values["signature"],)).fetchone()[0] > 1:
-                return None
-            if counted and values.get("status") == "pending":
-                self._count_shown(str(values["created_at"])[:10], 1)
-                if str(values.get("rule_id", "")).startswith("R9"):
-                    self._count_shown(str(values["created_at"])[:10], 1, key=CAPTURE_SHOWN_R9_KEY)
-            row = self._connection.execute("SELECT * FROM capture_candidates WHERE candidate_id = ?",
-                                           (cursor.lastrowid,)).fetchone()
-        return self._capture_row(row)
-
-    def count_capture_signature(self, signature: str) -> bool:
-        """True (and counted again) when this sentence was a candidate before, in any status (§7.2)."""
-        with self._write():
-            cursor = self._connection.execute(
-                "UPDATE capture_candidates SET seen_count = seen_count + 1 WHERE signature = ?", (signature,))
-        return cursor.rowcount > 0
-
-    def capture_candidate(self, candidate_id: int) -> CaptureCandidate | None:
-        with self._lock:
-            row = self._connection.execute("SELECT * FROM capture_candidates WHERE candidate_id = ?",
-                                           (int(candidate_id),)).fetchone()
-        return self._capture_row(row) if row is not None else None
 
     def capture_candidates(self, *, status: str = "pending", space_id: str | None = None,
                            limit: int = 200, session: tuple[str, str] | None = None) -> list[CaptureCandidate]:
@@ -1371,48 +1282,6 @@ class ControlStore:
             rows = self._connection.execute(query, values).fetchall()
         return [self._capture_row(row) for row in rows]
 
-    def capture_candidates_shown_on(self, day: str, *, key: str = CAPTURE_SHOWN_KEY) -> int:
-        """How many candidates came up (pending) on ``day`` (YYYY-MM-DD, UTC): the daily limit counts these.
-        An app_settings row ``capture.shown`` = "day:count", so a held one promoted later counts on its day
-        (``capture.shown_r9`` counts the R9 ones among them)."""
-        with self._lock:
-            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
-        when, _, count = (row[0] if row else "").partition(":")
-        return int(count) if when == day and count.isdigit() else 0
-
-    def _count_shown(self, day: str, more: int, *, key: str = CAPTURE_SHOWN_KEY) -> None:
-        if more <= 0:
-            return
-        value = f"{day}:{self.capture_candidates_shown_on(day, key=key) + more}"
-        self._connection.execute(
-            "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-            (key, value, _now()))
-
-    def decide_capture_candidate(self, candidate_id: int, *, status: str, flags, decided_at: str,
-                                 result_memory_id: str | None = None, result_revision_id: str | None = None,
-                                 related_memory_id: str | None = None,
-                                 related_revision_id: str | None = None) -> bool:
-        """Close an open candidate and empty its text (§11.3); False when it was not open (decided already)."""
-        with self._write():
-            row = self._connection.execute("SELECT flags_json FROM capture_candidates WHERE candidate_id = ? "
-                                           "AND status IN ('held', 'pending')", (int(candidate_id),)).fetchone()
-            if row is None:
-                return False
-            try:
-                kept = list(json.loads(row[0] or "[]"))
-            except ValueError:
-                kept = []
-            self._connection.execute(
-                "UPDATE capture_candidates SET status = ?, decided_at = ?, title = '', content = '', quote = '', "
-                "flags_json = ?, result_memory_id = ?, result_revision_id = ?, "
-                "related_memory_id = COALESCE(?, related_memory_id), "
-                "related_revision_id = COALESCE(?, related_revision_id) "
-                "WHERE candidate_id = ? AND status IN ('held', 'pending')",
-                (status, decided_at, json.dumps(sorted(set(kept) | set(flags))), result_memory_id,
-                 result_revision_id, related_memory_id, related_revision_id, int(candidate_id)))
-        return True
-
     def expire_capture_candidates(self, now: str) -> int:
         with self._write():
             cursor = self._connection.execute(
@@ -1422,57 +1291,6 @@ class ControlStore:
         if cursor.rowcount:
             self.checkpoint()
         return cursor.rowcount
-
-    def promote_capture_candidates(self, room: int, now: str, *, quiet_before: str, r9_room: int) -> int:
-        """Bring up to ``room`` held candidates up (R2 §7.1-§7.2), at most ``r9_room`` of them R9 ones, skipping
-        those whose session's file grew after ``quiet_before`` (the session is still going) or was not looked at
-        since then (after the app was closed the remembered times are old: the conversation may have gone on)."""
-        if room <= 0:
-            return 0
-        with self._write():
-            rows = self._connection.execute(
-                "SELECT candidate_id, rule_id FROM capture_candidates AS c WHERE status = 'held' AND NOT EXISTS "
-                "(SELECT 1 FROM capture_files AS f WHERE c.session_id != '' AND f.host = c.host "
-                "AND f.session_id = c.session_id AND (f.last_growth_at > ? OR f.updated_at < ?)) "
-                f"ORDER BY seen_count DESC, {_CAPTURE_RANK}, created_at DESC, candidate_id DESC",
-                (quiet_before, quiet_before)).fetchall()
-            chosen, r9 = [], 0
-            for candidate_id, rule_id in rows:
-                if len(chosen) >= room:
-                    break
-                if str(rule_id).startswith("R9"):
-                    if r9 >= r9_room:
-                        continue
-                    r9 += 1
-                chosen.append(int(candidate_id))
-            for candidate_id in chosen:
-                self._connection.execute("UPDATE capture_candidates SET status = 'pending' WHERE candidate_id = ? "
-                                         "AND status = 'held'", (candidate_id,))
-            self._count_shown(now[:10], len(chosen))
-            self._count_shown(now[:10], r9, key=CAPTURE_SHOWN_R9_KEY)
-        return len(chosen)
-
-    # Capture: files read and settings (design R2 §3.3, §11.1) ------------------------------------------------
-
-    def capture_file(self, file_key: str) -> dict | None:
-        """The remembered position of one conversation file (positions and a hash, never text)."""
-        with self._lock:
-            row = self._connection.execute("SELECT * FROM capture_files WHERE file_key = ?", (file_key,)).fetchone()
-        return dict(row) if row is not None else None
-
-    def save_capture_file(self, row: Mapping[str, Any]) -> None:
-        """Keep a file's position. ``updated_at`` is when a pass last looked at the file (the row's own value when
-        given, else now): a session counts as quiet only while that is recent (``promote_capture_candidates``)."""
-        columns = ("file_key", "host", "session_id", "rel_path", "state", "skip_reason", "read_offset",
-                   "last_assistant_offset", "head_sha256", "size_seen", "last_growth_at")
-        values = [row.get(column) for column in columns]
-        checked = str(row.get("updated_at") or _now())
-        with self._write():
-            self._connection.execute(
-                f"INSERT INTO capture_files ({', '.join(columns)}, updated_at) VALUES "
-                f"({', '.join('?' for _ in columns)}, ?) ON CONFLICT(file_key) DO UPDATE SET "
-                + ", ".join(f"{column} = excluded.{column}" for column in columns[1:]) + ", updated_at = excluded.updated_at",
-                (*values, checked))
 
     # Measurements (design R2 §10): numbers only, by day ------------------------------------------------------
 
@@ -1498,66 +1316,7 @@ class ControlStore:
             rows = self._connection.execute(
                 "SELECT day, key, value FROM capture_metrics WHERE day >= ? ORDER BY day, key", (since,)).fetchall()
         return [(row[0], row[1], int(row[2])) for row in rows]
-    def capture_count(self, status: str, *, decided_since: str | None = None) -> int:
-        """How many candidates have ``status`` (decided on or after ``decided_since``, when given)."""
-        query, values = "SELECT COUNT(*) FROM capture_candidates WHERE status = ?", [status]
-        if decided_since is not None:
-            query += " AND decided_at >= ?"
-            values.append(decided_since)
-        with self._lock:
-            return int(self._connection.execute(query, values).fetchone()[0])
-    def capture_files_of(self, host: str) -> list[dict]:
-        with self._lock:
-            rows = self._connection.execute("SELECT * FROM capture_files WHERE host = ?", (host,)).fetchall()
-        return [dict(row) for row in rows]
 
-    def clear_capture(self, host: str) -> tuple[int, int]:
-        """"Turn off and clear" (R2 §9.3): the host's waiting candidates and its file positions go; approved,
-        rejected and expired ones (no text left) stay. Returns (candidates, files)."""
-        with self._write():
-            candidates = self._connection.execute(
-                "DELETE FROM capture_candidates WHERE host = ? AND status IN ('held', 'pending')", (host,)).rowcount
-            files = self._connection.execute("DELETE FROM capture_files WHERE host = ?", (host,)).rowcount
-            self._connection.execute("DELETE FROM capture_repeats WHERE host = ?", (host,))
-        self.checkpoint()
-        return candidates, files
-
-    def note_capture_repeat(self, signature: str, host: str, session_id: str, said_at: str,
-                            length: int) -> tuple[bool, list[tuple[str, str, str]]]:
-        """Remember that a message with this signature was typed in this session (R2 §10.4: signature, where,
-        when, length; never text). Returns whether that was new, and every (host, session_id, said_at) it was
-        typed in."""
-        with self._write():
-            cursor = self._connection.execute(
-                "INSERT OR IGNORE INTO capture_repeats (signature, host, session_id, said_at, length) "
-                "VALUES (?, ?, ?, ?, ?)", (signature, host, session_id, said_at, int(length)))
-            rows = self._connection.execute("SELECT host, session_id, said_at FROM capture_repeats "
-                                            "WHERE signature = ?", (signature,)).fetchall()
-        return cursor.rowcount > 0, [(str(a), str(b), str(c)) for a, b, c in rows]
-
-    def prune_capture_repeats(self, before: str) -> int:
-        """Signatures are kept 14 days (R2 §10.4); returns how many went."""
-        with self._write():
-            return self._connection.execute("DELETE FROM capture_repeats WHERE said_at < ?", (before,)).rowcount
-    def capture_setting(self, key: str) -> str | None:
-        """An app_settings row of the capture settings (``capture.enabled.<host>``, ``capture.consent.<host>``,
-        ``capture.paused_until``, ``capture.r9b`` …, R2 §11.1)."""
-        if not key.startswith("capture."):
-            raise ValueError("not a capture setting")
-        with self._lock:
-            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
-        return row[0] if row is not None else None
-
-    def set_capture_setting(self, key: str, value: str | None) -> None:
-        if not key.startswith("capture."):
-            raise ValueError("not a capture setting")
-        with self._write():
-            if value is None:
-                self._connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
-            else:
-                self._connection.execute(
-                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE "
-                    "SET value = excluded.value, updated_at = excluded.updated_at", (key, value, _now()))
     def personal_enabled(self) -> bool:
         with self._lock:
             row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
@@ -1722,60 +1481,8 @@ class ControlStore:
                 (key, str(int(value)), _now()))
         return int(value)
 
-    # Inbox usage --------------------------------------------------------------
-
-    def inbox_seen(self, memory_id: str) -> None:
-        with self._write():
-            self._connection.execute(
-                "INSERT OR IGNORE INTO inbox_usage (memory_id, first_seen, hit_count) VALUES (?, ?, 0)",
-                (memory_id, _now()))
-
-    def touch_inbox(self, memory_ids: list[str] | tuple[str, ...]) -> None:
-        """An inbox item was returned to a host or kept by the user: it counts as used now."""
-        ids = sorted(set(memory_ids))
-        if not ids:
-            return
-        stamp = _now()
-        with self._write():
-            for memory_id in ids:
-                self._connection.execute(
-                    "INSERT INTO inbox_usage (memory_id, first_seen, last_used_at, hit_count) VALUES (?, ?, ?, 1) "
-                    "ON CONFLICT(memory_id) DO UPDATE SET last_used_at = excluded.last_used_at, "
-                    "hit_count = inbox_usage.hit_count + 1", (memory_id, stamp, stamp))
-
-    def inbox_seen_many(self, memory_ids: list[str] | tuple[str, ...], *, first_seen: str) -> None:
-        """New inbox items from an import: their expiry clock starts when they were imported (V6)."""
-        with self._write():
-            self._connection.executemany(
-                "INSERT OR IGNORE INTO inbox_usage (memory_id, first_seen, hit_count) VALUES (?, ?, 0)",
-                [(memory_id, first_seen) for memory_id in memory_ids])
-
-    def inbox_usage(self) -> dict[str, dict[str, Any]]:
-        with self._lock:
-            rows = self._connection.execute("SELECT * FROM inbox_usage").fetchall()
-        return {row["memory_id"]: dict(row) for row in rows}
-
-    def propose_discard(self, memory_ids: list[str] | tuple[str, ...], *, due_at: str) -> int | None:
-        """Add a pending discard for items not already waiting; None when every item already waits."""
-        waiting = {memory_id for item in self.curation_items(statuses=(CURATION_PENDING, CURATION_CLEANUP_PENDING))
-                   for memory_id in item["memory_ids"]}
-        fresh = sorted(set(memory_ids) - waiting)
-        if not fresh:
-            return None
-        return self.open_discard(fresh, status=CURATION_PENDING, due_at=due_at)
-
-    def keep_items(self, item_id: int) -> list[str]:
-        """The user keeps a proposed discard: nothing is deleted and the items count as used today."""
-        items = [item for item in self.curation_items() if int(item["item_id"]) == int(item_id)]
-        if not items:
-            raise ControlStoreError("That clean-up item was already handled.")
-        self.set_curation_status(item_id, CURATION_KEPT)
-        self.touch_inbox(items[0]["memory_ids"])
-        return list(items[0]["memory_ids"])
-
-    def pending_cleanup_count(self) -> int:
-        """Inbox items proposed for discarding and waiting for the user."""
-        return sum(len(item["memory_ids"]) for item in self.curation_items())
+    # v0.5 V5: the inbox usage writers, discard proposals and Keep are gone with the inbox (the inbox_usage rows an
+    # earlier version left stay, and a restore still brings back the ones for items it restores).
 
     # Inbox clean-up ---------------------------------------------------------
 
@@ -1966,40 +1673,14 @@ class ControlStore:
                                             (limit,)).fetchall()
         return tuple(_batch(row) for row in rows)
 
-    # Sorting suggestions (v0.4.3 C) -------------------------------------------
-
-    def add_curation_proposal(self, *, action: str, space_id: str, items: list[tuple[str, str]],
-                              target: tuple[str, str] | None, draft_title: str, draft_content: str, reason: str,
-                              batch_id: str | None, signature: str) -> bool:
-        """Add a suggestion unless the same group is already waiting or the user rejected it before."""
-        with self._write():
-            known = self._connection.execute(
-                "SELECT 1 FROM curation_proposals WHERE signature = ? AND status IN ('pending', 'rejected')",
-                (signature,)).fetchone()
-            if known:
-                return False
-            self._connection.execute(
-                "INSERT INTO curation_proposals (run_at, action, space_id, memory_ids_json, target_memory_id, "
-                "target_revision_id, draft_title, draft_content, reason, batch_id, signature) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (_now(), action, space_id, json.dumps([list(item) for item in items]),
-                 target[0] if target else None, target[1] if target else None, draft_title[:512],
-                 draft_content, reason, batch_id, signature))
-        return True
+    # Sorting suggestions an earlier version left (v0.5 V5: the suggestions are gone; the migration reads and closes
+    # them, BIO_CE_V05_MODEL.md §5)
 
     def curation_proposals(self, *, status: str = "pending") -> tuple[dict[str, Any], ...]:
         with self._lock:
             rows = self._connection.execute(
                 "SELECT * FROM curation_proposals WHERE status = ? ORDER BY proposal_id", (status,)).fetchall()
         return tuple(_proposal(row) for row in rows)
-
-    def curation_proposal(self, proposal_id: int) -> dict[str, Any]:
-        with self._lock:
-            row = self._connection.execute("SELECT * FROM curation_proposals WHERE proposal_id = ?",
-                                           (int(proposal_id),)).fetchone()
-        if row is None:
-            raise ControlStoreError("That suggestion no longer exists.")
-        return _proposal(row)
 
     def set_curation_proposal_status(self, proposal_id: int, status: str) -> None:
         if status not in ("pending", "approved", "rejected", "stale"):
@@ -2008,11 +1689,6 @@ class ControlStore:
             self._connection.execute(
                 "UPDATE curation_proposals SET status = ?, decided_at = ? WHERE proposal_id = ?",
                 (status, _now(), int(proposal_id)))
-
-    def pending_proposal_count(self) -> int:
-        with self._lock:
-            return int(self._connection.execute(
-                "SELECT COUNT(*) FROM curation_proposals WHERE status = 'pending'").fetchone()[0])
 
     # Restore ----------------------------------------------------------------
 
@@ -2194,7 +1870,6 @@ def _review(row: sqlite3.Row) -> ReviewItem:
 
 __all__ = [
     "AccessDenied",
-    "CAPTURE_KEY",
     "CaptureCandidate",
     "INBOX_SETTINGS",
     "SAVE_MODES",

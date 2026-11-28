@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.ui.dialogs import Dialog, ExportDialog, export_sources
-from bio_ce.ui.hub.data import INBOX as INBOX_TAB, MEMORIES, REVIEWS, SUGGESTIONS
+from bio_ce.ui.hub.data import MEMORIES
 from bio_ce.ui.format import DEFAULT_SOURCE, body_without_title
 from tests.integration import test_ui_layout_audit as layout  # the module: its tests aren't collected here again
 from tests.ui_text_scan import leaks, shown_texts
@@ -181,29 +181,7 @@ class KoreanTextLeakTests(unittest.TestCase):
         hub.quick_add.text.set("시험용: 빠른 추가 확인")
         hub.quick_add.save()
         settle()
-        # The inbox: to memories, discard.
-        app.open_state(INBOX_TAB)
-        settle()
-        first, second = hub.items[:2]
-        hub.do.to_memories(first)
-        settle()
-        hub.do.discard([second])
-        settle()
-        # Reviews: approve one, reject the other.
-        app.open_state(REVIEWS)
-        settle()
-        reviews = list(hub.items)
-        hub.reviews.approve(reviews[0])
-        settle()
-        if len(reviews) > 1:
-            hub.reviews.reject(reviews[1])
-            settle()
-        # Suggestions: approve all shown (cancelled), reject one.
-        app.suggestions.find()
-        app.open_state(SUGGESTIONS)
-        settle()
-        hub.suggestions.approve_shown()
-        settle()
+        # v0.5 V5: the inbox, reviews and suggestions screens are gone (their steps were here).
         # Settings: turn Personal off (cancelled), a new space (cancelled), check the engines, the language.
         settings = app.settings
         app.show_page("settings")
@@ -220,8 +198,7 @@ class KoreanTextLeakTests(unittest.TestCase):
         app.show_page("connections")
         settle()
         for host in ("codex", "claude", "claude_desktop"):
-            for action in (page.disconnect_host, page.change_personal, page.toggle_hooks, page.toggle_save_mode,
-                           page.toggle_skill):
+            for action in (page.disconnect_host, page.change_personal, page.toggle_hooks, page.toggle_skill):
                 action(host)
                 settle()
         page.end_idle_servers()

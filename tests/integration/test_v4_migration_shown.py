@@ -19,6 +19,7 @@ from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from bio_ce.inbox import inbox_scope
 from bio_ce.ui import migration_dialog
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
+from tests import legacy_v04
 from tests.integration.test_desktop_ui_redesign import new_root
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
@@ -64,8 +65,9 @@ class MigrationShownTests(unittest.TestCase):
         self.assertEqual(len(self.opened()), 1, "after Later (nothing changed) it opens again")
 
     def test_a_waiting_review_opens_it(self):
-        self.connections.control.enqueue_review(host="codex", connection_id=None, kind="create", title="Tea",
-                                                content="The user likes tea.", review_reason="inferred")
+        # v0.5 V5: a review item an earlier version left (tests.legacy_v04)
+        legacy_v04.enqueue_review(self.connections.control, host="codex", connection_id=None, kind="create",
+                                  title="Tea", content="The user likes tea.", review_reason="inferred")
         (dialog,) = self.opened()
         self.assertEqual(dialog.counts["reviews"], 1)
 

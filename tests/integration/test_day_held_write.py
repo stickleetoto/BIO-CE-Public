@@ -23,6 +23,7 @@ from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_COLLECT, ControlStore, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 SCOPE = MemoryScope("bio-ce-personal", "default")
 HOLD_SECONDS = 6.5  # longer than busy_timeout (5 s)
@@ -98,9 +99,10 @@ class HeldWriteTests(unittest.TestCase):
             confidence="high", evidence="user_stated"))
 
     def test_collect_create_and_update_under_a_locked_control_file_change_nothing(self):
-        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): the collect setting is no longer read, so this is the one
-        # write path with that setting left on; it still fails and changes nothing under the lock.
-        self.control.set_connection_settings(self.grant.connection_id, save_mode=SAVE_COLLECT)
+        # Rule change, v0.5 V4b/V5 (owner 2026-11-28: "a setting value an old version left is ignored"): the
+        # connection's row still says "collect", as an earlier version left it; nothing reads it, so this is the
+        # ordinary write path, which still fails and changes nothing under the lock.
+        legacy_v04.leave_collect_mode(self.control, self.grant.connection_id)
         self._fails_and_changes_nothing(lambda: self.writer.create(
             title="Bike", content="The user rides a bike to work on Fridays.", category="work_context",
             confidence="medium", evidence="user_stated"))
@@ -112,6 +114,8 @@ class HeldWriteTests(unittest.TestCase):
             memory_id=created["memory_id"], expected_revision_id=created["revision_id"], title="Bike",
             content="The user rides a bike to work on Fridays and Mondays.", change_type="refinement",
             confidence="medium", evidence="user_stated"))
+        self.assertEqual(legacy_v04.save_mode_left(self.control, self.grant.connection_id), "collect",
+                         "the old value is ignored, not rewritten (a rollback still finds it)")
 
     def test_a_review_item_and_its_audit_entry_are_written_together(self):
         # A retraction always waits for review: enqueue_review and its audit entry share one transaction.
@@ -124,8 +128,9 @@ class HeldWriteTests(unittest.TestCase):
             with self.control.held_write():
                 self.control.record(host="codex", connection_id=self.grant.connection_id, action="create",
                                     outcome="created", title="one")
-                self.control.enqueue_review(host="codex", connection_id=self.grant.connection_id, kind="create",
-                                            title="two", content="two", review_reason="test")
+                # v0.5 V5: the review writer is gone; its SQL (tests.legacy_v04) stands in for a second write
+                legacy_v04.enqueue_review(self.control, host="codex", connection_id=self.grant.connection_id,
+                                          kind="create", title="two", content="two", review_reason="test")
                 raise RuntimeError("stop")
         self.assertEqual(_snapshot(self.control_path, ("audit_log", "review_queue")), before)
         # After the block, plain writes commit on their own again.

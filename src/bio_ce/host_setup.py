@@ -331,8 +331,8 @@ def is_automatic(manager, host: str, status=None) -> bool:
     status = status or manager.status(host)
     if not status.connected or status.legacy or status.mode != MODE_AUTO_MEMORY:
         return False
-    if (manager.connection_settings(host) or {}).get("save_mode") != SAVE_CURATED:
-        return False
+    # v0.5 V5: the saving mode is not read any more (an old "collect" value is ignored); connecting still writes
+    # "curated", so a rollback to an earlier version finds the value it expects.
     if RECALL in SUPPORTED[host] and not status.hooks_installed:
         return False
     return SKILL not in SUPPORTED[host] or status.skill in ("current", "modified")

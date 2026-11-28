@@ -18,6 +18,7 @@ from bio_ce.control_store import ControlStore, MODE_AUTO_MEMORY, control_databas
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.memory_policy import REJECT, detect_secrets, prepare_text
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 
 PROFILE = r"C:\Users\SyntheticUser"
@@ -146,7 +147,7 @@ class WriterPathTests(unittest.TestCase):
         self.assertEqual(result["status"], "created")
         self.assertEqual(self.stored(result["memory_id"]).content,
                          r"The user keeps the client repository at D:\work\client-app.")
-        self.assertEqual(self.control.pending_review_count(), 0)
+        self.assertEqual(legacy_v04.pending_review_count(self.control), 0)  # v0.5 V5: the old queue's rows
 
     def test_update_with_an_absolute_path_is_saved(self):
         result = self.writer.update(
@@ -171,7 +172,7 @@ class WriterPathTests(unittest.TestCase):
         result = self.create(rf"The user's key {FAKE_KEY} sits in C:\Users\SyntheticUser\keys.",
                              title="Key location")
         self.assertEqual(result["status"], "refused")  # rule change, V4b (§10): was "rejected"
-        self.assertEqual(self.control.pending_review_count(), 0)
+        self.assertEqual(legacy_v04.pending_review_count(self.control), 0)
 
 
 if __name__ == "__main__":

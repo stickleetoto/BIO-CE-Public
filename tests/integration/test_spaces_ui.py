@@ -13,6 +13,7 @@ from unittest.mock import patch
 from bio_ce.host_setup import SetupResult
 from bio_ce.control_store import MODE_AUTO_MEMORY
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
+from tests import legacy_v04
 from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.integration.test_desktop_ui_redesign import new_root
 
@@ -71,13 +72,14 @@ class SpacesUiTests(unittest.TestCase):
         message = told.call_args.args[1]
         self.assertIn("Use all project spaces: on.", message)
         self.assertIn("Saving: Curated.", message)
-        self.connections.control.set_connection_settings(self.connections.grant.connection_id, all_projects=False,
-                                                         save_mode="collect")
+        self.connections.control.set_connection_settings(self.connections.grant.connection_id, all_projects=False)
+        # Rule change, v0.5 V5: a "collect" value an old version left is ignored (was: "Saving: Collect").
+        legacy_v04.leave_collect_mode(self.connections.control, self.connections.grant.connection_id)
         with patch.object(self.app, "notify") as told:
             page._set_up(result)
         message = told.call_args.args[1]
         self.assertIn("Use all project spaces: off (General only).", message)
-        self.assertIn("Saving: Collect (to your inbox).", message)
+        self.assertIn("Saving: Curated.", message)
 
     def test_host_card_switches_project_spaces_for_the_connection(self):
         self.app.show_page("connections")

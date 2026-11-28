@@ -12,7 +12,6 @@ import sys
 import tkinter as tk
 
 import bio_ce
-from bio_ce.inbox import DISCARD_NOTICE
 from bio_ce.ui.dialogs import TextViewerDialog
 from bio_ce.ui.format import file_size
 from bio_ce.engine.presentation import SEPARATE_DATABASES_NOTE, engine_rows
@@ -127,7 +126,6 @@ class SettingsPage(Page):
 
         self._build_spaces_card(body)
         self._build_inbox_card(body)
-        self._build_capture_card(body)
         self._build_measure_card(body)
 
         backup = self._card(body, t("settings.backup.title"), t("settings.backup.description"))
@@ -459,10 +457,9 @@ class SettingsPage(Page):
 
     # Inbox ---------------------------------------------------------------------------------------
 
-    #: (setting, label key, unit key)
+    #: (setting, label key, unit key). v0.5 V5: the inbox expiry and wait are gone (the inbox is); the file-text
+    #: limit for imports stays in this card until the webview.
     INBOX_FIELDS = (
-        ("inbox_expire_days", "settings.inbox.expire_label", "settings.inbox.expire_unit"),
-        ("inbox_wait_days", "settings.inbox.wait_label", "settings.inbox.wait_unit"),
         ("file_content_limit", "settings.inbox.file_label", "settings.inbox.file_unit"),
     )
 
@@ -483,8 +480,6 @@ class SettingsPage(Page):
             self.inbox_values[key] = value
         Button(card, theme, t("settings.inbox.save"), command=self.save_inbox_settings).pack(
             anchor="w", pady=(theme.px(SPACE_M), 0))
-        WrapLabel(card, say(DISCARD_NOTICE), font=theme.font("caption"), foreground=c.text_muted).pack(
-            fill="x", pady=(theme.px(SPACE_M), 0))
         self.render_inbox_settings()
 
     def render_inbox_settings(self) -> None:
@@ -602,91 +597,6 @@ class SettingsPage(Page):
         self.render_engines()
         self.app.notify("info", say(self.app.engine_banner().title), title=t("settings.engine.checked"))
 
-    def _build_capture_card(self, body: tk.Misc) -> None:
-        """Capture (design R2 §3.3, §7.2): the daily limit and the days a candidate waits, and the excluded
-        folders (their last name only)."""
-        from bio_ce.capture.service import DAILY_LIMIT, EXPIRE_DAYS
-
-        theme, c = self.theme, self.colors
-        card = self._card(body, t("settings.capture.title"),
-                          t("settings.capture.description", limit=DAILY_LIMIT, days=EXPIRE_DAYS))
-        self.capture_card = card
-        self.capture_note = WrapLabel(card, t("settings.capture.expired_note"), font=theme.font("body_strong"),
-                                      foreground=c.text)
-        self.capture_heading = tk.Label(card, text=t("settings.capture.excluded_title"),
-                                        font=theme.font("body_strong"), background=c.surface, foreground=c.text,
-                                        anchor="w")
-        self.capture_heading.pack(fill="x", pady=(theme.px(SPACE_M), 0))
-        WrapLabel(card, t("settings.capture.excluded_note"), font=theme.font("caption"),
-                  foreground=c.text_muted).pack(fill="x")
-        self.excluded_list = tk.Frame(card, background=c.surface)
-        self.excluded_list.pack(fill="x", pady=(theme.px(SPACE_XS), 0))
-        self.exclude_button = Button(card, theme, t("settings.capture.exclude"), variant="secondary",
-                                     command=self.exclude_capture_folder)
-        self.exclude_button.pack(anchor="w", pady=(theme.px(SPACE_S), 0))
-
-    def render_excluded_folders(self) -> None:
-        from bio_ce.capture.collector import excluded_folders
-
-        theme, c = self.theme, self.colors
-        for child in self.excluded_list.winfo_children():
-            child.destroy()
-        control = self.spaces_control()
-        try:
-            folders = excluded_folders(control) if control is not None else []
-        except Exception:  # noqa: BLE001 - an older control file: nothing excluded
-            folders = []
-        self.exclude_button.set_enabled(control is not None)
-        if not folders:
-            tk.Label(self.excluded_list, text=t("settings.capture.no_excluded"), font=theme.font("body"),
-                     background=c.surface, foreground=c.text_secondary, anchor="w").pack(fill="x")
-            return
-        for key, label in folders:
-            line = tk.Frame(self.excluded_list, background=c.surface)
-            line.pack(fill="x", pady=(theme.px(SPACE_XXS), 0))
-            tk.Label(line, text=label, font=theme.font("body"), background=c.surface, foreground=c.text,
-                     anchor="w").pack(side="left")
-            Button(line, theme, t("settings.capture.include"), variant="link",
-                   command=lambda k=key: self.include_capture_folder(k)).pack(side="right")
-
-    def exclude_capture_folder(self) -> bool:
-        from bio_ce.capture.collector import exclude_folder
-
-        control = self.spaces_control()
-        folder = self.app.ask_folder(title=t("settings.capture.choose_folder"))
-        if control is None or not folder:
-            return False
-        return self._capture_action(lambda: exclude_folder(control, folder))
-
-    def include_capture_folder(self, key: str) -> bool:
-        from bio_ce.capture.collector import include_folder
-
-        control = self.spaces_control()
-        return control is not None and self._capture_action(lambda: include_folder(control, key))
-
-    def _capture_action(self, action) -> bool:
-        try:
-            action()
-        except Exception as exc:  # noqa: BLE001 - shown to the user
-            self.app.notify("error", say(exc) or t("settings.capture.not_saved"), title=t("settings.capture.title"))
-            return False
-        self.render_excluded_folders()
-        return True
-
-    def show_capture(self, *, expired: bool = False) -> None:
-        """Scroll to the Capture card; from the dashboard's "expired this week" line, say the text was erased."""
-        if expired:
-            self.capture_note.pack(fill="x", pady=(self.theme.px(SPACE_S), 0), before=self.capture_heading)
-        else:
-            self.capture_note.pack_forget()
-        self.update_idletasks()
-        try:
-            total = max(1, self.scroll.body.winfo_height())
-            top = self.capture_card.master.winfo_y()
-            self.scroll.canvas.yview_moveto(max(0.0, min(1.0, top / total)))
-        except tk.TclError:
-            pass
-
     def _build_measure_card(self, body: tk.Misc) -> None:
         """Measurements (design R2 §10.5): the last four weeks, numbers only, and "Copy measurements"."""
         theme, c = self.theme, self.colors
@@ -699,7 +609,7 @@ class SettingsPage(Page):
         self.measure_rows: list = []
 
     def render_measurements(self) -> list:
-        from bio_ce.capture.metrics import weeks
+        from bio_ce.metrics import weeks
 
         theme, c = self.theme, self.colors
         control = getattr(self.app.connection_manager, "control", None)
@@ -726,7 +636,7 @@ class SettingsPage(Page):
         return self.measure_rows
 
     def copy_measurements(self) -> str:
-        from bio_ce.capture.metrics import as_text
+        from bio_ce.metrics import as_text
 
         text = as_text(self.render_measurements())
         self.app.root.clipboard_clear()
@@ -765,7 +675,6 @@ class SettingsPage(Page):
             count = None
         self.render_engines()
         self.render_spaces()
-        self.render_excluded_folders()
         self.render_inbox_settings()
         self.render_auto_backup_keep()
         size = database_size(self.app.paths.user_database)

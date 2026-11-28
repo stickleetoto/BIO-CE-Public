@@ -16,7 +16,7 @@ from bio_ce.engine.contract import MemoryView
 from bio_ce.ui import authors as author_words
 from bio_ce.ui.format import body_without_title, format_timestamp, middle_ellipsis, preview, revision_kind_label
 from bio_ce.ui.hub.common import READING_WIDTH, AutoText, control_of, in_space, space_label, when
-from bio_ce.ui.hub.data import INBOX, MEMORIES, RETRACTED, HubItem
+from bio_ce.ui.hub.data import MEMORIES, RETRACTED, HubItem
 from bio_ce.ui.hub.editor import DrawerEditor
 from bio_ce.ui.hub.filters import source_text
 from bio_ce.ui.hub.quick import copy_items
@@ -50,22 +50,6 @@ def import_line(meta: dict) -> str:
     return t("hub.inbox.import_line", source=source, said=said, imported=imported)
 
 
-def inbox_meta(item) -> str:
-    meta = dict(item.source.metadata)
-    if meta.get("import_source"):
-        return import_line(meta)
-    parts = [t("hub.inbox.saved", when=format_timestamp(item.recorded_at))]
-    if meta.get("host"):  # the tool's name, not its key ("저장 · codex" in rc1)
-        host = meta["host"]
-        known = host in ("codex", "claude", "claude_desktop")
-        parts.append(t("hub.inbox.by_host", host=t(f"hub.filter.host.{host}") if known else host))
-    if meta.get("guess"):
-        parts.append(t("hub.inbox.guess"))
-    if meta.get("evidence") == "external_content":
-        parts.append(t("hub.inbox.external"))
-    return " · ".join(parts)
-
-
 Section = Disclosure  # the drawer's History and Details (moved to widgets.py for every screen, POLISH §3.0)
 
 
@@ -83,7 +67,6 @@ class Drawer(tk.Frame):
         self.item: HubItem | None = None
         self.record: MemoryView | None = None
         self.revisions: tuple = ()
-        self._merge_proposal: int | None = None
 
         top = tk.Frame(self, background=c.surface)
         top.pack(fill="x", padx=theme.px(SPACE_L), pady=(theme.px(SPACE_M), theme.px(SPACE_S)))
@@ -95,9 +78,6 @@ class Drawer(tk.Frame):
         self.action_row.pack(side="left", fill="x", expand=True)
         self.edit_button = self.action_row.add(Button(self.action_row, theme, t("hub.card.edit"), icon="edit",
                                                       command=self.start_edit, tooltip=t("hub.drawer.edit_tip")))
-        self.to_memories_button = self.action_row.add(Button(
-            self.action_row, theme, t("hub.inbox.to_memories"), variant="primary",
-            command=lambda: self.item is not None and hub.do.to_memories(self.item)))
         self.move_button = self.action_row.add(Button(self.action_row, theme, t("hub.drawer.move"),
                                                       command=lambda: self.item is not None
                                                       and hub.move_menu([self.item], self.move_button),
@@ -114,8 +94,6 @@ class Drawer(tk.Frame):
                                                       command=lambda: self.item is not None
                                                       and copy_items(self.app, [self.item]),
                                                       tooltip=t("hub.copy_tip")))
-        self.undo_merge_button = self.action_row.add(Button(self.action_row, theme, t("hub.inbox.undo_merge"),
-                                                            variant="link", command=self.undo_merge))
         self.forget_action = self.action_row.add(Button(self.action_row, theme, t("hub.drawer.forget"),
                                                         variant="danger_subtle",
                                                         command=lambda: self.item is not None
@@ -134,7 +112,6 @@ class Drawer(tk.Frame):
         self.app.gate(self.edit_button, "edit")
         self.app.gate(self.move_button, "edit")
         self.app.gate(self.history_button, "history")
-        self.app.gate(self.to_memories_button, "review")
         divider(self, theme).pack(fill="x")
 
         self.scroll = ScrollFrame(self, theme)
@@ -143,7 +120,7 @@ class Drawer(tk.Frame):
         self.column.pack(fill="x", padx=theme.px(SPACE_XL), pady=(theme.px(SPACE_L), theme.px(SPACE_L)))
         self.scroll.body.bind("<Configure>", self._fit_column, add="+")
 
-        # Memory and inbox item view
+        # Memory view (``inbox_meta``: the note line under the title — a "wrong" mark, a retracted memory)
         self.view = tk.Frame(self.column, background=c.surface)
         self.title_label = ClampLabel(self.view, theme, font=theme.font("title"), foreground=c.text, cursor="xterm")
         self.title_label.pack(fill="x")
@@ -218,8 +195,8 @@ class Drawer(tk.Frame):
         self.column.pack_configure(padx=(pad, pad + extra))
 
     def _show_actions(self, keys: set[str]) -> None:
-        buttons = {"edit": self.edit_button, "to_memories": self.to_memories_button, "move": self.move_button,
-                   "history": self.history_button, "delete": self.delete_button, "undo_merge": self.undo_merge_button,
+        buttons = {"edit": self.edit_button, "move": self.move_button,
+                   "history": self.history_button, "delete": self.delete_button,
                    "forget": self.forget_action, "copy": self.copy_button, "restore": self.restore_button,
                    "wrong": self.wrong_button}
         for key, button in buttons.items():
@@ -247,7 +224,6 @@ class Drawer(tk.Frame):
             self.app.notify("error", t("hub.drawer.open_failed"), title=t("hub.drawer.open_failed_title"))
             return False
         self.mode, self.item, self.record, self.revisions = MEMORIES, item, record, ()
-        self._merge_proposal = None
         # History has its own row below (and Ctrl+H, right-click); it is no longer a button here too (§3.2).
         wrong = {"wrong"} if hasattr(self.app.service, "flag_wrong") else set()
         self._show_actions({"edit", "move", "copy", "delete"} | wrong)
@@ -345,29 +321,9 @@ class Drawer(tk.Frame):
                 self.author_label if self.author_label.winfo_manager() else self.meta_label)
             self.reader.pack(fill="x", pady=(self.theme.px(SPACE_L), self.theme.px(SPACE_M)), after=anchor)
 
-    def show_inbox(self, item: HubItem) -> bool:
-        self.mode, self.item, self.record, self.revisions = INBOX, item, None, ()
-        revision = item.record
-        allowed = self.app.allowed("review").enabled
-        self._merge_proposal = self.hub.merge_proposal_of(item) if allowed else None
-        keys = {"to_memories", "move", "copy", "delete"} | ({"undo_merge"} if self._merge_proposal is not None else set())
-        self._show_actions(keys)
-        self.delete_button.set_text(t("hub.card.discard"))
-        self.delete_button.set_enabled(allowed)
-        self.title_label.set_text(item.title)
-        self.meta_label.set_text(space_label(item.space))
-        self.author_label.pack_forget()
-        self.inbox_meta.configure(text=inbox_meta(revision) if revision is not None else "")
-        self.inbox_meta.pack(fill="x", pady=(self.theme.px(SPACE_XS), 0), after=self.meta_label)
-        self._set_reader(item.title, item.text)
-        self._show_sections(False)
-        self._show(self.view)
-        return True
-
     def show_retracted(self, item: HubItem) -> bool:
         """A retracted memory: what it said last and when it was retracted; it can only be forgotten completely."""
         self.mode, self.item, self.record, self.revisions = RETRACTED, item, item.record.last, ()
-        self._merge_proposal = None
         restore = {"restore"} if hasattr(self.app.service, "restore_retracted") else set()
         self._show_actions({"forget"} | restore)
         self.title_label.set_text(item.title)
@@ -405,7 +361,7 @@ class Drawer(tk.Frame):
     def editing(self) -> bool:
         return self.mode in ("edit", "new")
 
-    # History, details, merge ------------------------------------------------------------------------------------
+    # History, details ------------------------------------------------------------------------------------
 
     def open_history(self) -> None:
         if self.mode != MEMORIES or not self.app.require_action("history"):
@@ -448,18 +404,8 @@ class Drawer(tk.Frame):
                       foreground=c.text_secondary).pack(fill="x")
         buttons = FlowFrame(self.history.body, gap=theme.px(SPACE_S), background=c.surface)
         buttons.pack(fill="x")
-        proposal = self.hub.suggestion_result_of(self.item)
-        if proposal is not None:  # its current text came from an approved suggestion (v0.4.3): keep its undo
-            self.undo_suggestion_button = buttons.add(Button(
-                buttons, theme, t("hub.drawer.undo_suggestion"),
-                command=lambda: self.hub.suggestions.undo([proposal])))
         buttons.add(Button(buttons, theme, t("hub.drawer.full_history"), variant="link",
                            command=self.hub.show_history))
-
-    def undo_merge(self) -> int:
-        if self._merge_proposal is None:
-            return 0
-        return self.hub.suggestions.undo([self._merge_proposal])
 
     def copy(self, key: str, name: str) -> None:
         if self.record is None:
@@ -469,4 +415,4 @@ class Drawer(tk.Frame):
         self.app.notify("success", t("hub.drawer.copied", name=name))
 
 
-__all__ = ["Drawer", "Section", "import_line", "inbox_meta"]
+__all__ = ["Drawer", "Section", "import_line"]

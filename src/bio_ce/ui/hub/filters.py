@@ -13,7 +13,7 @@ from tkinter import ttk
 
 from bio_ce.ui.format import parse_timestamp
 from bio_ce.ui.hub.common import control_of, in_space
-from bio_ce.ui.hub.data import INBOX, MEMORIES, RETRACTED
+from bio_ce.ui.hub.data import MEMORIES, RETRACTED
 from bio_ce.ui.i18n import t
 from bio_ce.ui.theme import SPACE_S, SPACE_XS
 from bio_ce.ui.widgets import FlowFrame
@@ -21,7 +21,7 @@ from bio_ce.ui.widgets import FlowFrame
 CHOICES = {"source": ("any", "added", "imported", "ai"), "host": ("any", "codex", "claude", "claude_desktop"),
            "period": ("any", "7d", "30d", "1y"), "sensitive": ("any", "only"), "sort": ("changed", "created", "title")}
 DEFAULT = {key: values[0] for key, values in CHOICES.items()}
-FILTERED_STATES = (MEMORIES, INBOX, RETRACTED)
+FILTERED_STATES = (MEMORIES, RETRACTED)
 _DAYS = {"7d": 7, "30d": 30, "1y": 365}
 _AI_SOURCES = ("ai-auto-memory", "ai-suggested-user-approved", "ai-host-auto-memory")
 
