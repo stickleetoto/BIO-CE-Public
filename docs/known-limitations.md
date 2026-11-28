@@ -87,6 +87,10 @@
   be written (the drive with the data folder is full), it doesn't open the file for writing at all: the app says
   the disk is full, an AI tool's save gets an error, a session hook goes on recalling. Reading works throughout;
   once there is room, saving works again. Keep some free space on that drive.
+- **Cursor can get memories through BIO CE's Claude Code hooks.** Cursor runs the hooks in `~/.claude/settings.json`
+  by default (Settings → Agents → Third-Party Imports). BIO CE's hooks don't act under Grok Build or Devin, which
+  mark the hooks they run, but nothing documented tells a hook that Cursor started it. If you use Cursor and don't
+  want it to get your memories, turn that Cursor setting off, or turn BIO CE's session hooks off for Claude Code.
 - **A recall can be missed while another program holds BIO CE's files.** A session hook waits a short time and then
   gives up so the AI tool never waits on BIO CE; the Connections card counts such missed recalls for a week.
 - **Going back to v0.4.4-rc4:** v0.4.4 opens the files as they are and does not show candidates. A backup made by
@@ -107,6 +111,11 @@
   folder. If you already copied files into it, copy the whole data folder somewhere else before you start BIO CE
   again. The next release refuses to open a data file over a `-wal` it didn't write for that file.
 - The installer and the programs it installs are **not code-signed**.
+- **Other AI tools that run Claude Code's hooks can have their prompts blocked.** Grok Build (and possibly Cursor
+  or Devin, which also read `~/.claude/settings.json`) runs BIO CE's Claude Code session hooks without their
+  arguments; v0.4.4-rc4 then exits with a usage error (exit code 2), which such a tool can take as "block this
+  prompt". If you use one of them, turn BIO CE's session hooks off for Claude Code on the Connections page, or turn
+  off reading Claude Code's hooks in that tool. v0.5 exits quietly, and gives Grok Build and Devin no memories.
 - **A memory moved to another space can leave its kept inbox item behind.** When a memory made from an inbox item
   (with **To memories** or an approved suggestion) is moved to another space, the inbox item kept for its Undo stays
   in the first space's kept area. Deleting or forgetting the memory completely in its new space does not remove that

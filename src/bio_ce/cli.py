@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import sys
 
@@ -24,7 +25,88 @@ def utf8_output() -> None:
             pass
 
 
+COMMANDS = ("demo", "desktop", "seed-synthetic-mcp-demo", "mcp-stdio", "hook", "host-check", "disconnect-all")
+HOOK_EVENT_WORDS = ("session-start", "user-prompt", "stop")  # stop: the R2 §5.6 spike
+
+
+class _HookArgumentError(Exception):
+    pass
+
+
+class _HookParser(argparse.ArgumentParser):
+    def error(self, message: str):  # type: ignore[override]
+        raise _HookArgumentError(message)  # never a usage text, never exit 2
+
+
+def _hook_parser() -> argparse.ArgumentParser:
+    parser = _HookParser(prog="bio-ce hook", add_help=False, exit_on_error=False)
+    parser.add_argument("event", choices=HOOK_EVENT_WORDS)
+    parser.add_argument("--host", required=True, choices=("codex", "claude"))
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--connection", required=True)
+    parser.add_argument("--token", required=True)
+    parser.add_argument("--project")  # optional; must match the connection's scope
+    parser.add_argument("--namespace")
+    return parser
+
+
+def _option_value(words: list[str], name: str) -> str | None:
+    for index, word in enumerate(words):
+        if word == name and index + 1 < len(words):
+            return words[index + 1]
+        if word.startswith(name + "="):
+            return word.split("=", 1)[1]
+    return None
+
+
+def hook_main(words: list[str]) -> int:
+    """The hook entry point (owner 2026-11-28 item 6): no arguments, ``hook ...``, or an unknown command. An AI tool
+    runs it before every prompt and reads exit 2 as "block the prompt" (Claude Code, Cursor, Devin), so whatever goes
+    wrong it exits 0 and prints nothing; the cause goes to ``runtime/diagnostics/hook-errors.jsonl`` only. Under
+    another tool that runs Claude Code's hooks (Grok Build), nothing is recalled or saved."""
+    try:
+        from bio_ce.host_hooks import HookRequest, foreign_tool, note_hook_problem, run_hook
+    except BaseException:  # noqa: BLE001 - a broken install must not block the AI tool either
+        return 0
+    database: Path | None = None
+    try:
+        given = _option_value(words, "--db")
+        database = Path(given) if given else None
+        event = words[1] if len(words) > 1 and words[1] in HOOK_EVENT_WORDS else None
+        tool = foreign_tool(os.environ)
+        if tool is not None:
+            note_hook_problem(database, "foreign-host", tool=tool, event=event, arguments=len(words))
+            return 0
+        if not words:
+            note_hook_problem(None, "no-arguments")
+            return 0
+        if words[0] != "hook":
+            note_hook_problem(database, "unknown-command", arguments=len(words))
+            return 0
+        try:
+            args = _hook_parser().parse_args(words[1:])
+        except (_HookArgumentError, argparse.ArgumentError, SystemExit):
+            note_hook_problem(database, "arguments", event=event, arguments=len(words))
+            return 0
+        import io
+
+        request = HookRequest(args.event, args.host, Path(args.db), args.connection, args.token,
+                              args.project, args.namespace)
+        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace") if sys.stdin else None
+        stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\n")
+        try:
+            return run_hook(request, stdin, stdout)
+        finally:
+            stdout.detach()
+    except BaseException as exc:  # noqa: BLE001 - never block the AI tool
+        note_hook_problem(database, "exception", exception=type(exc).__name__)
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    words = list(sys.argv[1:] if argv is None else argv)
+    if not words or words[0] == "hook" or (words[0] not in COMMANDS and words[0] not in ("-h", "--help")):
+        return hook_main(words)
     utf8_output()
     parser = argparse.ArgumentParser(prog="bio-ce", description="BIO Community Edition tools")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -50,14 +132,8 @@ def main(argv: list[str] | None = None) -> int:
         help="connection created by the desktop app; its token is read from BIO_CE_CONNECTION_TOKEN. "
              "Without it the server is read-only.",
     )
-    hook = commands.add_parser("hook", help="host session hook: print BIO CE context for Codex or Claude Code")
-    hook.add_argument("event", choices=("session-start", "user-prompt", "stop"))  # stop: the R2 §5.6 spike
-    hook.add_argument("--host", required=True, choices=("codex", "claude"))
-    hook.add_argument("--db", required=True)
-    hook.add_argument("--connection", required=True)
-    hook.add_argument("--token", required=True)
-    hook.add_argument("--project", help="optional; must match the connection's scope")
-    hook.add_argument("--namespace", help="optional; must match the connection's scope")
+    commands.add_parser("hook", help="host session hook: print BIO CE context for Codex or Claude Code "
+                        "(handled by hook_main; listed here for --help)")
     check = commands.add_parser(
         "host-check",
         help="read-only: exit 100+mask if an AI host still starts this installation's MCP server (for the uninstaller)",
@@ -77,20 +153,6 @@ def main(argv: list[str] | None = None) -> int:
         from bio_ce.host_check import main as host_check
 
         return host_check(args.app_dir)
-    if args.command == "hook":
-        import io
-        import sys
-
-        from bio_ce.host_hooks import HookRequest, run_hook
-
-        request = HookRequest(args.event, args.host, Path(args.db), args.connection, args.token,
-                              args.project, args.namespace)
-        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace") if sys.stdin else None
-        stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\n")
-        try:
-            return run_hook(request, stdin, stdout)
-        finally:
-            stdout.detach()
     if args.command == "demo":
         return run_demo()
     if args.command == "desktop":

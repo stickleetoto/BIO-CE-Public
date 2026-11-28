@@ -94,8 +94,57 @@ class HookRequest:
     namespace: str | None = None
 
 
+# Other AI tools run Claude Code's hooks too (they read ~/.claude/settings.json). BIO CE connected Claude Code, not
+# them, so under them a hook gives nothing and saves nothing (owner 2026-11-28 item 6b). Each entry: an environment
+# variable the tool sets on every hook it runs, and the tool's name for the diagnostics record.
+FOREIGN_HOOK_MARKERS = (
+    ("GROK_HOOK_EVENT", "grok"),  # Grok Build (docs.x.ai, "Hooks": GROK_HOOK_EVENT and others)
+    ("DEVIN_PROJECT_DIR", "devin"),  # Devin CLI (docs.devin.ai, hooks: "automatically set to the project root")
+)
+HOOK_ERRORS_FILE = "hook-errors.jsonl"
+HOOK_ERRORS_LIMIT = 256 * 1024
+
+
+def foreign_tool(env: Mapping[str, str]) -> str | None:
+    """The other tool this hook runs under, or None."""
+    for variable, tool in FOREIGN_HOOK_MARKERS:
+        if env.get(variable):
+            return tool
+    return None
+
+
+def note_hook_problem(database: Path | None, reason: str, **facts: Any) -> None:
+    """One JSON line in ``<data folder>/runtime/diagnostics/hook-errors.jsonl``: why a hook did nothing (never an
+    argument's value, a prompt, or a token: only names and counts). Without a known data folder, the default one
+    if it exists. Never raises."""
+    try:
+        if database is None:
+            base = os.environ.get("LOCALAPPDATA")
+            folder = Path(base) / "BIO-CE" / "data" if base else None
+            if folder is None or not folder.is_dir():
+                return
+        else:
+            folder = Path(database).parent
+            if not folder.is_dir():
+                return
+        target = folder / "runtime" / "diagnostics" / HOOK_ERRORS_FILE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_file() and target.stat().st_size > HOOK_ERRORS_LIMIT:
+            os.replace(target, target.with_name(HOOK_ERRORS_FILE + ".1"))
+        line = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "reason": reason, "pid": os.getpid(),
+                **{key: value for key, value in facts.items() if value is not None}}
+        with open(target, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(line, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - the record never changes what the hook does
+        pass
+
+
 def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
     """Entry point for ``BIO-CE-MCP.exe hook ...``. Always exits 0."""
+    tool = foreign_tool(os.environ)
+    if tool is not None:
+        note_hook_problem(request.database, "foreign-host", tool=tool, event=request.event, host=request.host)
+        return 0
     if request.event == STOP:
         started = time.perf_counter()
         stop_payload: Mapping[str, Any] = {}
