@@ -28,14 +28,14 @@ import sys
 import threading
 import time
 
+from bio_ce.process_status import ENDED, process_alive, process_state
+
 IDLE_ENVIRONMENT_VARIABLE = "BIO_CE_MCP_IDLE_SECONDS"
 DEFAULT_IDLE_SECONDS = 0.0
 RELEASE_ENVIRONMENT_VARIABLE = "BIO_CE_MCP_RELEASE_SECONDS"
 DEFAULT_RELEASE_SECONDS = 60.0
 
 _SYNCHRONIZE = 0x00100000
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_STILL_ACTIVE = 259
 _INFINITE = 0xFFFFFFFF
 _WAIT_OBJECT_0 = 0
 
@@ -63,29 +63,7 @@ def release_seconds_from(env: Mapping[str, str]) -> float:
     return _seconds(env, RELEASE_ENVIRONMENT_VARIABLE, DEFAULT_RELEASE_SECONDS)
 
 
-def process_alive(pid: int) -> bool:
-    """True while the process with this ID is running."""
-    if pid <= 0:
-        return False
-    if sys.platform == "win32":
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            return False
-        try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return False
-            return code.value == _STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+# ``process_alive`` is ``bio_ce.process_status.process_alive`` (D-152: one check everywhere), still importable here.
 
 
 class ServerLifetime:
@@ -175,7 +153,7 @@ class ServerLifetime:
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             handle = kernel32.OpenProcess(_SYNCHRONIZE, False, pid)
             if not handle:
-                if not process_alive(pid):
+                if process_state(pid) == ENDED:
                     self._end("the process that started it has already ended")
                 return  # cannot watch (for example access denied): rely on stdin and the idle limit
             try:
@@ -187,7 +165,7 @@ class ServerLifetime:
             return
         while not self._ended.is_set():
             time.sleep(2)
-            if os.getppid() != pid or not process_alive(pid):
+            if os.getppid() != pid or process_state(pid) == ENDED:
                 self._end("the process that started it has ended")
                 return
 

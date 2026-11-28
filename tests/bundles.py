@@ -63,6 +63,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_stale_sidecars.py": None,
     # D-127 fix (owner 2026-11-22): a -wal BIO CE did not write for the file is never applied (app, MCP, hooks)
     "tests/integration/test_foreign_sidecars.py": None,
+    # D-152 (owner 2026-11-28): an ended process (its handle still held, or exit code 259), one that can't be checked,
+    # and a reused process ID are never taken for a running writer
+    "tests/integration/test_process_liveness.py": None,
     # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
     "tests/integration/test_disk_full.py": None,
     # BIO CE checkpoints itself (owner 2026-11-24): the -wal stays bounded; rc4 and other programs on the same file

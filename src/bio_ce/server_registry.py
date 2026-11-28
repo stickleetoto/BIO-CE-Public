@@ -28,7 +28,7 @@ from pathlib import Path
 import sys
 import time
 
-from bio_ce.server_lifetime import process_alive
+from bio_ce.process_status import process_alive
 
 RUNTIME_FOLDER = ("runtime", "servers")
 ENDED_FOLDER = "ended"  # inside RUNTIME_FOLDER: records of ended servers that still hold call counts

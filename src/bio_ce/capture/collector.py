@@ -45,7 +45,7 @@ from bio_ce.capture.sanitize import clean_person
 from bio_ce.capture.service import CaptureService, _stamp
 from bio_ce.control_store import MODE_PAUSED
 from bio_ce.capture.sources import BUDGET, FileState, _line_end_before, file_key, find, new_state, read_new
-from bio_ce.server_lifetime import process_alive
+from bio_ce.process_status import process_alive
 from bio_ce.spaces import folder_chain, folder_key, normalize_folder, resolve_folder
 
 SECONDS = 2.0  # §3.2: time a pass

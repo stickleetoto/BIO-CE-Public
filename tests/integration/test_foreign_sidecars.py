@@ -42,8 +42,9 @@ from bio_ce.storage import sidecars
 from bio_ce.storage.backup import BackupConflictError
 from bio_ce.storage.sidecars import LeftoverSidecarsError
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import process_cases
 
-SRC = Path(__file__).resolve().parents[2] / "src"
+SRC =Path(__file__).resolve().parents[2] / "src"
 SCOPE = MemoryScope("bio-ce-personal", "default")
 SOURCE = SourceProvenance("user-entered", "t")
 
@@ -294,6 +295,69 @@ class AppStartTests(_Fixture):
         self.assertTrue(not wal.exists() or wal.stat().st_size == 0)
         self.assertEqual(list(sidecars.sessions_folder(self.database).glob("memories.sqlite3.*.session.json")), [],
                          "no session record left after a normal close")
+
+
+class ProcessCheckGuardTests(_Fixture):
+    """D-152 (owner 2026-11-28 item 3): the guard skips its file checks only for a writer that really runs. Before the
+    fix it took a killed writer for a running one while any program still held its handle (here: the test, every time;
+    in the D-152 failures, a program not identified, for a few milliseconds), and a process it could not check (access
+    denied) too: an older copy, or another file's -wal, then opened."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.old = self.root / "older-copy.sqlite3"
+        shutil.copy2(self.database, self.old)
+        store = SQLiteMemoryStore(self.database)
+        store.add(SCOPE, title="Later", content="Written after the older copy was taken.", source=SOURCE)
+        store.close()
+
+    def killed_writer_still_held(self):
+        writer = process_cases.ended_but_held(9, KILLED_WRITER, str(SRC), str(self.database), "3")
+        self.assertEqual(writer.returncode, 9, writer.errors)
+        self.assertGreater(Path(f"{self.database}-wal").stat().st_size, 0, "the killed writer left its -wal")
+        return writer
+
+    def record_pid_as(self, pid: int) -> None:
+        """The killed writer's session record now names another process (its ID reused, or one that can't be
+        checked); its start time stays the writer's."""
+        records = list(sidecars.sessions_folder(self.database).glob("memories.sqlite3.*.session.json"))
+        self.assertEqual(len(records), 1, "only the killed writer's record is left")
+        data = json.loads(records[0].read_text(encoding="utf-8"))
+        records[0].write_text(json.dumps({**data, "pid": pid}), encoding="utf-8")
+
+    def assert_older_copy_and_another_wal_refused(self) -> None:
+        kept = self.root / "kept"
+        kept.mkdir()
+        for suffix in ("", "-wal"):
+            shutil.copy2(f"{self.database}{suffix}", kept / f"memories.sqlite3{suffix}")
+        shutil.copy2(self.old, self.database)  # an older copy, with its own modified time, over its own crash -wal
+        error = self.assert_refused_untouched(lambda: DesktopMemoryService(self.database))
+        self.assertEqual(error.reason, sidecars.FILE_CHANGED)
+        shutil.copy2(kept / "memories.sqlite3", self.database)  # the right file back
+        self.place(self.other_wal())  # another file's -wal over it
+        error = self.assert_refused_untouched(lambda: DesktopMemoryService(self.database))
+        self.assertEqual(error.reason, sidecars.NOT_WRITTEN_HERE)
+        self.place(kept / "memories.sqlite3-wal")  # its own -wal back: it opens, nothing lost
+        self.assertEqual(titles(self.database), ["After crash 0", "After crash 1", "After crash 2", "Later", "Live"])
+
+    def test_a_killed_writer_whose_handle_is_still_held_lets_no_older_copy_or_other_wal_through(self):
+        writer = self.killed_writer_still_held()  # held for the whole test: the process object stays
+        self.assertEqual(process_cases.open_error(writer.pid), 0, "it can still be opened, as in D-152")
+        self.assert_older_copy_and_another_wal_refused()
+
+    def test_a_writer_record_naming_a_process_that_cannot_be_checked_is_not_a_live_writer(self):
+        self.killed_writer()
+        other = process_cases.uncheckable()
+        self.addCleanup(process_cases.stop, other)
+        self.record_pid_as(other.pid)
+        self.assert_older_copy_and_another_wal_refused()
+
+    def test_a_writer_record_whose_process_id_another_program_now_uses_is_not_a_live_writer(self):
+        self.killed_writer()
+        other = process_cases.running()
+        self.addCleanup(process_cases.stop, other)
+        self.record_pid_as(other.pid)
+        self.assert_older_copy_and_another_wal_refused()
 
 
 class ControlFileTests(_Fixture):

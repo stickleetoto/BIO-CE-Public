@@ -43,6 +43,8 @@ import sys
 import threading
 import time
 
+from bio_ce.process_status import ENDED, RUNNING, THIS_PROCESS_STARTED, process_state
+
 NOT_WRITTEN_HERE = "not-written-here"
 FILE_CHANGED = "file-changed"
 FOLLOW_LIMIT = 8  # restarts of one -wal between two records (crashes right after a restart); a header further on is not its log
@@ -157,10 +159,6 @@ if sys.platform == "win32":
     _kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
                                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
     _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    _kernel32.OpenProcess.restype = wintypes.HANDLE
-    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    _kernel32.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
-    _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
     _INVALID = wintypes.HANDLE(-1).value
 
     def wal_in_use(database: str | Path) -> bool:
@@ -195,24 +193,6 @@ if sys.platform == "win32":
             return ctypes.get_last_error() == 33  # ERROR_LOCK_VIOLATION: a connection holds it
         finally:
             _kernel32.CloseHandle(handle)
-
-    def _started(handle) -> int:
-        times = [wintypes.FILETIME() for _ in range(4)]
-        if not _kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
-            return 0
-        return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
-
-    def _process_started(pid: int) -> int | None:
-        """When process ``pid`` started; None when it is gone."""
-        handle = _kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return 0 if ctypes.get_last_error() == 5 else None  # access denied: it runs (as someone else)
-        try:
-            return _started(handle)
-        finally:
-            _kernel32.CloseHandle(handle)
-
-    _THIS_STARTED = _started(_kernel32.GetCurrentProcess())
 else:  # BIO CE runs on Windows; elsewhere (tests on other systems) a held -wal can't be told apart
     def wal_in_use(database: str | Path) -> bool:
         return False
@@ -220,19 +200,22 @@ else:  # BIO CE runs on Windows; elsewhere (tests on other systems) a held -wal 
     def sqlite_connection_open(database: str | Path) -> bool:
         return False
 
-    def _process_started(pid: int) -> int | None:
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return None
-        return 0
+_THIS_STARTED = THIS_PROCESS_STARTED
 
-    _THIS_STARTED = 0
+
+def _process(record: dict) -> str:
+    """The recorded writer's process: RUNNING (that very process: its ID and start time), ENDED, or UNKNOWN."""
+    try:
+        pid = int(record.get("pid", -1))
+    except (TypeError, ValueError):
+        return ENDED
+    return process_state(pid, record.get("started") or None)
 
 
 def _alive(record: dict) -> bool:
-    started = _process_started(int(record.get("pid", -1)))
-    return started is not None and (started == 0 or not record.get("started") or started == record["started"])
+    """D-152 (owner 2026-11-28): only a writer that really runs skips the file checks. An ended one (its object kept
+    by a handle some program holds) and one that can't be checked (item 2, option B) do not."""
+    return _process(record) == RUNNING
 
 
 def _write_json(path: Path, data: dict, *, durable: bool = True) -> None:
@@ -562,7 +545,8 @@ class Session:
                 return
             self.path.unlink(missing_ok=True)
             for path, record in _sessions(self.folder, self.name):
-                if record.get("closed") or not _alive(record):
+                # Only a record whose writer has surely ended goes: one that can't be checked may still be writing.
+                if record.get("closed") or _process(record) == ENDED:
                     path.unlink(missing_ok=True)
         except OSError:
             pass
