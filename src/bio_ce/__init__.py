@@ -4,7 +4,7 @@
 
 """BIO Community Edition: local, auditable synthetic memory primitives."""
 
-__version__ = "0.4.5.dev11"
+__version__ = "0.5.0.dev1"
 
 
 def display_version(version: str | None = None) -> str:
