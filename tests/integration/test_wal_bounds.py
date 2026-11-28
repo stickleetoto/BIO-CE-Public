@@ -91,7 +91,14 @@ class BoundTests(_Fixture):
         for number in range(250):
             store.add(SCOPE, title=f"After {number}", content=f"{number}: {TEXT}", source=SOURCE)
             sizes.append(wal_bytes(self.database))
-        self.assertLess(max(sizes) - held, MB, "it stopped growing within a few writes of the reader letting go")
+        # D-153 (owner 2026-11-28): held back once, BIO CE tries again every CHECKPOINT_RETRY_COMMITS commits, so the
+        # -wal grows for at most that many writes after the reader lets go. Their bytes vary (300 runs: 0.82 to
+        # 1.11 MB in all for 10 writes), so a byte bound here failed now and then; the number of writes is the rule.
+        retry = sidecars.CHECKPOINT_RETRY_COMMITS
+        grew = [index for index, size in enumerate(sizes) if size > (sizes[index - 1] if index else held)]
+        self.assertTrue(grew, "it grew right after the reader let go (frames were still held)")
+        self.assertLess(grew[-1], retry, f"it stopped growing within {retry} writes of the reader letting go "
+                                         f"(it last grew at write {grew[-1] + 1})")
         self.assertEqual(sizes[-1], sizes[100], "and the -wal is reused from then on")
         store.close()
         reader.close()
