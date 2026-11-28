@@ -101,6 +101,10 @@ FOREIGN_HOOK_MARKERS = (
     ("GROK_HOOK_EVENT", "grok"),  # Grok Build (docs.x.ai, "Hooks": GROK_HOOK_EVENT and others)
     ("DEVIN_PROJECT_DIR", "devin"),  # Devin CLI (docs.devin.ai, hooks: "automatically set to the project root")
 )
+# Owner 2026-11-28 15:50 item 2: what only Claude Code gives its hooks (hooks reference: input fields; CLAUDECODE=1 in
+# the processes it starts). None of them under a hook for Claude Code is recorded, not acted on: other tools may run
+# these hooks without a marker of their own, and refusing on a missing field could silence Claude Code's recall.
+CLAUDE_MARKER_FIELDS = ("permission_mode", "effort", "scratchpad_dir", "session_title")
 HOOK_ERRORS_FILE = "hook-errors.jsonl"
 HOOK_ERRORS_LIMIT = 256 * 1024
 
@@ -166,6 +170,10 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
     payload: Mapping[str, Any] = {}
     try:
         payload = _read_payload(stdin)
+        if request.host == "claude" and not os.environ.get("CLAUDECODE") \
+                and not any(field in payload for field in CLAUDE_MARKER_FIELDS):
+            note_hook_problem(request.database, "no-claude-marker", event=request.event,
+                              fields=sorted(str(key) for key in payload)[:30])  # names only, never values
         context = build_context(request, payload)
     except Exception as exc:  # never break the host session because of BIO CE
         # D-111: a recall given up on a lock (another program held a file) is counted for the connection card.

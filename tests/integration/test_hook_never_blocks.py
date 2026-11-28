@@ -63,7 +63,7 @@ class _Fixture(unittest.TestCase):
     def run_cli(self, args: list[str], payload: object = None, *, env: dict | None = None, src: Path | None = None,
                 raw: str | None = None) -> subprocess.CompletedProcess:
         environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith("GROK_") and key != "DEVIN_PROJECT_DIR"}
+                       if not key.startswith("GROK_") and key not in ("DEVIN_PROJECT_DIR", "CLAUDECODE")}
         if src is not None:
             environment["PYTHONPATH"] = str(src)
         environment.update(env or {})
@@ -178,6 +178,34 @@ class ForeignHostTests(_Fixture):
         self.assert_quiet_pass(self.run_cli([], payload, env=DEVIN))
         self.assertEqual(self.recall_lines(), before, "no recall was counted for Devin")
         self.assertEqual({line.get("tool") for line in self.diagnostics()}, {"devin"})
+
+
+class ClaudeMarkerRecordTests(_Fixture):
+    """Owner 2026-11-28 15:50 item 2: under a hook for Claude Code with none of Claude Code's own marks (its input
+    fields permission_mode, effort, scratchpad_dir, session_title; CLAUDECODE in the environment), the hook still
+    recalls as before and only records it (to see later which tool runs it); never what the fields say."""
+
+    PROMPT = {"prompt": "Which editor do I use, helix?"}
+
+    def marker_lines(self) -> list[dict]:
+        return [line for line in self.diagnostics() if line["reason"] == "no-claude-marker"]
+
+    def test_without_claude_codes_marks_it_recalls_and_records_only_that(self):
+        done = self.run_cli(self.hook_args(), {**self.PROMPT, "cwd": str(self.root)})
+        self.assertIn("helix", json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"], "it still recalls")
+        lines = self.marker_lines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["fields"], ["cwd", "prompt"], "the field names only")
+        self.assertNotIn("helix", json.dumps(lines))
+
+    def test_with_one_of_claude_codes_marks_nothing_is_recorded(self):
+        for extra, env in (({"permission_mode": "default"}, {}), ({"effort": {"level": "high"}}, {}),
+                           ({"session_title": "t"}, {}), ({}, {"CLAUDECODE": "1"})):
+            with self.subTest(extra=extra, env=env):
+                done = self.run_cli(self.hook_args(), {**self.PROMPT, **extra}, env=env)
+                self.assertEqual(done.returncode, 0)
+                self.assertIn("helix", done.stdout)
+        self.assertEqual(self.marker_lines(), [])
 
 
 class EarlierVersionTests(_Fixture):
