@@ -208,40 +208,6 @@ class ImportUiTests(unittest.TestCase):
             dialog.destroy()
         self.assertIn("source date (2025-07-02) is cleared", texts)
 
-    def test_the_review_list_follows_an_import_and_its_undo(self):
-        """GUI check (2026-11-16): after Undo import closed its reviews, Connections still listed 3 while the
-        sidebar badge said 1; the page was never told the reviews changed. (v0.4.4: the reviews and their badge
-        are on the memory screen.)"""
-        self.service.add(title="Coffee", content="The user drinks two cups of coffee every morning before work.",
-                         source_ref="test")
-        reviews = self.app.memories.reviews
-
-        def shown() -> tuple[int, int]:
-            self.app.open_state(REVIEWS)
-            self.root.update()
-            return len(reviews.review_cards), self.app.nav["memories"].badge_count
-
-        self.assertEqual(shown(), (0, 0))
-        self.app.show_page("import")
-        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3, M9): an import makes no review; a different fact on the same
-        # topic is a memory, and one that may conflict is not imported. The list and its badge stay at zero, and the
-        # undo retracts the memory.
-        self.page.set_text("[2025-01-02] - The user drinks green tea every morning instead of coffee before work.")
-        self.page.choose_destination("general")
-        self.preview()
-        with patch.object(self.app, "confirm", return_value=True):
-            self.page.do_import()
-            self.app.tasks.wait(30)
-        self.root.update()
-        self.assertEqual(shown(), (0, 0))
-        self.assertEqual(len(self.imported(GENERAL)), 1)
-        self.app.show_page("import")
-        batch = self.control.import_batches()[0]["batch_id"]
-        with patch.object(self.app, "confirm", return_value=True):
-            self.page.undo_batch(batch)
-        self.assertEqual(shown(), (0, 0))
-        self.assertEqual(self.imported(GENERAL), [])
-
     def test_the_page_is_not_left_blank_after_an_import(self):
         """GUI check (2026-11-15): after Import the preview closes and the page gets much shorter; the view stayed
         scrolled down where the preview had been, so the page looked empty."""

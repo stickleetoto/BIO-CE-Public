@@ -435,15 +435,6 @@ class HubUiTests(unittest.TestCase):
         self.assertFalse((self.paths.user_database.parent / "backups").exists(), "no move, no backup")
         self.assertFalse(hub.drag.begin([]))  # positive control: nothing to drag lights up nothing
 
-    def test_an_inbox_card_can_be_dragged_to_another_space_inbox(self):
-        hub = self.hub
-        hub.show_state(INBOX)
-        item = self.card(self.inbox_item.memory_id, INBOX).item
-        self.assertTrue(hub.drag.begin([item]))
-        self.assertEqual(hub.drag.finish("personal"), 1)
-        self.service.use_space(PERSONAL_SPACE.curated)
-        self.assertEqual([i.title for i in self.service.inbox()], ["Weekly sync"])
-
     # Retracted memories and Forget completely -------------------------------------------------------------------
 
     def test_retracted_memories_are_found_and_can_only_be_forgotten(self):

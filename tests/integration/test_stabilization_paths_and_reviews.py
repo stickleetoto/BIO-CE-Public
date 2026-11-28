@@ -145,17 +145,6 @@ class DuplicateReviewRequestTests(unittest.TestCase):
             self.writer.request_retract(memory_id=memory.memory_id, expected_revision_id=memory.revision_id)
         self.assertEqual(self.control.pending_review_count(), 0)
 
-    def test_a_handled_proposal_can_be_proposed_again(self):
-        # Rule change, V4b (§1.1): the handled item is one an earlier version queued; proposing it again now is
-        # refused and does not reopen it.
-        review_id = self.control.enqueue_review(host="codex", connection_id=None, kind="create",
-                                                title="Standing desk", review_reason="inferred",
-                                                content="The user might prefer a standing desk in the afternoon.")
-        ReviewService(self.service._store, self.control, SCOPE).reject(review_id)
-        again = self.propose()
-        self.assertEqual(again["status"], "refused")
-        self.assertEqual(self.control.pending_review_count(), 0)
-
 
 if __name__ == "__main__":
     unittest.main()

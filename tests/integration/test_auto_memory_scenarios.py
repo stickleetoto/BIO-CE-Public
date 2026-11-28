@@ -418,20 +418,6 @@ class AutoMemoryScenarioTests(unittest.TestCase):
         with closing(sqlite3.connect(legacy_db)) as raw:
             self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 1, "memory schema is unchanged")
 
-    def test_review_queue_approval_with_user_edits(self):
-        queued = self.run_async(self._queue_inferred("Prefers short answers",
-                                                     "The user seems to prefer short answers."))
-        store = SQLiteMemoryStore(self.database)
-        try:
-            revision = ReviewService(store, self.control, SCOPE).approve(
-                queued["review_id"], content="The user prefers short answers with one example.")
-        finally:
-            store.close()
-        self.assertEqual(revision.kind, RevisionKind.ASSERTION)
-        self.assertEqual(revision.source.source_type, "ai-suggested-user-approved")
-        self.assertTrue(revision.source.metadata["edited"])
-        self.assertEqual(self.control.pending_review_count(), 0)
-
     def test_hooks_print_nothing_when_paused_or_revoked(self):
         self.control.set_mode(self.grant.connection_id, MODE_PAUSED)
         self.assertEqual(self.hook("session-start", {"cwd": str(self.root)}), "")

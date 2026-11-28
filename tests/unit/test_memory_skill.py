@@ -74,21 +74,6 @@ class SkillV2Tests(unittest.TestCase):
                 self.assertEqual(memory_skill.text_state(shipped, mode), memory_skill.OUTDATED)
                 self.assertEqual(memory_skill.installed_version(shipped), "v2 · 0.4.2-rc1")
 
-    def test_collect_mode_text(self):
-        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §9.4): collect mode is gone; both modes get the one text, and
-        # the shipped collect texts (v2-v4, unchanged) are older BIO CE text.
-        self.assertEqual(self.collect, self.curated)
-        for phrase in ("inbox", "include_inbox", "proposes discarding it", "review"):
-            with self.subTest(phrase=phrase):
-                self.assertNotIn(phrase, self.collect)
-        old = memory_skill._SKILL_V4_COLLECT.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.5-dev11")
-        for phrase in ("inbox", 'evidence` "inferred"', "include_inbox", "proposes discarding it"):
-            self.assertIn(phrase, old)
-        self.assertEqual(memory_skill.text_state(old, "collect"), memory_skill.OUTDATED)
-        self.assertEqual(memory_skill.text_state(old), memory_skill.OUTDATED)
-        self.assertEqual(memory_skill.text_state(self.collect, "collect"), memory_skill.CURRENT)
-        self.assertEqual(memory_skill.text_state(self.collect + "\nmine\n", "collect"), memory_skill.MODIFIED)
-
 
 class SkillTextTests(unittest.TestCase):
     text = memory_skill.render()
@@ -304,21 +289,6 @@ class ManagerSkillTests(unittest.TestCase):
         self.assertEqual(self.manager.status("codex").agents_block, memory_skill.CURRENT)
         self.manager.remove_memory_skill("codex", approved=True)
         self.assertEqual(agents_file.read_text(encoding="utf-8"), "# Mine\n")
-
-    def test_the_skill_follows_the_saving_mode(self):
-        # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §9.4): there are no saving modes any more; the skill is one text,
-        # so the old collect setting leaves it current. A v4 collect-mode file is an older BIO CE text (Update).
-        skill = self.manager.install_memory_skill("claude", approved=True)[0]
-        connection = self.manager.status("claude").connection_id
-        self.manager.control.set_connection_settings(connection, save_mode="collect")
-        self.assertEqual(self.manager.status("claude").skill, memory_skill.CURRENT)
-        self.assertEqual(skill.path.read_text(encoding="utf-8"), memory_skill.render(mode="collect"))
-        old = memory_skill._SKILL_V4_COLLECT.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.5-dev11")
-        skill.path.write_text(old, encoding="utf-8")
-        self.assertEqual(self.manager.status("claude").skill, memory_skill.OUTDATED)
-        self.assertEqual(self.manager.install_memory_skill("claude", approved=True)[0].state, "updated")
-        self.assertEqual(self.manager.status("claude").skill, memory_skill.CURRENT)
-        self.assertEqual(self.manager.remove_memory_skill("claude", approved=True)[0].state, "removed")
 
     def test_disconnect_removes_the_skill_only_when_asked(self):
         self.manager.install_memory_skill("claude", approved=True)

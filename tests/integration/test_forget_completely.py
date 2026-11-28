@@ -191,33 +191,6 @@ class ForgetCompletelyTests(unittest.TestCase):
         self.assertEqual(store.inventory(), before)  # a missing memory changes nothing
         self.assertEqual(store.count_retracted(inbox_scope(GENERAL)), 0)
 
-    def test_reviews_that_target_the_memory_fail_with_blank_text_and_others_stay(self):
-        memory, said, _moved, other, target, untouched = self.build()
-        self.service.forget(self.service.read(memory.memory_id), control=self.control)
-        closed = self.control.review(target)
-        self.assertEqual((closed.status, closed.title, closed.content), (REVIEW_FAILED, "", None))
-        self.assertEqual(closed.resolution, "the memory was forgotten")
-        self.assertNotIn(said, str(dict(closed.metadata)))
-        self.assertEqual(dict(closed.metadata), WHERE)  # the space stays, for the record
-        kept = self.control.review(untouched)
-        self.assertEqual((kept.status, kept.title, kept.content), (REVIEW_PENDING, "Coffee",
-                                                                   f"The user drinks coffee. {other}"))
-
-    def test_a_memory_made_from_an_approved_review_takes_that_review_text_with_it(self):
-        said = mark()
-        review_id = self.control.enqueue_review(
-            host="codex", connection_id=None, kind="create", title=f"Editor {said}",
-            content=f"The user edits in helix. {said}", review_reason="test", metadata=WHERE)
-        self.control.record(host="codex", connection_id=None, action="create", outcome="queued",
-                            title=f"Editor {said}", detail={"review_id": review_id, "reason": f"said {said}"})
-        memory = self.service.approve_review(self.control, review_id)
-        self.assertIn(said.encode(), file_bytes(control_database_for(self.database)))  # positive control
-        result = self.service.forget(memory, control=self.control)
-        self.assertEqual(result.reviews, 1)
-        approved = self.control.review(review_id)
-        self.assertEqual((approved.status, approved.title, approved.content), ("approved", "", None))
-        self.assert_gone(said)
-
     def test_a_reader_holding_a_snapshot_delays_completion_until_it_lets_go(self):
         said = mark()
         memory = self.service.add(title=f"Editor {said}", content=f"The user edits in helix. {said}",

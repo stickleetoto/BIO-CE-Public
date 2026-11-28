@@ -178,27 +178,6 @@ class UniversalClientTests(unittest.TestCase):
         self.assertFalse(any(state.enabled for state in states.values()))
         self.assertIn("Not yet verified", states["browse"].note)
 
-    def test_review_cards_are_gated_and_say_nothing_is_stored_yet(self):
-        control = ControlStore(control_database_for(self.paths.user_database))
-        try:
-            control.enqueue_review(host="codex", connection_id="conn_synthetic", kind="create", title="Prefers tea",
-                                   content="The user prefers green tea.", review_reason="inferred")
-        finally:
-            control.close()
-        # v0.4.4: reviews are a tab of the memory screen (they moved from Connections).
-        app = self.open(FakeManagedConnections(self.paths.user_database))
-        app.open_state(REVIEWS)
-        cards = app.memories.reviews.review_cards
-        self.assertIn("nothing changes before you approve", app.memories.reviews.intro_label.cget("text"))
-        self.assertIn("Codex", cards[0].status_text)  # "tool · when · space"
-        self.assertTrue(all(button.enabled for button in cards[0].buttons))
-        app.close()
-        self.service = DesktopMemoryService(self.paths.user_database)
-        app = self.open(FakeManagedConnections(self.paths.user_database), engine=self.core(),
-                        engine_selection=CORE_ACTIVE)
-        app.open_state(REVIEWS)
-        self.assertFalse(any(button.enabled for button in app.memories.reviews.review_cards[0].buttons))
-
     # Failures and disconnected states ---------------------------------------------------
 
     def test_an_unavailable_engine_shows_an_error_and_never_falls_back(self):
@@ -254,20 +233,6 @@ class UniversalClientTests(unittest.TestCase):
         self.assertTrue(app.memories.drawer.editing, "the user's text stays in the form")
         self.assertEqual(app.title_value.get(), "Will fail")
         self.assertEqual(self.service.count(), 1)
-
-    # Pending vs saved ----------------------------------------------------------------
-
-    def test_a_pending_outcome_is_not_shown_as_saved(self):
-        app = self.open(engine=PendingCommunity(self.service))
-        app.start_new_memory()
-        app.title_value.set("Needs review")
-        app.content_value.insert("1.0", "This comes back as a proposal.")
-        with patch.object(app, "notify") as notified:
-            result = app.save_memory()
-        self.assertIsNone(result)
-        self.assertEqual(notified.call_args.kwargs["title"], "Waiting for your review")
-        self.assertNotIn("saved", notified.call_args.kwargs["title"].lower())
-        self.assertEqual(self.service.count(), 1, "nothing was stored")
 
     # Restart ------------------------------------------------------------------------
 

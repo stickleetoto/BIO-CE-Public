@@ -245,18 +245,6 @@ class PersonalMoveTests(unittest.TestCase):
         self.assertIsNone(entry.title)
         self.assertNotEqual(stay.memory_id, first.memory_id)
 
-    def test_inbox_items_move_to_the_other_inbox_and_stages_never_mix(self):
-        store = SQLiteMemoryStore(self.database)
-        item = store.add(MemoryScope(GENERAL.project, "default.inbox"), title="Clinic", content="Dentist on Monday.",
-                         source=USER)
-        with self.assertRaises(ValidationError):
-            store.move(GENERAL, PERSONAL_INBOX, [item.memory_id])
-        store.close()
-        result = self.service.move_memories(self.control, [item.memory_id], PERSONAL, inbox=True)
-        self.assertEqual(result["moved"], 1)
-        self.service.use_space(PERSONAL)
-        self.assertEqual([r.memory_id for r in self.service.inbox()], [item.memory_id])
-
     def test_space_for_scope_knows_personal_and_its_inbox(self):
         self.assertEqual(space_for_scope(self.control.spaces(), PERSONAL_INBOX), PERSONAL_SPACE)
         self.assertEqual(space_for_scope(self.control.spaces(), GENERAL).space_id, "general")

@@ -31,7 +31,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_no_silent_deletes.py": None,
     # Byte search
     "tests/integration/test_forget_completely.py": None,
+    "tests/integration/test_removed_v05_forget_completely.py": None,  # V5 split: moved, deleted in V5
     "tests/integration/test_backup_pair_and_discard.py": None,
+    "tests/integration/test_removed_v05_backup_pair_and_discard.py": None,  # V5 split: moved, deleted in V5
     "tests/integration/test_kept_originals_erase.py": None,
     "tests/integration/test_kept_still_referenced.py": None,  # rc4: forget never takes another memory's kept item
     "tests/integration/test_forget_kept_ui.py": None,  # rc4: the same through the app (Ctrl+Z, a covered Undo)
@@ -58,6 +60,7 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # Work A (owner 2026-11-21): authors are added only: earlier revisions and their old source fields are never
     # rewritten, and a rollback to rc4 and back keeps every revision byte for byte
     "tests/integration/test_revision_authors.py": ("rows_stay", "never_rewritten"),
+    "tests/integration/test_removed_v05_revision_authors.py": ("rows_stay", "never_rewritten"),  # V5 split, same words
     "tests/integration/test_authors_rc4_roundtrip.py": None,
     # D-114 c (owner 2026-11-22): leftover -wal/-shm beside a live database
     "tests/integration/test_stale_sidecars.py": None,
@@ -68,6 +71,7 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_process_liveness.py": None,
     # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
     "tests/integration/test_disk_full.py": None,
+    "tests/integration/test_removed_v05_disk_full.py": None,  # V5 split: moved, deleted in V5
     # BIO CE checkpoints itself (owner 2026-11-24): the -wal stays bounded; rc4 and other programs on the same file
     "tests/integration/test_wal_bounds.py": None,
     # v0.5 V1 (owner 2026-11-24): the inbox expiry is off; nothing leaves the inbox before the migration question
