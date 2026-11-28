@@ -49,7 +49,7 @@ from bio_ce.ui.hub.quick import QuickAdd, SelectionBar, copy_items
 from bio_ce.ui.i18n import t
 from bio_ce.ui.pages import Page
 from bio_ce.ui.theme import SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXS
-from bio_ce.ui.widgets import Button, Card, EmptyState, FlowFrame, ScrollFrame, SearchBox, WrapLabel, section_label
+from bio_ce.ui.widgets import Button, Card, EmptyState, FlowFrame, ScrollFrame, SearchBox, WrapLabel, later, section_label
 
 CHECK = "check"  # the "To check" tab (hub/check.py): reviews, candidates, suggestions, and the folded inbox
 TABS = (MEMORIES, CHECK)
@@ -201,7 +201,7 @@ class HubPage(Page):
         self.suggestions = self.check.suggestions
         self.reviews = self.check.reviews
         self.keys = HubKeys(self)
-        self.bind("<Configure>", lambda _e: self.after_idle(self.relayout), add="+")
+        self.bind("<Configure>", lambda _e: later(self, self.relayout), add="+")
 
     # Shell ------------------------------------------------------------------------------------------------------
 
@@ -230,7 +230,7 @@ class HubPage(Page):
     def _schedule_search(self) -> None:
         if self._search_after is not None:
             self.after_cancel(self._search_after)
-        self._search_after = self.after(self.SEARCH_DELAY_MS, self._search_now)
+        self._search_after = later(self, self._search_now, self.SEARCH_DELAY_MS)
 
     def _search_now(self) -> str:
         if self._search_after is not None:
@@ -307,7 +307,7 @@ class HubPage(Page):
         else:
             self.result_label.configure(text="")
         self._keep_drawer(select)
-        self.after_idle(self.relayout)
+        later(self, self.relayout)
 
     def _empty_states(self, query: str) -> None:
         for state in (self.empty_all, self.no_results, self.empty_space, self.empty_inbox, self.empty_retracted):
@@ -490,7 +490,7 @@ class HubPage(Page):
     def _show_drawer(self) -> None:
         self._drawer_shown = True
         self._place_drawer(max(self.window_width(), 1))
-        self.after_idle(lambda: self._relayout_and_show(self.open_key))
+        later(self, lambda: self._relayout_and_show(self.open_key))
 
     def _relayout_and_show(self, key: str | None) -> None:
         """Lay the list out for the drawer opening or closing, then scroll the card the user opened back into view
@@ -526,7 +526,7 @@ class HubPage(Page):
         if card is not None:
             card.set_state(opened=False)
             card.focus_set()
-        self.after_idle(lambda: self._relayout_and_show(old))
+        later(self, lambda: self._relayout_and_show(old))
         return True
 
     def close_drawer_for(self, ids) -> None:

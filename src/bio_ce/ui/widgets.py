@@ -34,6 +34,38 @@ from bio_ce.ui.theme import (
 Command = Callable[[], object] | None
 
 
+def later(widget: tk.Misc, callback: Callable[[], object], ms: int | None = None) -> str:
+    """``widget.after(ms, callback)``, or ``widget.after_idle(callback)`` without ``ms``, that never outlives the widget.
+
+    tkinter deletes a widget's callback commands when the widget is destroyed, but Tcl keeps the timer. It then fails
+    with 'invalid command name "…"' in the background, and Tcl writes that to its stderr (D-114, 2026-11-25: under
+    pytest that handle had become a test database). Whatever is still pending when the widget goes is cancelled."""
+    pending: set[str] = widget.__dict__.setdefault("_later_pending", set())
+    if "_later_bound" not in widget.__dict__:
+        widget._later_bound = widget.bind("<Destroy>", lambda event: _cancel_later(widget, event), add="+")
+    ident = ""
+
+    def run() -> None:
+        pending.discard(ident)
+        callback()
+
+    ident = widget.after_idle(run) if ms is None else widget.after(ms, run)
+    pending.add(ident)
+    return ident
+
+
+def _cancel_later(widget: tk.Misc, event) -> None:
+    if event.widget is not widget:
+        return  # a window's own bindings also get the <Destroy> of everything inside it
+    pending: set[str] = widget.__dict__.get("_later_pending", set())
+    for ident in list(pending):
+        try:
+            widget.tk.call("after", "cancel", ident)
+        except tk.TclError:
+            pass
+    pending.clear()
+
+
 def pointer_inside(widget: tk.Misc) -> bool:
     try:
         x, y = widget.winfo_pointerxy()
@@ -76,7 +108,7 @@ class Tooltip:
     def _schedule(self, _event=None) -> None:
         self._cancel()
         if self.text:
-            self._after = self.widget.after(550, self._show)
+            self._after = later(self.widget, self._show, 550)
 
     def _cancel(self) -> None:
         if self._after is not None:
@@ -1065,9 +1097,31 @@ class ScrollFrame(tk.Frame):
         # its old size and sends no <Configure>: the page looked empty after an import (GUI check, 2026-11-15).
         # Unmap and Destroy events of everything inside also reach the window's bindings, so refit on those.
         self._refit_pending = False
+        self._refit_after: str | None = None
+        self._closing = False
         top = self.winfo_toplevel()
-        for sequence in ("<Unmap>", "<Destroy>"):
-            top.bind(sequence, self._inside_changed, add="+")
+        self._top_bindings = [(sequence, top.bind(sequence, self._inside_changed, add="+"))
+                              for sequence in ("<Unmap>", "<Destroy>")]
+
+    def destroy(self) -> None:
+        # Nothing of this frame may outlive it (D-114, 2026-11-25): the children go first, and their <Destroy> reaches
+        # the window's bindings, which scheduled a refit whose command died with this frame. Tcl then reported
+        # 'invalid command name "…_on_body_configure"' in the background (on stderr when there is one).
+        self._closing = True
+        if self._refit_after is not None:
+            try:
+                self.after_cancel(self._refit_after)
+            except tk.TclError:
+                pass
+            self._refit_after = None
+        try:
+            top = self.winfo_toplevel()
+            for sequence, funcid in self._top_bindings:
+                top.unbind(sequence, funcid)
+        except tk.TclError:
+            pass  # the window is going too
+        self._top_bindings = []
+        super().destroy()
 
     def scroll(self, units: int) -> None:
         first, last = self.canvas.yview()
@@ -1085,7 +1139,7 @@ class ScrollFrame(tk.Frame):
             self.canvas.yview_moveto(max(0.0, (top - self.theme.px(SPACE_L)) / height))
 
     def _inside_changed(self, event) -> None:
-        if self._refit_pending:
+        if self._refit_pending or self._closing:
             return
         try:
             if not self.winfo_exists() or not str(event.widget).startswith(str(self.body) + "."):
@@ -1093,10 +1147,11 @@ class ScrollFrame(tk.Frame):
         except tk.TclError:
             return
         self._refit_pending = True
-        self.after_idle(self._on_body_configure)
+        self._refit_after = self.after_idle(self._on_body_configure)
 
     def _on_body_configure(self, _event=None) -> None:
         self._refit_pending = False
+        self._refit_after = None
         try:
             content = self.body.winfo_reqheight()
             self.canvas.configure(scrollregion=(0, 0, self.body.winfo_reqwidth(), content))
@@ -1326,7 +1381,7 @@ class InfoBar(tk.Frame):
             self._after = None
         timeout = self.TIMEOUTS.get(kind)
         if timeout and action is None:
-            self._after = self.after(timeout, self.hide)
+            self._after = later(self, self.hide, timeout)
 
     def hide(self) -> None:
         if self._after is not None:
@@ -1364,6 +1419,7 @@ def reading_padding(theme: Theme, width: int) -> int:
 
 
 __all__ = [
+    "later",
     "AutoScrollbar",
     "Button",
     "Card",

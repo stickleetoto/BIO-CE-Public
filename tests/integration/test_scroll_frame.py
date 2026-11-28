@@ -13,8 +13,9 @@ import tkinter as tk
 import unittest
 
 from bio_ce.ui.theme import Theme
-from bio_ce.ui.widgets import ScrollFrame
+from bio_ce.ui.widgets import ScrollFrame, later
 from tests.integration.test_desktop_ui_redesign import new_root
+from tests.tk_support import catch_background_errors, run_pending_events
 
 
 class ScrollFrameShrinkTests(unittest.TestCase):
@@ -60,3 +61,102 @@ class ScrollFrameShrinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScrollFrameLeavesNothingBehindTests(unittest.TestCase):
+    """D-114 (2026-11-25): while a window closed, the <Destroy> of the frame's own children scheduled a refit that
+    outlived the frame. Tcl then reported 'invalid command name "…_on_body_configure"' in the background, and under
+    pytest wrote it through a stale stderr handle into a test database."""
+
+    def setUp(self) -> None:
+        self.errors: list[str] = []
+        self.root = new_root()
+        catch_background_errors(self.root, self.errors)
+        self.scroll = ScrollFrame(self.root, Theme(self.root))
+        self.scroll.pack(fill="both", expand=True)
+        for number in range(5):
+            tk.Label(self.scroll.body, text=f"Row {number}").pack(fill="x")
+        self.root.update()
+
+    def tearDown(self) -> None:
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass  # the test closed it
+
+    def test_closing_the_window_leaves_no_callback_behind(self):
+        self.root.destroy()
+        run_pending_events()
+        self.assertEqual(self.errors, [])
+
+    def test_removing_the_frame_from_an_open_window_leaves_no_callback_behind(self):
+        self.scroll.destroy()
+        self.root.update()
+        tk.Label(self.root, text="next page").pack()  # the window's <Unmap>/<Destroy> bindings still fire
+        self.root.update()
+        for child in list(self.root.children.values()):
+            child.destroy()
+        self.root.update()
+        run_pending_events()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(self.root.bind("<Destroy>"), "")  # the frame's window bindings went with it
+
+    def test_a_refit_still_happens_while_the_frame_is_open(self):
+        tk.Label(self.scroll.body, text="Row 5").pack(fill="x")
+        self.scroll.body.winfo_children()[0].destroy()
+        self.root.update()
+        run_pending_events()
+        self.assertEqual(self.errors, [])
+        self.assertEqual(int(self.scroll.canvas.cget("scrollregion").split()[3]), self.scroll.body.winfo_reqheight())
+
+
+class LaterTests(unittest.TestCase):
+    """``widgets.later``: a callback scheduled on a widget runs while the widget lives and never after it (D-114)."""
+
+    def setUp(self) -> None:
+        self.errors: list[str] = []
+        self.root = new_root()
+        catch_background_errors(self.root, self.errors)
+        self.ran: list[str] = []
+
+    def tearDown(self) -> None:
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def test_it_runs_while_the_widget_lives(self):
+        frame = tk.Frame(self.root)
+        later(frame, lambda: self.ran.append("idle"))
+        later(frame, lambda: self.ran.append("timer"), 1)
+        self.root.after(30)
+        self.root.update()
+        self.assertEqual(sorted(self.ran), ["idle", "timer"])
+
+    def test_nothing_is_left_when_the_widget_goes_first(self):
+        frame = tk.Frame(self.root)
+        tk.Label(frame, text="inside").pack()  # a child's <Destroy> must not cancel or fail anything
+        later(frame, lambda: self.ran.append("idle"))
+        later(frame, lambda: self.ran.append("timer"), 1)
+        frame.destroy()
+        self.root.after(30)
+        self.root.update()
+        run_pending_events()
+        self.assertEqual((self.ran, self.errors), ([], []))
+
+    def test_nothing_is_left_when_the_window_closes(self):
+        frame = tk.Frame(self.root)
+        later(frame, lambda: self.ran.append("idle"))
+        later(self.root, lambda: self.ran.append("root"))
+        self.root.destroy()
+        run_pending_events()
+        self.assertEqual((self.ran, self.errors), ([], []))
+
+    def test_the_check_sees_a_callback_left_behind(self):
+        """Positive control for the check the tests above rely on: a plain ``after_idle`` outlives its widget."""
+        frame = tk.Frame(self.root)
+        frame.after_idle(lambda: self.ran.append("idle"))
+        frame.destroy()
+        run_pending_events()
+        self.assertEqual(len(self.errors), 1, self.errors)
+        self.assertIn("invalid command name", self.errors[0])

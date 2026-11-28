@@ -24,6 +24,7 @@ from bio_ce.ui.widgets import (
     ScrollFrame,
     WrapLabel,
     caption_label,
+    later,
     section_label,
 )
 
@@ -371,7 +372,7 @@ class DashboardPage(Page):
         inbox = counts["inbox"] if counts else 0
         self.inbox_value.configure(text=t("dashboard.check_inbox", count=inbox) if inbox else "")
         self.review_detail.set_text(t("dashboard.check_open") if total else t("dashboard.nothing_waiting"))
-        self.after_idle(self._relayout)  # a longer button text may need fewer cards per row
+        later(self, self._relayout)  # a longer button text may need fewer cards per row
 
 
 __all__ = ["DashboardPage", "host_pill"]

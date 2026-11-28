@@ -50,6 +50,7 @@ from bio_ce.ui.widgets import (
     FlowFrame,
     Pill,
     fit_tree_columns,
+    later,
     ScrollFrame,
     TextArea,
     WrapLabel,
@@ -397,7 +398,7 @@ class ImportPage(Page):
         self.preview_button.set_enabled(False)
         self.cancel_button.pack(side="left", padx=(self.theme.px(SPACE_S), 0))
         self.progress.pack(side="left", padx=(self.theme.px(SPACE_M), 0))
-        self.after(150, self._poll_progress)
+        later(self, self._poll_progress, 150)
         self.app.tasks.submit(work, self._preview_done, self._preview_failed)
 
     def _planner_spaces(self) -> tuple:
@@ -408,7 +409,7 @@ class ImportPage(Page):
             return
         done, total = self._progress
         self.progress.configure(maximum=max(total, 1), value=done)
-        self.after(150, self._poll_progress)
+        later(self, self._poll_progress, 150)
 
     def cancel_preview(self) -> None:
         self._cancel.set()
