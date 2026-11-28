@@ -639,6 +639,26 @@ STRINGS: dict[str, object] = {
     "migration.clear_point_restore": "A deleted memory can be brought back from the Memories page.",
     "migration.done": "Done: {made} became memories, {skipped} could not be applied (they are in the file). "
                       "File: {file}",
+    # v0.5 (design §5): the migration's undo, on Settings
+    "settings.migration.title": "Items from earlier versions",
+    "settings.migration.description": "The one-time step that turned what waited outside your memories into "
+                                      "memories, and its undo.",
+    "settings.migration.none": "Nothing was moved: no items were left from earlier versions, or you chose Later.",
+    "settings.migration.state": "Done {when}: {made} became memories. File: {file}",
+    "settings.migration.state_clear": "Done {when}: everything was cleared. File: {file}",
+    "settings.migration.clear_note": "The inbox items became deleted memories; you can bring them back from the "
+                                     "Memories page.",
+    "settings.migration.undone": "Undone {when}.",
+    "settings.migration.undo": "Undo the migration…",
+    "settings.migration.confirm_title": "Undo the migration?",
+    "settings.migration.confirm_message": "The memories the migration made go back to how they were before it.",
+    "settings.migration.point_retract": "A memory it made is deleted; you can bring it back from the Memories page.",
+    "settings.migration.point_update": "A memory it changed gets the version before back.",
+    "settings.migration.point_changed": "A memory that changed after the migration is left as it is and counted.",
+    "settings.migration.point_file": "The file with every item stays where it is.",
+    "settings.migration.done": "Undone: {undone} memories went back, {skipped} changed since and were left as they "
+                               "are.",
+    "settings.migration.failed": "The migration could not be undone. Nothing was changed.",
     "bulk.intro": "Memories {name} changed in the period go back to the version right before its first change in "
                   "that period. Memories {name} made in the period are retracted (they can be brought back). A "
                   "memory someone else changed afterwards is left as it is and listed. Every change is a new version, "

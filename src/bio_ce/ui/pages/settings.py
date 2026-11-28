@@ -125,6 +125,7 @@ class SettingsPage(Page):
             fill="x", pady=(theme.px(SPACE_XS), 0))
 
         self._build_spaces_card(body)
+        self._build_migration_card(body)
         self._build_inbox_card(body)
         self._build_measure_card(body)
 
@@ -643,6 +644,70 @@ class SettingsPage(Page):
         self.app.root.clipboard_append(text)
         self.app.notify("success", t("settings.measure.copied"), title=t("settings.measure.title"))
         return text
+    # The one-time migration and its undo (v0.5, BIO_CE_V05_MODEL.md §5) -----------------------------------------
+
+    def _build_migration_card(self, body: tk.Misc) -> None:
+        """What the migration did, and "Undo the migration…" (design §5: the service could undo it, but no screen
+        offered it — owner check 2026-11-28). The undo is offered after "To memories"; after "Clear all" nothing
+        became a memory, so the card says where the deleted ones can be brought back instead."""
+        theme, c = self.theme, self.colors
+        card = self._card(body, t("settings.migration.title"), t("settings.migration.description"))
+        self.migration_state_label = WrapLabel(card, "", font=theme.font("body"), foreground=c.text)
+        self.migration_state_label.pack(fill="x", pady=(theme.px(SPACE_S), 0))
+        self.migration_undo_button = Button(card, theme, t("settings.migration.undo"), variant="secondary",
+                                            command=self.undo_migration)
+        self.render_migration()
+
+    def migration_state(self) -> dict | None:
+        control = self.spaces_control()
+        try:
+            return control.migration_state() if control is not None else None
+        except Exception:  # noqa: BLE001 - an older control file: nothing to show
+            return None
+
+    def render_migration(self) -> None:
+        from bio_ce.ui.format import format_timestamp
+
+        state = self.migration_state()
+        self.migration_undo_button.pack_forget()
+        if not state:
+            self.migration_state_label.configure(text=t("settings.migration.none"))
+            return
+        when, file = format_timestamp(state.get("at")), state.get("export") or ""
+        if state.get("undone_at"):
+            text = t("settings.migration.undone", when=format_timestamp(state["undone_at"]))
+        elif state.get("choice") == "clear_all":
+            text = t("settings.migration.state_clear", when=when, file=file) + " " + t("settings.migration.clear_note")
+        else:
+            control = self.spaces_control()
+            made = len(control.migration_items(state["batch_id"])) if control is not None else 0
+            text = t("settings.migration.state", when=when, made=made, file=file)
+            if made:
+                self.migration_undo_button.pack(anchor="w", pady=(self.theme.px(SPACE_S), 0))
+        self.migration_state_label.configure(text=text)
+
+    def undo_migration(self) -> dict | None:
+        state, control = self.migration_state(), self.spaces_control()
+        if not state or state.get("undone_at") or control is None or not self.app.require_action("retract"):
+            return None
+        if not self.app.confirm(title=t("settings.migration.confirm_title"),
+                                message=t("settings.migration.confirm_message"),
+                                points=(t("settings.migration.point_retract"), t("settings.migration.point_update"),
+                                        t("settings.migration.point_changed"), t("settings.migration.point_file")),
+                                confirm_text=t("settings.migration.undo").rstrip("…")):
+            return None
+        try:
+            result = self.app.service.undo_migration(control, state["batch_id"])
+        except Exception:  # noqa: BLE001 - said, not raised
+            self.app.notify("error", t("settings.migration.failed"), title=t("settings.migration.title"))
+            self.render_migration()
+            return None
+        self.app.data_changed()
+        self.render_migration()
+        self.app.notify("success", t("settings.migration.done", undone=len(result["undone"]),
+                                     skipped=len(result["skipped"])), title=t("settings.migration.title"))
+        return result
+
     def _card(self, body: tk.Misc, title: str, description: str | None) -> tk.Frame:
         theme, c = self.theme, self.colors
         card = Card(body, theme, padding=SPACE_L)
@@ -675,6 +740,7 @@ class SettingsPage(Page):
             count = None
         self.render_engines()
         self.render_spaces()
+        self.render_migration()
         self.render_inbox_settings()
         self.render_auto_backup_keep()
         size = database_size(self.app.paths.user_database)

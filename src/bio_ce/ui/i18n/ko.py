@@ -593,6 +593,23 @@ STRINGS: dict[str, object] = {
     "migration.clear_message": "수집함 항목은 삭제된 기억이 되고, 기다리던 항목은 모두 닫힙니다.",
     "migration.clear_point_restore": "삭제된 기억은 기억 화면에서 되살릴 수 있습니다.",
     "migration.done": "완료: {made}개가 기억이 되었고 {skipped}개는 적용하지 못했습니다(파일에 있음). 파일: {file}",
+    # v0.5 (설계 §5): 이관 되돌리기, 설정 화면
+    "settings.migration.title": "이전 버전에서 남은 항목",
+    "settings.migration.description": "기억 밖에서 기다리던 것을 기억으로 옮긴 한 번의 작업과 그 되돌리기입니다.",
+    "settings.migration.none": "옮긴 것이 없습니다. 이전 버전에서 남은 항목이 없었거나 '나중에'를 골랐습니다.",
+    "settings.migration.state": "{when}에 완료: {made}개가 기억이 되었습니다. 파일: {file}",
+    "settings.migration.state_clear": "{when}에 완료: 모두 치웠습니다. 파일: {file}",
+    "settings.migration.clear_note": "수집함 항목은 지운 기억이 되었습니다. 기억 화면에서 되살릴 수 있습니다.",
+    "settings.migration.undone": "{when}에 되돌렸습니다.",
+    "settings.migration.undo": "이관 되돌리기…",
+    "settings.migration.confirm_title": "이관을 되돌릴까요?",
+    "settings.migration.confirm_message": "이관으로 만들어진 기억을 이관 전으로 되돌립니다.",
+    "settings.migration.point_retract": "이관이 만든 기억은 지웁니다. 기억 화면에서 되살릴 수 있습니다.",
+    "settings.migration.point_update": "이관이 바꾼 기억은 바로 앞 버전으로 돌아갑니다.",
+    "settings.migration.point_changed": "이관 뒤에 바뀐 기억은 그대로 두고 개수만 알려 드립니다.",
+    "settings.migration.point_file": "모든 항목을 담은 파일은 그대로 남습니다.",
+    "settings.migration.done": "되돌렸습니다: 기억 {undone}개가 돌아갔고, 그 뒤 바뀐 기억 {skipped}개는 그대로 두었습니다.",
+    "settings.migration.failed": "이관을 되돌리지 못했습니다. 바뀐 것은 없습니다.",
     "bulk.intro": "고른 기간에 {name}이(가) 바꾼 기억을, 그 기간 첫 변경 바로 앞의 버전으로 되돌립니다. 그 기간에 "
                   "{name}이(가) 만든 기억은 철회합니다(되살릴 수 있습니다). 그 뒤 다른 쪽이 바꾼 기억은 건드리지 않고 "
                   "목록에 보여 줍니다. 모든 변경은 새 버전으로 남고, 묶음 전체를 다시 되돌릴 수 있습니다.",
