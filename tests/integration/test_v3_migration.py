@@ -106,6 +106,25 @@ class InventoryTests(_Fixture):
 
 
 class ToMemoriesTests(_Fixture):
+    def test_an_old_item_without_an_author_becomes_a_memory_read_as_unknown_and_its_rows_stay(self):
+        # v0.5 V5: the guarantee of the removed InboxMoveTests (test_revision_authors) for the one move left, the
+        # migration's "To memories": an item written before authors were recorded is never given one, and its
+        # revision rows are not rewritten.
+        plain = SourceProvenance("ai-auto-memory", "codex:old", {"host": "codex"})  # v0.4.4: no author
+        item = self.service._store.add(INBOX, title="Coffee", content="The user drinks coffee black.", source=plain)
+
+        def rows() -> list[tuple]:
+            with closing(sqlite3.connect(self.database)) as raw:
+                return raw.execute("SELECT revision_id, revision_number, title, content, source_type, source_ref, "
+                                   "source_metadata_json FROM revisions WHERE memory_id = ? ORDER BY revision_number",
+                                   (item.memory_id,)).fetchall()
+
+        before = rows()
+        migration.to_memories(self.service, self.control, self.export_folder)
+        moved = self.service._store.read(GENERAL, item.memory_id)
+        self.assertEqual(author_of(moved)["kind"], "unknown")
+        self.assertEqual(rows(), before, "the item's revisions are as they were")
+
     def test_everything_is_exported_and_backed_up_first(self):
         outcome = migration.to_memories(self.service, self.control, self.export_folder)
         kinds = sorted(item["kind"] for item in self.exported(outcome))
