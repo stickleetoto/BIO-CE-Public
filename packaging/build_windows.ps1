@@ -22,7 +22,10 @@ param(
     # Inno Setup 6 command-line compiler (ISCC.exe); located automatically when omitted.
     [string]$InnoCompiler,
     # Reuse existing PyInstaller output in BuildRoot and only repackage.
-    [switch]$PackageOnly
+    [switch]$PackageOnly,
+    # The official SQLite zip named in packaging\sqlite-dll.lock.json, already downloaded; downloaded from sqlite.org
+    # when omitted. Either way it is checked against the lock before use.
+    [string]$SqliteZip
 )
 
 $ErrorActionPreference = 'Stop'
@@ -133,6 +136,27 @@ $mcpApp = Join-Path $mcpDist 'BIO-CE-MCP'
 if (-not (Test-Path -LiteralPath (Join-Path $guiApp 'BIO-CE.exe')) -or -not (Test-Path -LiteralPath (Join-Path $mcpApp 'BIO-CE-MCP.exe'))) {
     throw 'The expected GUI/MCP onedir outputs are missing; build them before packaging.'
 }
+# Owner 2026-11-29: both executables carry the official sqlite.org sqlite3.dll pinned in packaging\sqlite-dll.lock.json
+# (3.51.3 or later: the WAL-reset fix) instead of the one CPython 3.12.10 ships (3.49.1). _sqlite3.pyd binds to it by
+# name; verify_release checks the version, the compile options and that both copies are the locked file.
+$sqliteLock = Get-Content -Raw -LiteralPath (Join-Path $repo 'packaging\sqlite-dll.lock.json') | ConvertFrom-Json
+$sqliteFolder = Join-Path $BuildRoot 'sqlite-dll'
+if (Test-Path -LiteralPath $sqliteFolder) { Remove-Item -LiteralPath $sqliteFolder -Recurse -Force }
+$fetchArgs = @('--output', $sqliteFolder)
+if ($SqliteZip) { $fetchArgs += @('--zip', (Resolve-Path -LiteralPath $SqliteZip).Path) }
+& $Python -I (Join-Path $repo 'packaging\fetch_sqlite_dll.py') @fetchArgs
+if ($LASTEXITCODE -ne 0) { throw 'The pinned SQLite DLL could not be fetched or did not match its lock.' }
+$sqliteDll = Join-Path $sqliteFolder 'sqlite3.dll'
+foreach ($app in @($guiApp, $mcpApp)) {
+    $bundled = @(Get-ChildItem -LiteralPath $app -Recurse -File -Filter 'sqlite3.dll')
+    if ($bundled.Count -ne 1) { throw "Expected one sqlite3.dll in $app; found $($bundled.Count)." }
+    Copy-Item -LiteralPath $sqliteDll -Destination $bundled[0].FullName -Force
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bundled[0].FullName).Hash.ToLowerInvariant() -ne $sqliteLock.dll_sha256) {
+        throw "sqlite3.dll in $app is not the locked file after the copy."
+    }
+}
+Write-Output "SQLite: $($sqliteLock.version) in both executables ($($sqliteLock.dll_sha256))"
+
 $leakedCrt = Get-ChildItem -LiteralPath $guiApp, $mcpApp -Recurse -File |
     Where-Object { $_.Name -like 'api-ms-win-*.dll' -or $_.Name -ieq 'ucrtbase.dll' }
 if ($leakedCrt) {

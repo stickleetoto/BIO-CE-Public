@@ -13,6 +13,9 @@ Checks (each reported as PASS, FAIL, or NOT RUN in the JSON report):
   identifier whose SHA-256 is on the private hash list (private names are passed only as hashes, so
   this public script never contains them). The list is required: it is checked first (header, line
   count, format) and must find its canary in tests/fixtures/boundary_canary.txt, else the run fails;
+* SQLite (owner 2026-11-29): both executables carry the same sqlite3.dll, the file pinned in
+  packaging/sqlite-dll.lock.json, at 3.51.3 or later (the WAL-reset fix), not a withdrawn version (3.52.0), with
+  the compile options BIO CE needs (FTS5, THREADSAFE=1, ...). CPython 3.12.10's own DLL (3.49.1) fails;
 * licenses: every runtime distribution pinned in requirements-mcp.lock.txt has a notice section,
   plus the CPython, Tcl/Tk, PyInstaller bootloader, and Inno Setup notices; LICENSE, NOTICE, and
   THIRD_PARTY_NOTICES are beside the app; the report names any weak-copyleft module found in the executables.
@@ -170,6 +173,72 @@ def code_strings(code) -> list[str]:
     return values
 
 
+def version_tuple(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+_SQLITE_FACTS = r"""
+import ctypes, json, sys
+dll = ctypes.CDLL(sys.argv[1])
+dll.sqlite3_libversion.restype = ctypes.c_char_p
+dll.sqlite3_sourceid.restype = ctypes.c_char_p
+dll.sqlite3_compileoption_get.restype = ctypes.c_char_p
+options, index = [], 0
+while True:
+    value = dll.sqlite3_compileoption_get(index)
+    if value is None:
+        break
+    options.append(value.decode())
+    index += 1
+print(json.dumps({"version": dll.sqlite3_libversion().decode(), "source_id": dll.sqlite3_sourceid().decode(),
+                  "threadsafe": dll.sqlite3_threadsafe(), "compile_options": options}))
+"""
+
+
+def sqlite_dll_facts(dll: Path) -> dict:
+    """Version, source id, thread safety and compile options of one sqlite3.dll, read in a separate process so the
+    DLL this interpreter already loaded is never mixed in."""
+    done = subprocess.run([sys.executable, "-I", "-c", _SQLITE_FACTS, str(dll)], capture_output=True, text=True,
+                          timeout=60)
+    if done.returncode != 0:
+        return {"error": (done.stderr or done.stdout).strip()[-300:]}
+    return json.loads(done.stdout)
+
+
+def sqlite_check(payload: Path, lock: dict) -> tuple[bool, dict]:
+    """Both executables carry the locked sqlite3.dll, new enough, not withdrawn, with the required options."""
+    found = sorted(payload.rglob("sqlite3.dll"))
+    detail: dict = {"files": [p.relative_to(payload).as_posix() for p in found], "problems": []}
+    problems = detail["problems"]
+    in_mcp = [p for p in found if p.relative_to(payload).parts[0] == "MCP"]  # MCP\ holds BIO-CE-MCP.exe's files
+    for exe, own in (("BIO-CE.exe", [p for p in found if p not in in_mcp]), ("BIO-CE-MCP.exe", in_mcp)):
+        if len(own) != 1:
+            problems.append(f"{exe}: {len(own)} sqlite3.dll files")
+    hashes = {sha256(p) for p in found}
+    detail["sha256"] = sorted(hashes)
+    if len(hashes) != 1:
+        problems.append("the two executables carry different sqlite3.dll files")
+    if hashes and hashes != {lock["dll_sha256"]}:
+        problems.append("sqlite3.dll is not the file pinned in packaging/sqlite-dll.lock.json")
+    if found:
+        facts = sqlite_dll_facts(found[0])
+        detail.update({k: facts.get(k) for k in ("version", "source_id", "threadsafe")})
+        if "error" in facts:
+            problems.append(f"could not read the DLL: {facts['error']}")
+        else:
+            version = facts["version"]
+            if version_tuple(version) < version_tuple(lock["minimum_version"]):
+                problems.append(f"SQLite {version} is older than {lock['minimum_version']} (WAL-reset bug)")
+            if version in lock.get("withdrawn_versions", ()):
+                problems.append(f"SQLite {version} was withdrawn by sqlite.org")
+            missing = [o for o in lock["required_compile_options"] if o not in facts["compile_options"]]
+            if missing:
+                problems.append(f"missing compile options: {', '.join(missing)}")
+            if facts["threadsafe"] == 0:
+                problems.append("built without thread safety")
+    return bool(found) and not problems, detail
+
+
 def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
     checks: dict[str, dict] = {}
 
@@ -200,6 +269,10 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
     crt = [p.name for p in payload.rglob("*.dll") if p.name.lower().startswith("api-ms-win-") or
            p.name.lower() == "ucrtbase.dll"]
     check("no bundled Universal CRT", not crt, found=crt)
+
+    lock = json.loads((repo / "packaging" / "sqlite-dll.lock.json").read_text(encoding="utf-8"))
+    ok, detail = sqlite_check(payload, lock)
+    check(f"SQLite {lock['minimum_version']} or later in both executables", ok, **detail)
 
     patterns = {name: re.compile(value) for name, value in {**CREDENTIALS, **identity_patterns(repo)}.items()}
     leaks: dict[str, list[str]] = {}

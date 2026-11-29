@@ -181,6 +181,8 @@ def collect(lock_path: Path, output: Path, *, version: str, installer_license: P
                 "Covers, among others, OpenSSL (libcrypto-3-x64.dll, libssl-3-x64.dll), expat (pyexpat),",
                 "libffi, zlib, and libmpdec (_decimal) as built into the Windows runtime.",
                 "SQLite (sqlite3.dll) and liblzma (_lzma) are in the public domain and need no notice.",
+                "The sqlite3.dll beside the app is not CPython's: it is the official build from sqlite.org named in",
+                "packaging/sqlite-dll.lock.json (3.51.3 or later, for the WAL-reset fix), also public domain.",
                 "",
                 text[start:].strip(),
                 "",

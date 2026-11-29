@@ -67,7 +67,7 @@ licenses are represented only by the packages' own license files.
 |---|---|---|
 | CPython | 3.12.10 | PSF-2.0, plus the Windows-build conditions in its `LICENSE.txt` |
 | OpenSSL (in CPython) | 3.0.16 | Apache-2.0 |
-| SQLite (in CPython) | 3.49.1 | Public domain |
+| SQLite (`sqlite3.dll`, the official build from sqlite.org, in place of CPython's 3.49.1 since 2026-11-29; pinned in `packaging/sqlite-dll.lock.json`) | 3.54.1 | Public domain |
 | zlib (in CPython) | 1.3.1 | Zlib |
 | expat (in CPython) | 2.7.1 | MIT |
 | libmpdec (in CPython) | 2.5.1 | BSD-2-Clause |
@@ -78,6 +78,73 @@ licenses are represented only by the packages' own license files.
 | Inno Setup | 6.7.3 | Inno Setup License (permissive) |
 
 The library versions inside CPython were read from the developer PC's CPython 3.12.10, the version the build uses.
+SQLite is the exception: both executables carry the official sqlite.org `sqlite3.dll` named above (its SHA3-256 checked
+against the value sqlite.org publishes), and the release check fails on any other file or on a version before 3.51.3.
+
+## For the v0.5 webview screens (chosen 2026-11-29, not in the executables yet)
+
+The owner chose pywebview 6.2.1 for the v0.5 screens. These components come in with them; they are listed now so the
+notices are ready before the screens ship. Versions are pinned with hashes in the measurement lock file (outside this
+repository) and move into a lock file here with the screens.
+
+| Component | Version | License | Note |
+|---|---|---|---|
+| pywebview | 6.2.1 | BSD-3-Clause | Copyright (c) 2014-2017, Roman Sirokov |
+| pythonnet | 3.2.1 | MIT | |
+| clr_loader | 0.3.1 | MIT | |
+| bottle | 0.13.4 | MIT | pywebview needs it installed; BIO CE loads its screens as files, without a server |
+| proxy_tools | 0.1.0 | MIT (package), code adapted from Werkzeug (BSD-3-Clause) | Ships no license file; both texts are below |
+| typing_extensions | 4.16.0 | PSF-2.0 | Already bundled (table above) |
+| Microsoft WebView2 SDK (`Microsoft.Web.WebView2.Core.dll`, `…WinForms.dll`, `WebView2Loader.dll`, inside pywebview) | as shipped in pywebview 6.2.1 | Microsoft's BSD-style license for the WebView2 SDK | The WebView2 runtime itself is part of Windows and is not shipped |
+| domJSON (`dom_json.js`, inside pywebview) | 0.1.2 | MIT | Copyright (c) 2013 Alex Zaslavsky |
+| polyfill.js (inside pywebview) | — | MIT (its parts name their authors) | |
+
+**proxy_tools 0.1.0** — the package declares MIT and names Jonathan Tushman as author; its only module says it was
+"extracted from Werkzeug", (c) 2013 Armin Ronacher, license BSD. The source archive has no LICENSE file, so these are
+the standard texts with the copyright lines the package itself gives:
+
+```
+MIT License
+
+Copyright (c) 2014 Jonathan Tushman
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+```
+Werkzeug (the code proxy_tools was adapted from)
+
+Copyright (c) 2013 by Armin Ronacher and contributors.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+   products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## Build tools, not shipped
 

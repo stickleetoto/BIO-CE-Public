@@ -1,0 +1,14 @@
+{
+  "comment": "The sqlite3.dll both executables carry, in place of the one in CPython 3.12.10 (SQLite 3.49.1 has the WAL-reset bug, sqlite.org/wal.html section 11; fixed in 3.51.3). Official build from sqlite.org; zip_sha3_256 is the value sqlite.org publishes on download.html. Owner approval 2026-11-29. Changing this file is a new SQLite version: compare PRAGMA compile_options first.",
+  "version": "3.54.1",
+  "released": "2026-10-16",
+  "url": "https://sqlite.org/2026/sqlite-dll-win-x64-3540100.zip",
+  "zip_bytes": 1450919,
+  "zip_sha3_256": "c2d09c8babb9399277055c057c97a53f1ffd7c5f11d0c1f2118ffdfa39f2daa4",
+  "zip_sha256": "f436f53ad8f965af43f3817b42c99c0689e6787f6b7ace208fe38dab7ffc4971",
+  "dll_bytes": 3519488,
+  "dll_sha256": "4b59d3cded9dc1608544160f3b4b10ac974c6ac0d6ffc23064e5f4c8dbd05aea",
+  "minimum_version": "3.51.3",
+  "withdrawn_versions": ["3.52.0"],
+  "required_compile_options": ["ENABLE_FTS5", "ENABLE_FTS3", "ENABLE_MATH_FUNCTIONS", "THREADSAFE=1"]
+}
