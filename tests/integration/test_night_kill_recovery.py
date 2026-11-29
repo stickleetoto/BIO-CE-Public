@@ -38,7 +38,7 @@ import time
 import unittest
 
 from bio_ce.control_store import ControlStore, control_database_for
-from bio_ce.core.models import MemoryNotFoundError, MemoryScope, SourceProvenance
+from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.importer import ImportPlanner, parse_text
 from bio_ce.inbox import inbox_scope

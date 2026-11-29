@@ -46,7 +46,8 @@ class ExportUiTests(unittest.TestCase):
         self.temp.cleanup()
 
     def choose(self, **values):
-        options = {"space_ids": ("general",), "include_inbox": False, "sources": frozenset(SOURCE_KINDS),
+        # Rule change, v0.5 V5 (§9.1): the dialog has no inbox tick any more (was "include_inbox": False).
+        options = {"space_ids": ("general",), "sources": frozenset(SOURCE_KINDS),
                    "date_from": None, "date_to": None, "include_claimed": False, **values}
         return patch.object(self.app, "ask_export", return_value=options)
 

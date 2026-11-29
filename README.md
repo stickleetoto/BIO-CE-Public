@@ -22,8 +22,9 @@ Release gates (source publication and installer pre-release are approved separat
 
 > **Release candidate (v0.3.0-rc1, branch `feat/autonomous-memory-v0.3`, not published): Auto memory.** A connected
 > host can save, update, and recall lasting memories on its own, per host and only after you turn it on. BIO CE's
-> server refuses secrets and document-sourced content, sends uncertain changes and every retraction to your review,
-> and lets you pause or revoke a host at any time. **Claude Code: available** (verified with a real model).
+> server refuses secrets and document-sourced content, refuses anything you didn't state or confirm (v0.5: nothing
+> waits for review; a retraction happens at once and you can bring it back), and lets you pause or revoke a host at
+> any time. **Claude Code: available** (verified with a real model).
 > **Codex CLI:** Codex's code-mode models are not shown MCP tools unless BIO CE sets Codex's code-mode option ([Codex support](docs/codex-support.md)).
 > See [Auto Memory](docs/auto-memory.md) and the [v0.3.0-rc1 report](docs/release-v0.3-rc1-report.md).
 
@@ -34,8 +35,9 @@ Release gates (source publication and installer pre-release are approved separat
 - Offers backup and validated restore in the desktop Settings page.
 - Optionally registers a stdio MCP server with Codex CLI or Claude Code after per-host confirmation.
 - Gives connected hosts search, read, and history. With **Auto memory** turned on for a host, it can also create and
-  update memories; BIO CE refuses secrets and document-sourced content, sends uncertain changes and every
-  retraction to your review queue, and lets you pause or revoke a host at any time.
+  update memories; BIO CE refuses secrets, document-sourced content and anything you didn't state or confirm
+  (telling the host what to do next), lets the host retract a memory you can bring back, and lets you pause or
+  revoke a host at any time.
 - Runs locally and CPU-first. BIO CE itself does not record conversations, call a model, upload memory, or start a
   network listener. Memories a host reads or writes become part of that host's conversation.
 
@@ -50,7 +52,7 @@ flowchart LR
     Store --> DB[(Local SQLite + FTS5)]
     Host[Codex CLI or Claude Code] <-->|stdio; per-connection token| MCP[BIO-CE-MCP.exe]
     MCP -->|reads; policy-checked writes only in Auto memory| DB
-    MCP --> Control[(control.sqlite3: grants, review queue, AI activity)]
+    MCP --> Control[(control.sqlite3: grants, spaces, AI activity)]
     UI --> Control
     Demo[Synthetic fixture CLI] --> DemoDB[(Separate demo SQLite file)]
 ```
@@ -169,7 +171,7 @@ The existing 1k/10k FTS5 CPU measurements are synthetic, local, in-process measu
 
 ## Security boundaries and known limitations
 
-- Desktop writes require an explicit Save action. AI writes happen only for a host you switched to Auto memory, pass BIO CE's memory policy, and are recorded in the AI activity log; retractions always wait for you. Finding memory candidates in conversation files is an optional feature, off unless you turn it on for a tool (see [Conversation capture](docs/conversation-capture.md)); no sharing, telemetry, network upload, or model API call is implemented.
+- Desktop writes require an explicit Save action. AI writes happen only for a host you switched to Auto memory, pass BIO CE's memory policy, and are recorded in the AI activity log; a retraction happens at once, can be brought back, and a connection that retracts 3 within 10 minutes is stopped until you release it. BIO CE does not read conversation files (v0.5 removed v0.4.5's optional conversation capture); no sharing, telemetry, network upload, or model API call is implemented.
 - MCP is stdio-only. Each host connection has its own token and mode (Read only by default, Auto memory, Paused); the grant is re-checked on every call. Host configuration changes require a separate user confirmation.
 - Scope strings are never used as authentication; a connection is bound to one scope when it is created. Tokens sit in the host's user configuration in plain text and do not protect against other programs running as the same Windows user.
 - Reads use a final SQLite freshness check. A change committed before that check causes fail-closed behavior; a later commit is ordered after that read. Strict instantaneous revocation is not promised.

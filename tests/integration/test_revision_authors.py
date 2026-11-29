@@ -18,7 +18,6 @@ The path it took, where it came from, and who moved or approved it are recorded 
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 import tempfile

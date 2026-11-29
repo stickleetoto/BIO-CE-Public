@@ -110,8 +110,8 @@ class NoSilentDeletesTests(unittest.TestCase):
         preview = planner.preview(parse_text("[2025-02-01] - The user speaks Korean.\n[unknown] - The user is "
                                              "left-handed."), source="chatgpt", destination="general")
         batch = check("import", lambda: self.service.import_service(self.control, self.spaces).commit(preview))
-        check("export", lambda: self.service.export_text(self.spaces, ExportOptions(space_ids=("general",),
-                                                                                    include_inbox=True),
+        # Rule change, v0.5 V5 (§9.1): the export has no inbox option any more (was include_inbox=True).
+        check("export", lambda: self.service.export_text(self.spaces, ExportOptions(space_ids=("general",)),
                                                          personal_allowed=True))
         backup = check("create a backup", lambda: self.service.create_backup(self.root / "manual.sqlite3"))
         check("add a memory", lambda: self.service.add(title="After backup", content="Added after the backup.",

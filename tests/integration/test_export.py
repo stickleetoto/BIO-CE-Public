@@ -84,8 +84,11 @@ class ExportTests(unittest.TestCase):
                        recorded_at="2025-05-01T00:00:00Z")
         self.store.add(self.alpha.curated, title="Alpha", content="Alpha builds nightly.", source=USER,
                        recorded_at="2025-06-01T00:00:00Z")
+        # Rule change, v0.5 V5 (BIO_CE_V05_MODEL.md §9.1): the inbox option is gone, so an inbox item an older
+        # version left never leaves through this export (the migration exports it, §5).
         self.assertEqual(len(self.export("general")), 3)
-        self.assertEqual(len(self.export("general", include_inbox=True)), 4)
+        with self.assertRaises(TypeError):
+            self.export("general", include_inbox=True)
         self.assertEqual(len(self.export("general", self.alpha.space_id)), 4)
         self.assertEqual(self.export("general", sources=frozenset({"chatgpt"})), ["[2025-04-02] - Tea: Likes tea."])
         self.assertEqual(self.export("general", sources=frozenset({"ai_host"})),
@@ -111,11 +114,13 @@ class ExportTests(unittest.TestCase):
         discard_inbox_items(self.store, self.control, GENERAL_INBOX, [dropped.memory_id])
         legacy_v04.enqueue_review(self.control, host="codex", connection_id=None, kind="create", title="Queued",
                                   content="A queued proposal.", review_reason="test")  # v0.5 V5: left by v0.4
-        text = build_export(self.store, self.spaces, ExportOptions(("general",), include_inbox=True),
-                            personal_allowed=True, now=NOW).text
-        for word in ("Old phone", "discarded inbox note", "queued proposal"):
+        kept = self.store.add(GENERAL_INBOX, title="Unsorted", content="An unsorted inbox note.", source=HOST)
+        # Rule change, v0.5 V5 (§9.1): no inbox option (was include_inbox=True), so unsorted items never leave either.
+        text = build_export(self.store, self.spaces, ExportOptions(("general",)), personal_allowed=True, now=NOW).text
+        for word in ("Old phone", "discarded inbox note", "queued proposal", "unsorted inbox note"):
             self.assertNotIn(word, text)
-        self.assertTrue(text.startswith("<!-- BIO CE export, 2026-11-20, spaces: General; stage: curated and inbox"))
+        self.assertEqual(self.store.read(GENERAL_INBOX, kept.memory_id).title, "Unsorted")  # left where it was
+        self.assertTrue(text.startswith("<!-- BIO CE export, 2026-11-20, spaces: General; stage: curated;"))
 
     def test_title_and_content_joining(self):
         same = self.store.add(GENERAL, title="Likes tea", content="Likes tea in the morning.", source=USER)

@@ -20,7 +20,7 @@ import time
 import unittest
 
 from bio_ce.auto_memory import AutoMemoryWriter
-from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_COLLECT, ControlStore, control_database_for
+from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from tests import legacy_v04

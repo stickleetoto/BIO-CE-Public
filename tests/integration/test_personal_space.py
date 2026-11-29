@@ -15,7 +15,7 @@ import tempfile
 import unittest
 
 from bio_ce.control_store import MODE_AUTO_MEMORY, MODE_READ_ONLY, ControlStore, ControlStoreError
-from bio_ce.core.models import MemoryScope, SourceProvenance, ValidationError
+from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.spaces import PERSONAL_SPACE, Space, is_personal_request, resolve_space, space_for_scope
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore

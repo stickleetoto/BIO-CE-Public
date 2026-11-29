@@ -332,42 +332,40 @@ def claude_flow(run: Run, root: Path) -> None:
         run.step("new-session-recall", recalled["expected_in_tool_result"] and recalled["hook_context_reached_model"]
                  and recalled["expected_in_model_requests"] and not any(recalled["tool_result_errors"]), **recalled)
 
-        queued = claude_turn(root, profile, {"tool": "bio_memory_update", "arguments": {
+        # Rule change, v0.5 (BIO_CE_V05_MODEL.md §1, §10; V5 removed the review queue): a "conflict" update is
+        # refused and changes nothing (was: queued for review), and a retract happens at once and can be brought
+        # back (was: a request the person approved).
+        conflict = claude_turn(root, profile, {"tool": "bio_memory_update", "arguments": {
             "memory_id": created_memory.memory_id, "expected_revision_id": created_memory.revision_id,
             "title": "Prefers detailed commit messages", "content": "The user may prefer detailed commit messages.",
             "change_type": "conflict", "confidence": "medium", "evidence": "user_stated",
             "reason": "Unclear which statement is current."}}, "conflict",
             "Synthetic test: maybe detailed commit messages are better, not sure.")
         with ControlStore(control_database_for(DATABASE)) as control:
-            reviews = control.reviews()
             activity = control.recent_activity(limit=20)
         store = SQLiteMemoryStore(DATABASE, read_only=True)
         unchanged = store.read(scope, created_memory.memory_id).revision_id == created_memory.revision_id
         store.close()
-        run.step("review-queue-and-activity", len(reviews) == 1 and reviews[0].kind == "update" and unchanged
-                 and {entry.outcome for entry in activity} >= {"created", "queued"}, **queued,
+        run.step("conflict-refused-and-activity", unchanged
+                 and {entry.outcome for entry in activity} >= {"created", "rejected"}, **conflict,
                  activity=[(entry.action, entry.outcome, entry.host) for entry in activity])
 
         service = DesktopMemoryService(DATABASE)
         try:
-            with ControlStore(control_database_for(DATABASE)) as control:
-                service.reject_review(control, reviews[0].review_id)
-                rejected = not control.reviews()
             retract = claude_turn(root, profile, {"tool": "bio_memory_retract", "arguments": {
                 "memory_id": created_memory.memory_id, "expected_revision_id": created_memory.revision_id,
                 "reason": "Synthetic: the user asked to forget this."}}, "retract",
                 "Synthetic test: forget my commit message preference.")
-            still_there = service.read(created_memory.memory_id).revision_id == created_memory.revision_id
             with ControlStore(control_database_for(DATABASE)) as control:
-                pending = control.reviews()
-                if len(pending) == 1 and pending[0].kind == "retract":
-                    service.approve_review(control, pending[0].review_id)
                 outcomes = [(entry.action, entry.outcome) for entry in control.recent_activity(limit=5)]
             gone = created_memory.memory_id not in [hit.memory_id for hit in service.search("concise commit messages")]
+            back = service.restore_retracted(created_memory.memory_id)
+            found = created_memory.memory_id in [hit.memory_id for hit in service.search("concise commit messages")]
         finally:
             service.close()
-        run.step("review-reject-and-approved-retraction", rejected and still_there and gone
-                 and not any(retract["tool_result_errors"]), **retract, activity=outcomes)
+        run.step("retract-at-once-and-bring-back", gone and ("retract", "retracted") in outcomes and found
+                 and back.content == created_memory.content and not any(retract["tool_result_errors"]),
+                 **retract, activity=outcomes)
 
         manager.remove_hooks("claude", approved=True)
         unhooked = claude_turn(root, profile, {"tool": "bio_memory_search", "arguments": {"query": "afternoon"}},

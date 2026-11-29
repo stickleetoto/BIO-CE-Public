@@ -24,7 +24,6 @@ from unittest import mock
 import uuid
 
 from bio_ce.control_store import (
-    CURATION_CLEANUP_PENDING,
     CURATION_DISCARDED,
     CURATION_PENDING,
     GENERAL_SPACE_ID,
@@ -36,7 +35,7 @@ from bio_ce.control_store import (
 )
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
-from bio_ce.inbox import discard_inbox_items, finish_pending_cleanups, inbox_scope
+from bio_ce.inbox import inbox_scope
 from bio_ce.storage import backup as backup_module
 from bio_ce.storage.backup import (
     PAIR_MATCHED,

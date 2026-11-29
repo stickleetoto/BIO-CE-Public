@@ -19,6 +19,7 @@ from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.mcp_server import TOOL_NAMES
 from bio_ce.memory_policy import CATEGORIES, CHANGE_TYPES, EVIDENCE, TRUSTED_EVIDENCE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from tests import legacy_v04
 
 # The v1 text as it will ship in 0.4.1 (updated before release on 2026-11-11: one decision per memory).
 # After a release, changing SKILL_TEMPLATE needs SKILL_VERSION 2 and a new SHIPPED_DIGESTS entry.
@@ -59,8 +60,9 @@ class SkillV2Tests(unittest.TestCase):
                 self.assertEqual(text.split("---\n")[1], self.curated.split("---\n")[1])
 
     def test_v3_adds_the_personal_rules_in_both_modes_and_v2_files_are_older_text(self):
+        # v0.5 V5 (§9.1): the collect texts left the product; tests.legacy_v04 rebuilds them as shipped.
         for mode, text, older in (("curated", self.curated, memory_skill._SKILL_V2),
-                                  ("collect", self.collect, memory_skill._SKILL_V2_COLLECT)):
+                                  ("collect", self.collect, legacy_v04.skill_collect(2))):
             with self.subTest(mode=mode):
                 self.assertIn("## Personal", text)
                 self.assertIn('`space: "Personal"`', text)
@@ -73,6 +75,18 @@ class SkillV2Tests(unittest.TestCase):
                 shipped = older.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.2-rc1")
                 self.assertEqual(memory_skill.text_state(shipped, mode), memory_skill.OUTDATED)
                 self.assertEqual(memory_skill.installed_version(shipped), "v2 · 0.4.2-rc1")
+
+    def test_shipped_collect_files_are_still_recognized_from_their_pinned_digests(self):
+        # v0.5 V5 (BIO_CE_V05_MODEL.md §9.1): the product keeps only the digests of the collect texts. A file an
+        # earlier version installed is still BIO CE's own older text (it updates on the user's OK), never "modified".
+        for version, pinned in ((2, V2_COLLECT_DIGEST), (3, V3_COLLECT_DIGEST), (4, V4_COLLECT_DIGEST)):
+            with self.subTest(version=version):
+                text = legacy_v04.skill_collect(version)
+                self.assertEqual(memory_skill._normalized_digest(text), pinned)
+                shipped = text.replace(memory_skill.VERSION_PLACEHOLDER, "0.4.4-rc4")
+                for mode in ("curated", "collect"):
+                    self.assertEqual(memory_skill.text_state(shipped, mode), memory_skill.OUTDATED)
+        self.assertFalse(hasattr(memory_skill, "_SKILL_V2_COLLECT"))
 
 
 class SkillTextTests(unittest.TestCase):

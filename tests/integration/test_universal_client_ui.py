@@ -15,14 +15,12 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
 from bio_ce.engine.community import CommunityEngineAdapter
-from bio_ce.engine.contract import Capability, EngineState, Support, WriteOutcome, WriteStatus
+from bio_ce.engine.contract import Capability, EngineState, Support
 from bio_ce.engine.external import ExternalEngineAdapter
 from bio_ce.engine.switching import EngineSelection, SwitchPhase
 from tests.engine_fixtures import SyntheticTransport
-from tests.integration.test_auto_memory_ui import FakeManagedConnections
 from tests.integration.test_desktop_ui_redesign import FakeConnections
 from tests.tk_support import new_tk_root
 

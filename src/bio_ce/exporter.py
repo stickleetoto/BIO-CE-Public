@@ -6,8 +6,9 @@
 The file can be pasted into another AI's memory import or imported back into BIO CE. Rules:
 
 - Spaces are chosen by the user; Personal only when it is on and the user ticks it (the app warns first).
-- Curated memories by default; the inbox only when asked. Retracted memories, the review queue, discarded items,
-  and older revisions are never exported.
+- Memories only (v0.5 V5: the inbox option is gone; what an older version left in the inbox leaves through the
+  migration's export, BIO_CE_V05_MODEL.md §5). Retracted memories, the old review queue, discarded items, and older
+  revisions are never exported.
 - Dates (12.1): a memory made in BIO CE uses the day it was first saved. An imported memory uses only the date the
   user confirmed (``said_at``; a month stays ``YYYY-MM``); without one it is ``[unknown]``. With "add the source's
   date", an unconfirmed date is added as `` (claimed YYYY-MM-DD)``, which BIO CE reads back as the claimed date.
@@ -43,7 +44,6 @@ class ExportRefused(ValueError):
 @dataclass(frozen=True, slots=True)
 class ExportOptions:
     space_ids: tuple[str, ...]
-    include_inbox: bool = False
     sources: frozenset[str] = field(default_factory=lambda: frozenset(SOURCE_KINDS))
     date_from: str | None = None  # YYYY-MM-DD, inclusive
     date_to: str | None = None
@@ -111,24 +111,22 @@ def build_export(store: SQLiteMemoryStore, spaces: Iterable[Space], options: Exp
     for space_id in options.space_ids:
         space = by_id[space_id]
         start = len(lines)
-        scopes = [space.curated] + ([space.inbox] if options.include_inbox else [])
         count = 0
-        for scope in scopes:
-            created = store.created_dates(scope)
-            for revision in _all(store, scope):
-                if source_kind(revision) not in options.sources:
-                    continue
-                day = export_date(revision, created.get(revision.memory_id))
-                if (options.date_from or options.date_to) and not _in_range(day, options):
-                    continue
-                lines.append(export_line(revision, created.get(revision.memory_id),
-                                         include_claimed=options.include_claimed))
-                count += 1
+        created = store.created_dates(space.curated)
+        for revision in _all(store, space.curated):
+            if source_kind(revision) not in options.sources:
+                continue
+            day = export_date(revision, created.get(revision.memory_id))
+            if (options.date_from or options.date_to) and not _in_range(day, options):
+                continue
+            lines.append(export_line(revision, created.get(revision.memory_id),
+                                     include_claimed=options.include_claimed))
+            count += 1
         by_space[space.display_name] = count
         sections.append((space.display_name, lines[start:]))
     now = now or datetime.now(timezone.utc)
     names = ", ".join(by_id[space_id].display_name for space_id in options.space_ids)
-    conditions = [f"spaces: {names}", "stage: curated and inbox" if options.include_inbox else "stage: curated",
+    conditions = [f"spaces: {names}", "stage: curated",
                   "sources: " + ", ".join(kind for kind in SOURCE_KINDS if kind in options.sources)]
     if options.date_from or options.date_to:
         conditions.append(f"dates: {options.date_from or '…'} to {options.date_to or '…'}")

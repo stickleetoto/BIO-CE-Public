@@ -290,8 +290,7 @@ class AutoMemoryWriter:
 
         Refused (nothing changes) when the memory is marked wrong and this is not the resolve path
         (``resolving``), or a brake is on: the retract brake (3 within 10 minutes) or, for a memory another author
-        wrote, the edit brake (5 within 10 minutes). Only a person releases a brake. In collect mode an inbox item
-        is still added to the discard proposals instead (collect mode goes in stage V4).
+        wrote, the edit brake (5 within 10 minutes). Only a person releases a brake.
         """
         host = self._authorize_write()
         validate_revision_id(expected_revision_id)  # malformed: invalid request, not a conflict (item G)

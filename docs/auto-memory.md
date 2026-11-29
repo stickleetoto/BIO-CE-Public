@@ -9,6 +9,12 @@ its own while they work, and recall them in later sessions. Since v0.4.5 connect
 saving mode Curated, and installs the session hooks and the memory skill in the same step (design R2 D22); a tool
 connected before keeps its settings until **Switch to automatic**. It can be turned off per host under Advanced.
 
+> **v0.5 (development):** there is no review queue, inbox, saving mode (Curated/Collect), sorting suggestion, or
+> conversation capture any more. A write the policy allows is saved at once; anything else is **refused** with a
+> code and a `next_step`, and nothing waits anywhere. A retraction happens at once and can be brought back in the
+> app. What an earlier version left in those places is handled once by the migration (export first, then the
+> person chooses; nothing is dropped silently). The v0.4.x tables below describe what those versions did.
+
 ### What changed in v0.4.5 (contract)
 
 | | Before (v0.4.4) | Now (v0.4.5) |
@@ -65,9 +71,9 @@ flowchart LR
     Host -- SessionStart / UserPromptSubmit hook --> Hook[BIO-CE-MCP.exe hook]
     Hook -- policy + related memories as context --> Host
     Host -- MCP stdio + connection token --> Server[BIO-CE-MCP.exe mcp-stdio]
-    Server -- grant check on every call --> Control[(control.sqlite3<br>grants · audit · review queue)]
+    Server -- grant check on every call --> Control[(control.sqlite3<br>grants · audit · brakes)]
     Server -- policy-checked write --> DB[(memories.sqlite3)]
-    App[BIO CE desktop] -- modes, review, revoke --> Control
+    App[BIO CE desktop] -- modes, brakes, revoke --> Control
     App --> DB
 ```
 
@@ -77,22 +83,24 @@ flowchart LR
 2. **BIO CE's server enforces** what a model cannot be trusted to follow. Every write goes through
    `bio_ce.memory_policy`, deterministically:
 
+   v0.5 rules (every refusal is `{"status": "refused", "code", "message", "next_step"}` and changes nothing):
+
    | Proposal | Result |
    |---|---|
-   | Contains a password, token, API/AWS/GitHub/Slack key, private key, JWT, connection string with password, resident registration number, or high-entropy token | **Refused**; the text is not stored anywhere, not even in the audit log |
-   | `evidence` is `external_content` or `tool_output` | **Refused**: only what the user stated or confirmed may be stored |
-   | Contains instructions aimed at an AI ("ignore previous instructions", "system prompt", "from now on you must…", Korean equivalents) | **Refused** |
-   | `confidence` is `low`, a greeting/trivial text, or a question | **Refused** |
-   | Same as an existing memory (normalized similarity ≥ 0.82) | **Not stored**: returns `duplicate` with the existing memory |
-   | `confidence` medium, `evidence` inferred, mentions credentials, or a `correction` without a target memory | **Review queue** |
-   | Update with `change_type: conflict`, or not high-confidence and user-stated | **Review queue**; nothing is overwritten |
-   | Update with a stale `expected_revision_id` | **Conflict**; re-read and retry |
-   | Any retraction | **Review queue**; automatic retraction is disabled |
-   | More than 30 changes per hour on one connection | **Paused** for that connection |
-   | Otherwise: user-stated, high-confidence, lasting fact | **Stored**, with host, connection, category, confidence, evidence and reason kept in the revision's source metadata |
+   | Contains a password, token, API/AWS/GitHub/Slack key, private key, JWT, connection string with password, resident registration number, or high-entropy token | **Refused** (`refused_content`); the text is not stored anywhere, not even in the audit log |
+   | Contains instructions aimed at an AI ("ignore previous instructions", "system prompt", "from now on you must…", Korean equivalents) | **Refused** (`refused_content`) |
+   | `evidence` is not `user_stated` or `user_confirmed` (a guess, a file, a page, tool output) | **Refused** (`needs_user_confirmation`): ask the user, save only what they confirm |
+   | A greeting, trivial text, or a question | **Refused** (`not_lasting`) |
+   | Exactly the same text as a memory already there | **Not stored**: `already_exists` with that memory and its space |
+   | Similar to a memory already there | **Stored**, and the answer lists the `similar` memories |
+   | Update with `change_type: conflict` | **Refused** (`needs_user_confirmation`); nothing is overwritten |
+   | Update or retraction with a stale `expected_revision_id` | **Refused** (`stale_revision`) with the current revision |
+   | Retraction | **Retracted at once**; the user can bring it back. 3 retractions within 10 minutes stop that connection's retractions until the user releases the brake |
+   | More than 30 changes per hour on one connection | **Refused** for that connection |
+   | Otherwise: a lasting fact the user stated or confirmed | **Stored**, with host, connection, category, confidence, evidence and reason kept in the revision's source metadata |
 
-3. **The user stays in control** on the Connections page: per-host access mode, session hooks, review queue
-   (approve, edit and approve, reject), recent AI activity, and **Pause all AI access**.
+3. **The user stays in control** on the Connections page: per-host access mode, session hooks, brakes, recent AI
+   activity, and **Pause all AI access**; every revision can be undone from the memory's drawer.
 
 ## MCP tools
 
@@ -103,7 +111,7 @@ flowchart LR
 | `bio_memory_history` | Read only or Auto memory | Revisions of a current memory, oldest first; v0.4.5 adds each one's `author` |
 | `bio_memory_create` | Auto memory | `title`, `content`, `category`, `confidence`, `evidence`, `reason`; optional `model` (v0.4.5) |
 | `bio_memory_update` | Auto memory | Revision-checked (`expected_revision_id`); `change_type` = `correction`, `refinement`, or `conflict`; optional `model` (v0.4.5) |
-| `bio_memory_retract` | Auto memory | Only files a request for the user; retraction is still not secure erasure |
+| `bio_memory_retract` | Auto memory | v0.5: retracts at once (the user can bring it back; was a request for the user); retraction is still not secure erasure |
 | `bio_memory_pending` | Read only or Auto memory | v0.4.5: at most one item per conversation (the current `topic` first): a memory the user marked wrong, to ask the user about once |
 | `bio_memory_resolve_flag` | Auto memory | v0.4.5: after asking the user about a memory they marked wrong: `kept` (it is right), `fixed` (the correction, saved through the policy as a new revision), or `retract` (files the retraction request) |
 
@@ -179,8 +187,8 @@ the model at session start. Whether it searches or saves then depends entirely o
 descriptions. Automatic recall at session start and per prompt is **not** available without hooks.
 
 **Not done by the hooks.** The hooks never read the host's transcript files (`transcript_path` is ignored), never
-store raw conversation text, and make no model calls. Reading conversation files is a separate feature, off by
-default, with its own consent per host (v0.4.5, [Conversation capture](conversation-capture.md)).
+store raw conversation text, and make no model calls. v0.5 has no feature that reads conversation files (v0.4.5's
+conversation capture is gone; candidates it left lose their text after 14 days and are handled by the migration).
 
 ## Cost boundary
 
@@ -188,48 +196,36 @@ BIO CE adds no paid API calls. Hook context and tool results become part of the 
 they add some input tokens to the user's existing Codex or Claude usage. The per-hook character caps above keep
 that bounded.
 
-## Spaces, saving modes, and the inbox (v0.4.2)
+## Spaces (v0.4.2; v0.5)
 
 **Spaces.** General holds every memory you had before. A project space keeps one project's memories apart; create
 one in **Settings → Spaces** and link the project's folder. BIO CE stores only a fingerprint (SHA-256) of the
-normalized folder path and the folder's name. Every MCP tool takes an optional `space` (a space name, its id, or its
-slug). Without it, or when a name matches no space or more than one, BIO CE uses General and says so in the result
-(`space_resolution: "fallback_general"` with the reason). A space the connection may not use is refused, never
-redirected to General. Each host card has **Use General only / Use all project spaces**. The session hooks use the
-space of the deepest linked folder above the working folder and say which one; two spaces on the same folder mean
-General.
-
-**Saving modes.** Each host card has **Saving: Curated** (the default, the v0.4.1 behaviour) or **Collect**, which
-you confirm when you switch. In Collect mode every new memory from that host goes to the space's inbox:
-
-- what you stated or confirmed, the host's guesses (`evidence: "inferred"`, shown as a guess), and, when you ask it
-  to remember a file or page, a summary of at most 2,000 characters (`evidence: "external_content"`; you can lower
-  the limit in **Settings → Inbox**, not raise it);
-- never tool output, secrets, or instructions aimed at an AI assistant;
-- updates to inbox items apply at once; changes to curated memories wait for your review; retracting an inbox item
-  proposes discarding it.
+normalized folder path and the folder's name. v0.5: `bio_memory_create` needs a `space` from the list the server's
+instructions and `bio_space_list` give; a name that matches no space is refused with the closest names (it no longer
+falls back to General). A space the connection may not use is refused. Each host card has **Use General only / Use
+all project spaces**. The session hooks use the space of the deepest linked folder above the working folder and say
+which one.
 
 Every write is checked in a fixed order: secrets, then instructions, then size (file text only), then paths. Your
-profile folder becomes `%USERPROFILE%`, other users' profile folders lose their user name, and any other absolute
-or network path sends the write to your review queue.
+own profile folder becomes `%USERPROFILE%`; any other path is stored as written (v0.5).
 
-**The inbox.** `bio_memory_search` leaves the inbox out unless `include_inbox` is true; inbox results come after
-curated ones with `stage: "inbox"`. Hooks never use the inbox. On **Memories → Inbox** you move an item to your
-memories (BIO CE offers to update a similar memory instead of adding a copy) or discard it. Items unused for 30 days
-are proposed for discarding and discarded 7 days later unless you keep them; change both periods in **Settings →
-Inbox**. A discard removes the item from BIO CE's files as far as the app can: freed space in the database and its
-log is overwritten. BIO CE cannot guarantee erasure from the drive itself (SSD wear leveling, the Windows page file,
-file system journals), and backups made earlier still contain the item.
+**No saving modes, no inbox (v0.5).** v0.4.2 had a Collect saving mode that sent a host's writes to the space's
+inbox for you to sort. v0.5 removed it: every connection follows the same rules above, and search, read and history
+give memories only (no `include_inbox`, no `stage`). A saving mode an older version left in a connection's settings
+is ignored (kept as it is, for a rollback). Inbox items, waiting reviews, suggestions and capture candidates an older
+version left are handled once by the migration in the app; until then inbox items and suggestions do not expire
+(capture candidates still lose their text after 14 days, as before).
 
-**Memory skill v2.** The skill BIO CE installs follows the host's saving mode. Switching modes rewrites the skill
-BIO CE installed; if you edited it, BIO CE asks first.
+**Memory skill v5.** One text for every connection. A skill file an older version installed (either saving mode) is
+recognized as BIO CE's own older text and updated only after you confirm; a file you edited is never replaced
+without asking.
 
 ## Data
 
 | File | Contents |
 |---|---|
 | `%LOCALAPPDATA%\BIO-CE\data\memories.sqlite3` | Memories (schema v1, unchanged from v0.2) |
-| `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` | Connection grants (token hashes), AI write audit log, review queue |
+| `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` | Connection grants (token hashes), AI write audit log, brakes, spaces; the tables older versions used (review queue, inbox use, suggestions, capture) stay and are read only by the migration, restore and Forget completely |
 | `%LOCALAPPDATA%\BIO-CE\connections\backups` | Copies of host settings taken before every change |
 
 Backups made in **Settings** are two files: `X.sqlite3` (the memories, in the same format as before, so

@@ -399,7 +399,7 @@ def export_sources() -> list[tuple[str, str]]:
 
 
 class ExportDialog(Dialog):
-    """Choose what to export: spaces (Personal only by ticking it), the inbox, sources, and dates."""
+    """Choose what to export: spaces (Personal only by ticking it), sources, and dates."""
 
     def __init__(self, parent: tk.Misc, theme: Theme, *, spaces: Sequence, current: str | None,
                  sources: Sequence[tuple[str, str]]) -> None:
@@ -433,8 +433,6 @@ class ExportDialog(Dialog):
                                           font=theme.font("caption"), foreground=c.warning)
         if "personal" in self.space_vars:
             self.space_vars["personal"].trace_add("write", lambda *_: self._sync_warning())
-        heading(t("dialog.export.what"))
-        self.include_inbox = check(self.content, t("dialog.export.include_inbox"))
         heading(t("dialog.export.sources"))
         self.source_vars = {key: check(self.content, label, True) for key, label in sources}
         heading(t("dialog.export.dates"))
@@ -469,7 +467,7 @@ class ExportDialog(Dialog):
         if any(value and not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) for value in dates):
             self.error.configure(text=t("dialog.export.bad_date"))
             return
-        self.finish({"space_ids": spaces, "include_inbox": bool(self.include_inbox.get()), "sources": sources,
+        self.finish({"space_ids": spaces, "sources": sources,
                      "date_from": dates[0] or None, "date_to": dates[1] or None,
                      "include_claimed": bool(self.include_claimed.get())})
 

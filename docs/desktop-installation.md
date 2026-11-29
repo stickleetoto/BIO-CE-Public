@@ -46,7 +46,7 @@ lasting fact under BIO CE's rules.
 - **Dashboard**: status, memory count, recent memories, connected AI hosts, quick search.
 - **Memories**: search, read, edit (each save creates a new revision), history, and retract.
 - **Connections**: connect or disconnect Codex CLI and Claude Code, choose each host's access (Read only,
-  Auto memory, Paused), install session hooks, review queued AI changes, and see recent AI activity.
+  Auto memory, Paused), install session hooks, release a connection's brake, and see recent AI activity.
 - **Settings**: database location, backup and restore, privacy notes, keyboard shortcuts, licenses.
 
 ## Where your data is stored
@@ -56,7 +56,7 @@ lasting fact under BIO CE's rules.
 | Personal memory database | `%LOCALAPPDATA%\BIO-CE\data\memories.sqlite3` |
 | BIO CE settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
 | AI host configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
-| Connection grants, AI activity log, review queue | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
+| Connection grants, AI activity log, spaces | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
 | Backups you create | Wherever you choose in **Settings → Create backup…** (two files: `X.sqlite3` and `X.control.sqlite3`; keep them together) |
 
 The database is not encrypted. Retraction hides a memory from BIO CE and from AI hosts but keeps earlier
@@ -112,8 +112,9 @@ On **Connections**, select **Connect** for a host and read the confirmation. Whe
    fails, the entry is removed again.
 
 A new connection is **Read only**: the host can search and read your active memories. You can switch it to
-**Auto memory** (it may also save and update lasting memories; secrets and document content are refused, and
-uncertain changes and all retractions wait for your review) or **Paused**, and optionally install session
+**Auto memory** (it may also save and update lasting memories; secrets, document content and anything you didn't
+state or confirm are refused; v0.5: nothing waits for review, and a retraction can be brought back) or **Paused**,
+and optionally install session
 hooks. For Codex's code mode, see [Codex support](codex-support.md). Memories a host
 reads or writes become part of your conversation and **may be sent to the AI model provider that host uses**
 (for example OpenAI for Codex CLI or Anthropic for Claude Code) under that provider's terms. BIO CE itself

@@ -22,6 +22,22 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
+## v0.5 (in development)
+
+- **Development builds (0.5.0.devN) are not releases.** They are built for the owner's own use and are not published.
+- **v0.5 removed** conversation capture, sorting suggestions, the review queue, the inbox and the saving modes. The
+  v0.4.5 items below about capture, candidates, cards, "Approve all shown", the Stop hook saving into the inbox, and
+  Discard no longer apply. Nothing waits for review: a write the policy allows is saved at once, anything else is
+  refused and the AI tool is told what to do next; a retraction happens at once and can be brought back.
+- **What an older version left** (inbox items, waiting reviews, suggestions, capture candidates) stays in the files
+  until the person chooses once in the migration: it exports everything first, then turns it into memories or puts
+  it away. Until then inbox items and suggestions do not expire; capture candidates still lose their text after 14
+  days. **Undo the migration** (Settings) puts back what "To memories" changed, except memories changed since.
+- **Search, read and history give memories only.** An AI tool can't see what is still waiting from an older version.
+- **The memory export has no inbox option any more.** Use the migration's export for what an older version left.
+- **Going back to v0.4.x** keeps working (the tables and columns stay; no schema change). v0.4.x shows the old
+  items as the migration left them; it doesn't undo the migration.
+
 ## v0.4.5 (in development; draft)
 
 - The installer and the programs it installs are **not code-signed**.

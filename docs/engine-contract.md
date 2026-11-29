@@ -26,10 +26,11 @@ merges, or migrates memories.
 1. **Negotiated, not assumed.** The client offers a capability only if the engine declares it *and* this client
    release has verified it for that engine. The default verification list for an external engine is empty, so every
    capability of a real external engine shows as `unverified` until a release verifies it end to end.
-2. **Typed outcomes.** `saved`, `pending_review`, `duplicate`, `rejected`, `conflict`, `not_supported`. Only `saved`
-   means a memory was stored. A proposal waiting for review is never shown as a saved memory.
-3. **Not routed to an external engine by this client:** direct user edits, review decisions, backup and restore. They
-   need that engine's own user authority.
+2. **Typed outcomes.** `saved`, `duplicate`, `rejected`, `conflict`, `not_supported`. Only `saved` means a memory
+   was stored. v0.5 removed `pending_review` and the review queue: nothing waits for review, and an engine that answers
+   `pending_review` gets a protocol error.
+3. **Not routed to an external engine by this client:** direct user edits, backup and restore. They need that
+   engine's own user authority.
 4. **Host evidence is a claim.** A host's `evidence` value is forwarded as `claimed_evidence`; the engine decides.
 5. **Engine-scoped IDs.** Every view carries `engine_id`; memory IDs are opaque and never compared across engines.
 6. **Fail closed.** Not installed, not running, incompatible, or unauthorized is reported as a status. Nothing falls
@@ -42,7 +43,7 @@ merges, or migrates memories.
 | `memory_search`, `memory_get`, `memory_list`, `memory_history` | supported |
 | `context_pack` | limited (lexical hook context) |
 | `memory_propose` | supported (Auto memory policy) |
-| `direct_user_edit`, `review_queue`, `backup_restore`, `host_auth` | supported |
+| `direct_user_edit`, `backup_restore`, `host_auth` | supported |
 
 ## Switching
 

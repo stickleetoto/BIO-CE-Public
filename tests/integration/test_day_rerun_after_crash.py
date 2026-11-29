@@ -12,7 +12,7 @@ removes all of it, and no file that looks like a whole backup is half of one. Sy
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 import random
 import tempfile
@@ -20,7 +20,7 @@ import time
 import unittest
 from unittest import mock
 
-from bio_ce.control_store import ControlStore, ControlStoreError, control_database_for
+from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.importer import ImportPlanner, ImportService, parse_text

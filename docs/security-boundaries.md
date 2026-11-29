@@ -30,7 +30,7 @@ The freshness check defines a read's linearization point at the first SELECT of 
 
 Retraction is not secure erasure: historical rows remain in SQLite and can be inspected by a process with direct database access. The preview has no encryption at rest, key management, authorization server, network transport, external audit sink, backup lifecycle, or production availability guarantee.
 
-BIO CE does not read host conversation files unless you turn on capture for that host (off by default, v0.4.5): it then reads what you typed, keeps candidates in control.sqlite3 until you decide, never copies conversations, and calls no model ([Conversation capture](conversation-capture.md)). Memories enter BIO CE only when the user saves them or when a connected host in Auto memory calls a write tool (since v0.4.5 connecting turns Auto memory on with saving Curated; the user can switch a host to Read only or Paused). See [Auto Memory](auto-memory.md).
+BIO CE does not read host conversation files and calls no model (v0.5 removed v0.4.5's optional capture; [Conversation capture](conversation-capture.md) says what it left). Memories enter BIO CE only when the user saves them or when a connected host in Auto memory calls a write tool (since v0.4.5 connecting turns Auto memory on; the user can switch a host to Read only or Paused). See [Auto Memory](auto-memory.md).
 
 ## Verification boundary
 

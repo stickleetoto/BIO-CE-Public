@@ -28,7 +28,7 @@ from mcp import Client, StdioServerParameters, stdio_client
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.migration import ReviewService  # v0.5 V5: the migration approves what an earlier version queued
 from bio_ce.control_store import AccessDenied, ControlStore, MODE_AUTO_MEMORY, MODE_PAUSED, control_database_for
-from bio_ce.core.models import MemoryNotFoundError, MemoryScope, RevisionKind, SourceProvenance
+from bio_ce.core.models import MemoryNotFoundError, MemoryScope, SourceProvenance
 from bio_ce.mcp_server import TOKEN_ENVIRONMENT_VARIABLE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
