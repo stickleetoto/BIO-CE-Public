@@ -17,3 +17,5 @@ dist/
 *.db-shm
 .bio-ce/
 .bio-ce-demo/
+# Claude Code's local folder (agent worktrees, session settings); never part of the repository
+.claude/
