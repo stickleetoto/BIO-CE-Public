@@ -1704,6 +1704,10 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.version": "BIO CE 연결 데이터베이스의 버전을 지원하지 않습니다.",
     "svc.ctrl.space_description_long": "공간 설명은 200자까지 쓸 수 있습니다.",
     "svc.ctrl.space_alias_taken": "다른 공간이 이미 이 이름을 쓰고 있습니다.",
+    "svc.ctrl.space_text_instruction": "공간 이름이나 설명에 AI에게 내리는 지시를 넣을 수 없습니다. 연결된 모든 AI 도구가 공간 "
+                                       "목록을 읽습니다.",
+    "svc.ctrl.space_text_secret": "공간 이름이나 설명에 비밀값이나 민감한 식별자({kinds})를 넣을 수 없습니다. 연결된 모든 AI "
+                                  "도구가 공간 목록을 읽습니다.",
     "svc.ctrl.unknown_connection": "알 수 없는 BIO CE 연결입니다. BIO CE에서 AI 도구를 다시 연결하세요.",
     "svc.ctrl.credentials_rejected": "BIO CE가 이 연결의 인증 정보를 거절했습니다.",
     "svc.ctrl.revoked": "이 연결의 접근 권한은 BIO CE에서 해제되었습니다.",

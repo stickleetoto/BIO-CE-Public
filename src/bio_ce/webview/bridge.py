@@ -473,7 +473,10 @@ class Bridge:
 
     @_call
     def create_space(self, name: str, description: str = "", always: bool = False) -> dict:
+        from bio_ce.control_store import check_space_text
         control = self._control
+        if str(description or "").strip():
+            check_space_text(" ".join(str(description).split()))  # before the space exists: never half made
         made = control.create_space(" ".join(str(name or "").split()))
         if str(description or "").strip():
             control.set_space_description(made.space_id, description)

@@ -23,7 +23,6 @@ the bound scope exactly. A scope string never grants access by itself.
 
 from __future__ import annotations
 
-from datetime import timedelta
 import logging
 import os
 import sys
@@ -54,7 +53,7 @@ from bio_ce.core.models import (
     SnapshotChangedError,
     ValidationError,
 )
-from bio_ce.memory_policy import CATEGORIES, CHANGE_TYPES, EVIDENCE, POLICY_TEXT
+from bio_ce.memory_policy import CATEGORIES, CHANGE_TYPES, EVIDENCE, POLICY_TEXT, space_text_problem
 from bio_ce.spaces import (
     CURATED_NAMESPACE,
     GENERAL_PROJECT,
@@ -71,7 +70,7 @@ from bio_ce.spaces import (
     resolve_space,
 )
 from bio_ce import space_list
-from bio_ce.space_moves import MOVE_LIMIT, MOVE_WINDOW, move_memories
+from bio_ce.space_moves import move_memories
 from bio_ce.storage import sidecars
 from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
@@ -109,10 +108,9 @@ TOOL_NAMES = (
     "bio_memory_pending",  # LLM-only stage 1 (owner 2026-11-22)
     "bio_memory_resolve_flag",
     "bio_space_list",  # v0.5 V2 (owner 2026-11-24): the spaces with description, kind and count
-    "bio_space_create",  # v0.5 V2: a project space, refused only for the same normalized name, 5 a day
-    "bio_memory_move",  # v0.5 V2: between spaces, recorded and undoable, 30 an hour
+    "bio_space_create",  # v0.5 V2: a project space, refused for the same normalized name (no daily cap since 11-30)
+    "bio_memory_move",  # v0.5 V2: between spaces, recorded and undoable (no hourly brake since 11-30)
 )
-SPACE_CREATE_DAILY = 5  # M4 (owner 2026-11-24): new spaces per connection per day
 _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
 
@@ -702,8 +700,9 @@ def create_mcp_server(
 
         It is always a project space (recalled when it applies); only the user makes a space recalled in every
         conversation, in the app. Refused when a space already has this name or alias (ignoring case, spaces,
-        hyphens and underscores): use that space. A close name is created and reported in similar_spaces. At most
-        5 new spaces per connection per day.
+        hyphens and underscores): use that space. A close name is created and reported in similar_spaces. The name
+        and description are checked like memory text (no secrets, no instructions aimed at an AI): every AI tool
+        reads the space list.
         """
         _require_exact_scope(scope, project, namespace)
 
@@ -724,14 +723,17 @@ def create_mcp_server(
                                      outcome="rejected", detail={"code": code})
                 return refusal(code, message, next_step, **extra)
 
+            # Owner 2026-11-30 item 4: the space list goes into every AI tool's instructions, so a name or description
+            # gets the checks memory text gets. Checked first: a refusal says nothing about the spaces there are.
+            problem = space_text_problem(wanted, description)
+            if problem is not None:
+                return refused("refused_content", f"The space's name or description {problem}.",
+                               "Leave that part out of the name and description and create the space again.")
             if same is not None:
                 return refused("space_exists", f"A space called {same.display_name!r} already exists.",
                                f"Use it: pass space={same.display_name!r}.",
                                space={"id": same.space_id, "name": same.display_name, "kind": same.recall_kind})
-            if control_store.spaces_created_since(connection_id, timedelta(days=1)) >= SPACE_CREATE_DAILY:
-                return refused("daily_limit", f"This connection created {SPACE_CREATE_DAILY} spaces in the last day.",
-                               "Use an existing space (bio_space_list) or General; the user can add spaces in "
-                               "BIO CE (Settings → Spaces).")
+            # Owner 2026-11-30: no daily cap on new spaces any more (it was 5 per connection, M4).
             made = control_store.create_space(wanted)
             if str(description or "").strip():
                 control_store.set_space_description(made.space_id, description)
@@ -761,8 +763,8 @@ def create_mcp_server(
 
         Use it to sort memories into spaces, for example out of General. Each move is recorded and the user can undo
         it. Not moved: a memory whose same text is already in the target (both stay; see already_in_target), a
-        memory the user marked wrong, and memories out of Personal (only the user moves those). At most 30 moves per
-        connection per hour.
+        memory the user marked wrong, and memories out of Personal (only the user moves those). Up to 30 ids per call;
+        there is no limit on how many calls.
         """
         _require_exact_scope(scope, project, namespace)
 
@@ -782,9 +784,7 @@ def create_mcp_server(
             if source.is_personal and not target.is_personal:
                 return refused("personal_out", "Only the user moves memories out of Personal.",
                                "Leave it in Personal; the user can move it in BIO CE.")
-            if control_store.moves_since(connection_id, MOVE_WINDOW) + len(set(memory_ids)) > MOVE_LIMIT:
-                return refused("brake", f"This connection may move at most {MOVE_LIMIT} memories per hour.",
-                               "Move fewer now and the rest later (the limit frees itself within the hour).")
+            # Owner 2026-11-30: no move brake any more (it was 30 per connection per hour, M3).
             if source.space_id == target.space_id:
                 return {"status": "done", "moved": [], "already_in_target": [], "refused": [],
                         "not_found": [], "note": "The memories are already in that space."}

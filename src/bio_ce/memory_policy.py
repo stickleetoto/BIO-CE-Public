@@ -221,6 +221,20 @@ def detect_injection(*texts: str | None) -> bool:
     return any(pattern.search(text) for text in texts if text for pattern in _INJECTION_PATTERNS)
 
 
+def space_text_problem(*texts: str | None) -> str | None:
+    """What is wrong with a space's name, description or alias, or None (owner 2026-11-30 item 4).
+
+    The space list goes into every connected AI tool's instructions, so these get the checks memory text gets: no
+    secret or sensitive identifier, no instruction aimed at an AI. The lengths (name 80, description 200) are
+    checked where the space is stored. Never names the value found, only its kind."""
+    found = detect_secrets(*texts)
+    if found:
+        return f"contains a secret or sensitive identifier ({', '.join(found)})"
+    if detect_injection(*texts):
+        return "contains instructions aimed at an AI assistant"
+    return None
+
+
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).casefold()
     return " ".join(re.findall(r"\w+", text))

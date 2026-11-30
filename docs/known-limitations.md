@@ -51,8 +51,9 @@
   tool wrote, move, and forget completely.
 - **BIO CE takes the AI tool's word for "you stated or confirmed it".** A tool that reads files and pages could still
   save such text as something you said; such a save shows its author, and you can go back or mark it wrong.
-- **An AI tool can make project spaces and move memories** (5 new spaces a day and 30 moves an hour per connection;
-  never out of Personal). Each move is listed in the memory's drawer and can be undone.
+- **An AI tool can make project spaces and move memories with no count limit** (never out of Personal). Each move is
+  listed in the memory's drawer and can be undone one by one; there is no "undo every move this tool made" yet. A
+  space created counts as one of the connection's 30 changes an hour (the write cap memory saves share).
 - **Display scaling of 125% and 150% has not been checked with the new screens.** WebView2 scales the page itself.
 
 ## v0.4.5 (in development; draft)

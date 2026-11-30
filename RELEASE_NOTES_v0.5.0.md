@@ -47,7 +47,8 @@ since v0.4.4-rc4. The "Verified" table is filled in for the candidate.
   you turn it on).
 - **AI tools must name the space** of what they save. A name BIO CE doesn't know is refused with up to three close
   spaces; `General` is the tool's own choice when nothing fits.
-- **AI tools may create project spaces** (5 a day per connection) and **move memories** (30 an hour per connection).
+- **AI tools may create project spaces and move memories**, with no count limit. A space's name and description are
+  checked like memory text (no secrets, no instructions aimed at an AI), since every AI tool reads the space list.
   A move keeps the text and its history, is recorded, and can be undone. An AI tool never moves a memory out of
   Personal, and only you make a space *always* or change Personal.
 - Each space has a description and aliases; the AI tools get the list (up to 20) when a conversation starts and from

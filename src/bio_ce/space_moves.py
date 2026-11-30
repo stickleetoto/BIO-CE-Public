@@ -9,13 +9,11 @@ A move changes only where a memory lives: no new revision, text and history stay
 - out of Personal only the person moves (the caller refuses an AI tool); into Personal needs Personal write access;
 - a memory marked wrong is not moved (its mark names its space);
 - when the same text (``same_text``) is already in the target space the memory is not moved (both stay);
-- an AI tool moves at most ``MOVE_LIMIT`` memories per hour (M3); the next request past it is refused and the limit
-  frees itself in the next hour.
+- no count limit (owner 2026-11-30: the hourly move brake, M3, was removed).
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
 import secrets
 from typing import Any, Iterable
 
@@ -23,8 +21,8 @@ from bio_ce.core.models import MemoryNotFoundError
 from bio_ce.memory_policy import normalize_same, same_text
 from bio_ce.spaces import Space
 
-MOVE_LIMIT = 30
-MOVE_WINDOW = timedelta(hours=1)
+
+
 def normalize_text(text: str) -> str:
     """The narrow "same text" rule, shared with writes and imports (memory_policy.normalize_same)."""
     return normalize_same(text)

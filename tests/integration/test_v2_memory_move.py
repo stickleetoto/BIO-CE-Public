@@ -143,17 +143,20 @@ class MoveTests(unittest.TestCase):
         self.assertEqual(result["moved"], [])
         self.assertEqual(result["refused"][0]["code"], "marked_wrong")
 
-    def test_thirty_an_hour(self):
+    def test_no_count_limit_on_moves(self):
+        # Rule change (owner 2026-11-30): the move brake (30 per connection per hour, M3) is gone. A call still takes
+        # at most 30 ids; calls can follow one another without limit.
         store = SQLiteMemoryStore(self.database)
         try:
             many = [store.add(GENERAL, title=f"Item {n}", content=f"Synthetic item number {n} of the batch.",
-                              source=USER).memory_id for n in range(31)]
+                              source=USER).memory_id for n in range(75)]
         finally:
             store.close()
-        self.assertEqual(len(payload(self.move(many[:30], "Alpha"))["moved"]), 30)
-        refused = payload(self.move(many[30:], "Alpha"))
-        self.assertEqual((refused["status"], refused["code"]), ("refused", "brake"))  # V4b rule change (§10)
-        self.assertEqual(self.where(many[30]), ("bio-ce-personal", "default"))
+        for start in range(0, 75, 30):
+            result = payload(self.move(many[start:start + 30], "Alpha"))
+            self.assertEqual(len(result["moved"]), len(many[start:start + 30]), result)
+        self.assertEqual({self.where(memory_id) for memory_id in many}, {(self.alpha.project, "default")})
+        self.assertEqual(len(self.control.space_moves_of(many[74])), 1, "every move is still recorded")
 
 
 if __name__ == "__main__":

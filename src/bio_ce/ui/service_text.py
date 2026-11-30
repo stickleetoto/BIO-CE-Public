@@ -99,6 +99,11 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("BIO CE control database has an unsupported version.", "svc.ctrl.version"),
     ("A space description can be at most 200 characters.", "svc.ctrl.space_description_long"),  # v0.5 V2
     ("Another space already uses this name.", "svc.ctrl.space_alias_taken"),
+    # Owner 2026-11-30 item 4: a space's name, alias or description gets memory text's checks
+    ("A space's name or description can't contain instructions aimed at an AI assistant: every connected AI tool "
+     "reads the space list.", "svc.ctrl.space_text_instruction"),
+    ("A space's name or description can't contain a secret or sensitive identifier ({kinds}): every connected AI "
+     "tool reads the space list.", "svc.ctrl.space_text_secret"),
     ("This BIO CE connection is unknown. Reconnect the host in BIO CE.", "svc.ctrl.unknown_connection"),
     ("BIO CE rejected this connection's credentials.", "svc.ctrl.credentials_rejected"),
     ("Access for this connection was revoked in BIO CE.", "svc.ctrl.revoked"),

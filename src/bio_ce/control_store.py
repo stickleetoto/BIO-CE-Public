@@ -994,6 +994,7 @@ class ControlStore:
         text = " ".join(str(description or "").split())
         if len(text) > 200:
             raise ControlStoreError("A space description can be at most 200 characters.")
+        check_space_text(text)
         with self._write():
             if not self._connection.execute("UPDATE spaces SET description = ? WHERE space_id = ?",
                                             (text or None, space_id)).rowcount:
@@ -1054,15 +1055,6 @@ class ControlStore:
                                             (memory_id,)).fetchall()
         return tuple(dict(row) for row in rows)
 
-    def moves_since(self, connection_id: str, since: timedelta) -> int:
-        """Memories this connection moved in the window (an undo is not counted) — M3's limit."""
-        cutoff = (datetime.now(timezone.utc) - since).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT COUNT(*) FROM space_moves WHERE connection_id = ? AND moved_at >= ? AND undoes IS NULL",
-                (connection_id, cutoff)).fetchone()
-        return int(row[0])
-
     # v0.5 V3: the one-time migration (BIO_CE_V05_MODEL.md §5) ---------------------------------------------------
 
     def add_migration_item(self, batch_id: str, *, memory_id: str, scope, kind: str, made_revision_id: str) -> None:
@@ -1111,15 +1103,6 @@ class ControlStore:
                     "quote = '' WHERE candidate_id = ? AND status IN ('held', 'pending')",
                     (_now(), int(candidate_id))).rowcount
         return closed
-
-    def spaces_created_since(self, connection_id: str, since: timedelta) -> int:
-        """Spaces this connection created in the window (v0.5 V2, M4: at most 5 a day)."""
-        cutoff = (datetime.now(timezone.utc) - since).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT COUNT(*) FROM audit_log WHERE connection_id = ? AND action = 'space-create' "
-                "AND outcome = 'created' AND recorded_at >= ?", (connection_id, cutoff)).fetchone()
-        return int(row[0])
 
     def space_aliases(self) -> dict[str, list[str]]:
         """space_id -> its aliases (empty when the file predates v0.5)."""
@@ -1830,7 +1813,22 @@ def _space_name(display_name: str) -> str:
         raise ControlStoreError("Give the space a name.")
     if len(name) > 80:
         raise ControlStoreError("Space names can be at most 80 characters.")
+    check_space_text(name)
     return name
+
+
+def check_space_text(text: str) -> None:
+    """Owner 2026-11-30 item 4: names, aliases and descriptions of spaces go into every AI tool's instructions, so
+    they get memory text's checks (secrets, instructions aimed at an AI), whoever writes them."""
+    from bio_ce.memory_policy import detect_injection, detect_secrets
+
+    kinds = detect_secrets(text)
+    if kinds:
+        raise ControlStoreError("A space's name or description can't contain a secret or sensitive identifier "
+                                f"({', '.join(kinds)}): every connected AI tool reads the space list.")
+    if detect_injection(text):
+        raise ControlStoreError("A space's name or description can't contain instructions aimed at an AI "
+                                "assistant: every connected AI tool reads the space list.")
 
 
 def _read_backup_tables(path: Path) -> dict[str, list[sqlite3.Row]]:

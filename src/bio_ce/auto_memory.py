@@ -55,10 +55,11 @@ from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 
-# v0.5 V4 (BIO_CE_V05_MODEL.md §10): the fixed list of refusal codes an AI tool can get (tested).
+# v0.5 V4 (BIO_CE_V05_MODEL.md §10): the fixed list of refusal codes an AI tool can get (tested). Owner 2026-11-30:
+# "daily_limit" went with the daily cap on new spaces; "brake" is the edit and retract brakes only (no move brake).
 REFUSAL_CODES = frozenset({
     "needs_user_confirmation", "refused_content", "not_lasting", "invalid_request", "stale_revision",
-    "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "daily_limit", "personal_out",
+    "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "personal_out",
 })
 
 

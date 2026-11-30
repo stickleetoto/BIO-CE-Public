@@ -107,7 +107,8 @@ class ContractTests(unittest.TestCase):
     def test_refusals_have_one_shape_and_a_fixed_code_list(self):
         self.assertEqual(REFUSAL_CODES, {
             "needs_user_confirmation", "refused_content", "not_lasting", "invalid_request", "stale_revision",
-            "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "daily_limit", "personal_out"})
+            "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "personal_out"})
+        # Rule change (owner 2026-11-30): no daily cap on new spaces, so no "daily_limit".
         with self.assertRaises(ValueError):
             refusal("queued_for_review", "x", "y")
 

@@ -1807,6 +1807,10 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.version": "BIO CE control database has an unsupported version.",
     "svc.ctrl.space_description_long": "A space description can be at most 200 characters.",
     "svc.ctrl.space_alias_taken": "Another space already uses this name.",
+    "svc.ctrl.space_text_instruction": "A space's name or description can't contain instructions aimed at an AI "
+                                       "assistant: every connected AI tool reads the space list.",
+    "svc.ctrl.space_text_secret": "A space's name or description can't contain a secret or sensitive identifier "
+                                  "({kinds}): every connected AI tool reads the space list.",
     "svc.ctrl.unknown_connection": "This BIO CE connection is unknown. Reconnect the host in BIO CE.",
     "svc.ctrl.credentials_rejected": "BIO CE rejected this connection's credentials.",
     "svc.ctrl.revoked": "Access for this connection was revoked in BIO CE.",
