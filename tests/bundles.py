@@ -101,6 +101,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # v0.5 V7 (checks the Tk tests made, kept when they go): a backup before the person's move, the skill ZIP never
     # overwrites a file, nothing undone without the preview
     "tests/integration/test_v7_ported_checks.py": ("backup", "overwritten", "without_a_preview"),
+    # dev6 (owner 2026-11-30): undoing one tool's moves changes no revision, skips what moved on, keeps a space that
+    # still holds memories
+    "tests/integration/test_dev6_write_cap_and_move_undo.py": ("apply_moves", "still_holds"),
     # Tests can't reach real user data (the sandbox and its guard)
     "tests/unit/test_test_sandbox.py": None,
 }

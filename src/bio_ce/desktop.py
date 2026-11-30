@@ -332,6 +332,23 @@ class DesktopMemoryService:
 
         return bulk_revert.apply(self._store, control, plan)
 
+    def bulk_move_preview(self, control: ControlStore, connection_id: str, start, end):
+        """What undoing ``connection_id``'s moves in [start, end) would do (owner 2026-11-30); changes nothing."""
+        from bio_ce import bulk_moves
+
+        return bulk_moves.preview(self._store, control, connection_id, start, end)
+
+    def bulk_move_apply(self, control: ControlStore, plan) -> dict:
+        """Undo a previewed set of moves after an automatic backup, and archive the spaces left empty. Not undoable
+        as a batch (owner); each memory's moves stay in its history."""
+        from bio_ce import bulk_moves
+
+        if not any(item["action"] == bulk_moves.UNDO for item in plan.items) and not plan.archive:
+            return {"undone": 0, "skipped": len(plan.items), "archived": 0}
+        self.automatic_backup("before-move-undo", control=control)
+        with control.held_write():
+            return bulk_moves.apply(self._store, control, plan)
+
     def bulk_revert_undo(self, control: ControlStore, batch_id: str):
         """Put a batch's memories back as they were before it (itself a batch that can be undone)."""
         from bio_ce import bulk_revert

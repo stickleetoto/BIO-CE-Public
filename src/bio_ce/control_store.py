@@ -795,15 +795,40 @@ class ControlStore:
         return tuple(_audit(row) for row in rows)
 
     def writes_since(self, connection_id: str, since: timedelta) -> int:
-        """Count write attempts that changed or queued something, for rate limiting."""
+        """Count the memory changes this connection made in the window, for the hourly write cap.
+
+        Owner 2026-11-30: creating a space and moving memories don't count (only memory changes do), and counting
+        starts again when a person releases the cap in the app (``release_write_cap``)."""
         cutoff = (datetime.now(timezone.utc) - since).isoformat(timespec="microseconds").replace("+00:00", "Z")
         with self._lock:
+            released = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
+                                                (f"write_cap_released.{connection_id}",)).fetchone()
+            if released is not None and str(released[0]) > cutoff:
+                cutoff = str(released[0])
             row = self._connection.execute(
                 "SELECT COUNT(*) FROM audit_log WHERE connection_id = ? AND recorded_at >= ? "
-                "AND outcome IN ('created', 'updated', 'queued', 'retracted')",
+                "AND outcome IN ('created', 'updated', 'queued', 'retracted') "
+                "AND action NOT IN ('space-create', 'space-move')",
                 (connection_id, cutoff),
             ).fetchone()
         return int(row[0])
+
+    def write_cap_reached(self, connection_id: str, limit: int) -> bool:
+        """Whether this connection is at its hourly write cap now (shown on its card like a brake)."""
+        return self.writes_since(connection_id, timedelta(hours=1)) >= limit
+
+    def release_write_cap(self, connection_id: str, *, released_by: str) -> None:
+        """A person lets this connection write again at once: the hour's count starts again from now (owner
+        2026-11-30; the cap itself stays and is not a setting)."""
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (f"write_cap_released.{connection_id}", _now(), _now()))
+            self._connection.execute(
+                "INSERT INTO audit_log (recorded_at, connection_id, host, action, outcome, detail_json) "
+                "VALUES (?, ?, 'bio-ce-desktop', 'write-cap', 'released', ?)",
+                (_now(), connection_id, json.dumps({"by": str(released_by)[:80]})))
 
     # Brakes (v0.5 V1, owner 2026-11-24; BIO_CE_V05_MODEL.md §1.2, §4) -------------------------------------------
     # A tripped brake is an app_settings row "brake.<kind>.<connection_id>" holding when it tripped (no new table).
@@ -1054,6 +1079,23 @@ class ControlStore:
             rows = self._connection.execute("SELECT * FROM space_moves WHERE memory_id = ? ORDER BY moved_at, rowid",
                                             (memory_id,)).fetchall()
         return tuple(dict(row) for row in rows)
+
+    def space_moves_by(self, connection_id: str, start: str, end: str) -> tuple[dict[str, Any], ...]:
+        """The moves one connection made in ``start`` <= moved_at < ``end`` (not its undos), newest first."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM space_moves WHERE connection_id = ? AND moved_at >= ? AND moved_at < ? "
+                "AND undoes IS NULL ORDER BY moved_at DESC, rowid DESC", (connection_id, start, end)).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def spaces_created_by(self, connection_id: str, start: str, end: str) -> tuple[str, ...]:
+        """Ids of the spaces one connection created in the period (from the activity log)."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT json_extract(detail_json, '$.space_id') FROM audit_log WHERE connection_id = ? "
+                "AND action = 'space-create' AND outcome = 'created' AND recorded_at >= ? AND recorded_at < ?",
+                (connection_id, start, end)).fetchall()
+        return tuple(str(row[0]) for row in rows if row[0])
 
     # v0.5 V3: the one-time migration (BIO_CE_V05_MODEL.md §5) ---------------------------------------------------
 

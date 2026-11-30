@@ -364,8 +364,11 @@ class AutoMemoryWriter:
             return None
         self.control.record(host=host, connection_id=self.connection_id, action=action, outcome="rate-limited",
                             memory_id=memory_id, detail={"code": "rate_limited"})
+        # Owner 2026-11-30: try again later; this is not something to ask the user about (they can lift it in the
+        # app, where the connection's card shows it).
         return refusal("rate_limited", f"this connection made {self.max_writes_per_hour} memory changes within the "
-                       "last hour", "Wait a while before saving more; nothing was changed.", memory_id=memory_id)
+                       "last hour", "Nothing was changed. Try again later: the limit frees itself within the hour, "
+                       "and the user can also lift it in BIO CE.", memory_id=memory_id)
 
     def _other_author(self, current: MemoryRevision) -> bool:
         """Whether another author wrote this revision: the user, another connection, an import, or unknown."""

@@ -31,6 +31,7 @@ import threading
 from typing import Any, Callable
 
 from bio_ce import brand, display_version
+from bio_ce.auto_memory import MAX_WRITES_PER_HOUR
 from bio_ce.authorship import author_of
 from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.webview import texts as screen_texts
@@ -390,6 +391,9 @@ class Bridge:
                 try:
                     card["refusals"] = sum(control.refusals(status.connection_id).values())
                     card["brakes"] = sorted(control.brakes(status.connection_id))
+                    # Owner 2026-11-30: the hourly write cap shows like a brake, and the person releases it the same way.
+                    if control.write_cap_reached(status.connection_id, MAX_WRITES_PER_HOUR):
+                        card["brakes"].append("rate")
                 except Exception:  # noqa: BLE001 - numbers only
                     card["refusals"], card["brakes"] = 0, []
                 try:
@@ -624,22 +628,37 @@ class Bridge:
         from bio_ce.webview.periods import period_bounds
         start, end = period_bounds(period)
         plan = self._service.bulk_revert_preview(self._control, connection_id, start, end)
+        # Owner 2026-11-30 (dev6): what the connection moved in the period too, and its spaces left empty.
+        moves = self._service.bulk_move_preview(self._control, connection_id, start, end)
         token = secrets.token_hex(8)
-        self._plans = {token: plan}
+        self._plans = {token: (plan, moves)}
         batches = [dict(batch) for batch in self._service.bulk_revert_batches(self._control)
                    if dict(batch).get("connection_id") == connection_id and not dict(batch).get("undoes")][:5]
+        names = {(s.curated.project, s.curated.namespace): self._space_name(s)
+                 for s in self._control.spaces(include_archived=True)}
+        names.setdefault((PERSONAL_SPACE.curated.project, PERSONAL_SPACE.curated.namespace),
+                         self._space_name(PERSONAL_SPACE))
         return {"token": token, "items": [{"title": item.title, "action": item.action} for item in plan.items],
                 "skipped": [{"title": item.title, "reason": item.reason} for item in plan.skipped],
+                "moves": [{"memory_id": item["memory_id"], "title": item["title"], "action": item["action"],
+                           "reason": item.get("reason"), "from": names.get(tuple(item["from"]), item["from"][0]),
+                           "to": names.get(tuple(item["to"]), item["to"][0])} for item in moves.items],
+                "archive": list(moves.archive),
                 "batches": [{"id": b["batch_id"], "at": b["created_at"], "count": b.get("changed", 0),
                              "undone": bool(b.get("undone_by"))} for b in batches]}
 
     @_call
     def bulk_apply(self, token: str) -> dict:
-        plan = self._plans.pop(token, None)
-        if plan is None:
+        pending = self._plans.pop(token, None)
+        if pending is None:
             raise ValueError("Preview again first.")
-        result = self._service.bulk_revert_apply(self._control, plan)
-        return {"batch_id": result.batch_id, "done": len(result.done), "skipped": len(result.skipped)}
+        plan, moves = pending
+        # Revisions first, where the preview found the memories; then the moves (bio_ce.bulk_moves).
+        result = self._service.bulk_revert_apply(self._control, plan) if plan.items else None
+        moved = self._service.bulk_move_apply(self._control, moves)
+        return {"batch_id": result.batch_id if result else None, "done": len(result.done) if result else 0,
+                "skipped": len(result.skipped) if result else 0, "moves_undone": moved["undone"],
+                "moves_skipped": moved["skipped"], "archived": moved["archived"]}
 
     @_call
     def bulk_undo(self, batch_id: str) -> dict:
@@ -714,6 +733,9 @@ class Bridge:
         if not status.connection_id:
             raise ValueError("not connected")
         released = self._control.release_brakes(status.connection_id, released_by="user_app")
+        if self._control.write_cap_reached(status.connection_id, MAX_WRITES_PER_HOUR):
+            self._control.release_write_cap(status.connection_id, released_by="user_app")
+            released = [*released, "rate"]
         return {"released": released}
 
     @_call

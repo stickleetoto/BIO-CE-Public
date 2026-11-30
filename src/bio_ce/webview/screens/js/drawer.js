@@ -189,15 +189,33 @@ BIO.bulk = {
           on: { click: () => { period = key; draw(); } } })));
       body.appendChild(periods);
       if (!preview.ok) return;
-      body.appendChild(BIO.el("p", { cls: "strong", text: preview.items.length ? BIO.t("bulk.will", { count: preview.items.length }) : BIO.t("bulk.none", { who: name }) }));
+      const anyMove = (preview.moves || []).some((m) => m.action === "undo");
+      body.appendChild(BIO.el("p", { cls: "strong", text: preview.items.length ? BIO.t("bulk.will", { count: preview.items.length })
+        : (anyMove ? BIO.t("bulk.will", { count: 0 }) : BIO.t("bulk.none", { who: name })) }));
       const list = BIO.el("ul", { cls: "bulk-list" }, preview.items.slice(0, 50).map((item) =>
         BIO.el("li", { text: item.title + " — " + BIO.t("bulk.action." + item.action) })));
       body.appendChild(list);
       if (preview.skipped.length) body.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("bulk.skipped", { count: preview.skipped.length }) }));
-      if (preview.items.length) {
+      // Owner 2026-11-30 (dev6): the moves in the period, and the spaces this tool made that would be left empty.
+      const moves = (preview.moves || []).filter((m) => m.action === "undo");
+      const movesSkipped = (preview.moves || []).length - moves.length;
+      if (moves.length) {
+        body.appendChild(BIO.el("p", { cls: "strong", text: BIO.t("bulk.moves", { count: moves.length }) }));
+        body.appendChild(BIO.el("ul", { cls: "bulk-list" }, moves.slice(0, 50).map((m) =>
+          BIO.el("li", { text: BIO.t("bulk.move.line", { title: m.title || "—", from: m.to, to: m.from }) }))));
+      }
+      if (movesSkipped) body.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("bulk.move.skipped", { count: movesSkipped }) }));
+      if ((preview.archive || []).length) {
+        body.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("bulk.archive", { names: preview.archive.map((s) => s.name).join(", ") }) }));
+      }
+      if (moves.length || (preview.archive || []).length) body.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("bulk.moves.note") }));
+      if (preview.items.length || moves.length || (preview.archive || []).length) {
         body.appendChild(BIO.button(BIO.t("bulk.apply"), async () => {
           const done = await BIO.call("bulk_apply", preview.token);
-          if (done.ok) { BIO.toast(BIO.t("bulk.done", { count: done.done }), "success"); await BIO.memories.refresh(); draw(); }
+          if (done.ok) {
+            BIO.toast(BIO.t("bulk.done.all", { count: done.done, moved: done.moves_undone, archived: done.archived }), "success");
+            await BIO.memories.refresh(); draw();
+          }
         }, "primary"));
       }
       if (preview.batches.length) {
