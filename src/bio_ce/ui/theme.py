@@ -408,16 +408,17 @@ def apply_window_chrome(window: tk.Misc, colors: Palette) -> None:
 
 
 def app_icon(window: tk.Misc, colors: Palette) -> tk.PhotoImage | None:
-    """Draw a small monochrome mark (stacked memory cards) for the window icon."""
+    """Draw the BIO CE mark (bio_ce.brand: white lines tracing a side-view brain) for the window icon."""
+    from bio_ce import brand
+
     try:
         size = 32
         image = tk.PhotoImage(master=window, width=size, height=size)
-        image.put(colors.accent, to=(2, 2, 30, 30))
+        image.put(colors.accent, to=brand.TILE)
         for corner_x, corner_y in ((2, 2), (29, 2), (2, 29), (29, 29)):
             image.transparency_set(corner_x, corner_y, True)
-        for top in (9, 15, 21):
-            right = 24 if top != 21 else 18
-            image.put(colors.on_accent, to=(8, top, right, top + 3))
+        for line in brand.LINES:
+            image.put(colors.on_accent, to=line)
         return image
     except tk.TclError:
         return None

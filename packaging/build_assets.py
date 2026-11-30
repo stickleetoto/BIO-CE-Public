@@ -3,8 +3,8 @@
 
 """Generate the Windows icon and PyInstaller version resources for a release build.
 
-The icon reproduces the runtime window mark from ``bio_ce.ui.theme.app_icon``
-(three stacked memory cards on the accent tile) so no binary asset is kept in
+The icon reproduces the runtime window mark (``bio_ce.brand``: white text lines
+tracing a side-view brain on the accent tile) so no binary asset is kept in
 source control. Output is deterministic for a given version string.
 """
 
@@ -33,11 +33,20 @@ def _inside_tile(x: float, y: float) -> bool:
     return (x - cx) ** 2 + (y - cy) ** 2 <= radius * radius
 
 
+# The owner's mark (2026-11-30): white lines that trace a side-view brain. A copy of bio_ce.brand.LINES (this script
+# runs without the package); tests/unit/test_brand_mark.py keeps them equal.
+LINES = (
+    (10, 6, 22, 8),
+    (6, 10, 26, 12),
+    (6, 14, 26, 16),
+    (8, 18, 18, 20),
+    (20, 18, 26, 20),
+    (20, 22, 22, 26),
+)
+
+
 def _inside_bar(x: float, y: float) -> bool:
-    for top, right in ((9.0, 24.0), (15.0, 24.0), (21.0, 18.0)):
-        if 8.0 <= x <= right and top <= y <= top + 3.0:
-            return True
-    return False
+    return any(left <= x <= right and top <= y <= bottom for left, top, right, bottom in LINES)
 
 
 def render(size: int) -> list[tuple[int, int, int, int]]:
