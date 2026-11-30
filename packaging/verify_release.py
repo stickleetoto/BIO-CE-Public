@@ -325,13 +325,25 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
         if len(parts) == 2:
             headers.add(f"{canonical(parts[0])} {parts[1]}")
     missing = []
-    for line in (repo / "requirements-mcp.lock.txt").read_text(encoding="utf-8").splitlines():
-        match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;]+)", line)
-        if match and f"{canonical(match.group(1))} {match.group(2)}" not in headers:
-            missing.append(f"{match.group(1)}=={match.group(2)}")
+    locks = [repo / "requirements-mcp.lock.txt"] + [p for p in (repo / "requirements-webview.lock.txt",) if p.is_file()]
+    for lock in locks:  # v0.5 V6: the webview screens' packages too
+        for line in lock.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;]+)", line)
+            if match and f"{canonical(match.group(1))} {match.group(2)}" not in headers:
+                missing.append(f"{match.group(1)}=={match.group(2)}")
     extras = {name: name.lower() in notices.lower() for name in ("CPython", "Tcl", "PyInstaller", "Inno Setup")}
+    if len(locks) > 1:
+        extras["WebView2 SDK"] = "webview2 sdk" in notices.lower()
     check("license notices", bool(notices) and not missing and all(extras.values()), missing=missing,
           runtime_components=extras)
+
+    # v0.5 V6: the webview screens are in the app and carry the page policy (rule 2).
+    screens = payload / "_internal" / "bio_ce" / "webview" / "screens"
+    index = screens / "index.html"
+    page = index.read_text(encoding="utf-8") if index.is_file() else ""
+    scripts = sorted(p.name for p in (screens / "js").glob("*.js")) if (screens / "js").is_dir() else []
+    check("webview screens in the app", bool(page) and "default-src 'self'" in page and len(scripts) >= 5,
+          scripts=scripts)
     return checks
 
 

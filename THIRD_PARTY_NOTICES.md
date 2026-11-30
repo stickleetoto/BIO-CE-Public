@@ -81,11 +81,12 @@ The library versions inside CPython were read from the developer PC's CPython 3.
 SQLite is the exception: both executables carry the official sqlite.org `sqlite3.dll` named above (its SHA3-256 checked
 against the value sqlite.org publishes), and the release check fails on any other file or on a version before 3.51.3.
 
-## For the v0.5 webview screens (chosen 2026-11-29, not in the executables yet)
+## The v0.5 webview screens (in `BIO-CE.exe` since 0.5.0-dev4)
 
-The owner chose pywebview 6.2.1 for the v0.5 screens. These components come in with them; they are listed now so the
-notices are ready before the screens ship. Versions are pinned with hashes in the measurement lock file (outside this
-repository) and move into a lock file here with the screens.
+The owner chose pywebview 6.2.1 for the v0.5 screens (2026-11-29). These components are in `BIO-CE.exe` only (not in
+`BIO-CE-MCP.exe`), pinned with hashes in `requirements-webview.lock.txt`. The installed notices file carries their
+texts; for proxy_tools and the WebView2 SDK it uses the copies in `packaging/notices`. pywebview's files for other
+systems (Android, 32-bit and ARM Windows) are left out of the build.
 
 | Component | Version | License | Note |
 |---|---|---|---|
@@ -95,7 +96,7 @@ repository) and move into a lock file here with the screens.
 | bottle | 0.13.4 | MIT | pywebview needs it installed; BIO CE loads its screens as files, without a server |
 | proxy_tools | 0.1.0 | MIT (package), code adapted from Werkzeug (BSD-3-Clause) | Ships no license file; both texts are below |
 | typing_extensions | 4.16.0 | PSF-2.0 | Already bundled (table above) |
-| Microsoft WebView2 SDK (`Microsoft.Web.WebView2.Core.dll`, `…WinForms.dll`, `WebView2Loader.dll`, inside pywebview) | as shipped in pywebview 6.2.1 | Microsoft's BSD-style license for the WebView2 SDK | The WebView2 runtime itself is part of Windows and is not shipped |
+| Microsoft WebView2 SDK (`Microsoft.Web.WebView2.Core.dll`, `…WinForms.dll`, `WebView2Loader.dll`, inside pywebview) | 1.0.3856.49 | Microsoft's BSD-style license (the package's LICENSE.txt, with its NOTICE.txt) | The WebView2 runtime itself is part of Windows and is not shipped |
 | domJSON (`dom_json.js`, inside pywebview) | 0.1.2 | MIT | Copyright (c) 2013 Alex Zaslavsky |
 | polyfill.js (inside pywebview) | — | MIT (its parts name their authors) | |
 

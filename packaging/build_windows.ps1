@@ -126,7 +126,9 @@ $common = @(
     '--exclude-module', '_distutils_hack', '--exclude-module', 'distutils'
 )
 if (-not $PackageOnly) {
-    & $Python -m PyInstaller @common '--windowed' '--name' 'BIO-CE' '--version-file' (Join-Path $assets 'gui-version.txt') '--distpath' $guiDist '--workpath' $guiWork (Join-Path $repo 'src\bio_ce\gui_entry.py')
+    # v0.5 V6: the webview screens (HTML, CSS, scripts) go beside the code that opens them.
+    $screens = (Join-Path $repo 'src\bio_ce\webview\screens') + ';bio_ce\webview\screens'
+    & $Python -m PyInstaller @common '--windowed' '--add-data' $screens '--name' 'BIO-CE' '--version-file' (Join-Path $assets 'gui-version.txt') '--distpath' $guiDist '--workpath' $guiWork (Join-Path $repo 'src\bio_ce\gui_entry.py')
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build BIO-CE.exe.' }
     & $Python -m PyInstaller @common '--console' '--name' 'BIO-CE-MCP' '--version-file' (Join-Path $assets 'mcp-version.txt') '--distpath' $mcpDist '--workpath' $mcpWork (Join-Path $repo 'src\bio_ce\mcp_entry.py')
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed to build BIO-CE-MCP.exe.' }
@@ -156,6 +158,18 @@ foreach ($app in @($guiApp, $mcpApp)) {
     }
 }
 Write-Output "SQLite: $($sqliteLock.version) in both executables ($($sqliteLock.dll_sha256))"
+
+# v0.5 V6: pywebview carries files for other systems; BIO CE is Windows x64 only.
+$webviewLib = Join-Path $guiApp '_internal\webview\lib'
+if (Test-Path -LiteralPath $webviewLib) {
+    foreach ($item in @('pywebview-android.jar', 'WebBrowserInterop.x86.dll', 'runtimes\win-x86', 'runtimes\win-arm64')) {
+        $path = Join-Path $webviewLib $item
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $guiApp '_internal\bio_ce\webview\screens\index.html'))) {
+    throw 'The webview screens are missing from BIO-CE.exe.'
+}
 
 $leakedCrt = Get-ChildItem -LiteralPath $guiApp, $mcpApp -Recurse -File |
     Where-Object { $_.Name -like 'api-ms-win-*.dll' -or $_.Name -ieq 'ucrtbase.dll' }

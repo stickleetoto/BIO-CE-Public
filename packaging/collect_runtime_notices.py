@@ -26,6 +26,30 @@ CPYTHON_INCORPORATED_SOURCE = "https://github.com/python/cpython/blob/v3.12.10/D
 # (build_windows.ps1 --exclude-module); its license text stays below, marked so.
 NOT_BUNDLED = {"setuptools"}
 
+NOTICES = Path(__file__).resolve().parent / "notices"
+# v0.5 V6: the webview screens' packages (owner 2026-11-29/30), pinned in their own lock file beside the MCP one.
+WEBVIEW_LOCK = Path(__file__).resolve().parents[1] / "requirements-webview.lock.txt"
+# A pinned package that ships no license file: the text BIO CE keeps for it (packaging/notices).
+FALLBACK_LICENSES = {"proxy_tools": NOTICES / "proxy_tools-0.1.0-LICENSE.txt"}
+# Code inside a package that has its own license (pywebview carries Microsoft's WebView2 SDK and two MIT scripts).
+EMBEDDED = (
+    ("Microsoft WebView2 SDK 1.0.3856.49 (Microsoft.Web.WebView2.Core.dll, .WinForms.dll, WebView2Loader.dll, inside "
+     "pywebview)", (NOTICES / "webview2-sdk-1.0.3856.49-LICENSE.txt", NOTICES / "webview2-sdk-1.0.3856.49-NOTICE.txt")),
+    ("domJSON and polyfill.js (inside pywebview)", (NOTICES / "pywebview-6.2.1-js-MIT.txt",)),
+)
+
+
+def _lock_files(lock_path: Path) -> list[Path]:
+    """The MCP lock and, when it is there, the webview screens' lock."""
+    return [lock_path] + ([WEBVIEW_LOCK] if WEBVIEW_LOCK.is_file() and WEBVIEW_LOCK != lock_path else [])
+
+
+def _all_locked_names(lock_path: Path) -> list[str]:
+    names: list[str] = []
+    for path in _lock_files(lock_path):
+        names += [name for name in _locked_names(path) if name.lower() not in {n.lower() for n in names}]
+    return names
+
 
 def _locked_names(lock_path: Path) -> list[str]:
     names: list[str] = []
@@ -74,7 +98,7 @@ def summary_lines(lock_path: Path, *, inno_version: str = "6") -> list[str]:
     """The table at the top (owner, 2026-11-22): every bundled component with its version and license, read from
     the installed distributions; THIRD_PARTY_NOTICES.md in the repository holds the same list."""
     rows: list[tuple[str, str, str]] = []
-    for name in _locked_names(lock_path):
+    for name in _all_locked_names(lock_path):
         try:
             distribution = metadata.distribution(name)
         except metadata.PackageNotFoundError:
@@ -92,6 +116,7 @@ def summary_lines(lock_path: Path, *, inno_version: str = "6") -> list[str]:
         ("CPython", runtime, "PSF-2.0 and the Windows-build conditions below"),
         ("Tcl/Tk", "8.6", "TCL (BSD-style)"),
         ("Microsoft Visual C++ runtime", f"from CPython {runtime}", "Microsoft Distributable Code terms"),
+        ("Microsoft WebView2 SDK", "1.0.3856.49 (in pywebview)", "Microsoft BSD-style license"),
         ("PyInstaller bootloader", bootloader, "GPL-2.0-or-later WITH Bootloader-exception"),
         ("Inno Setup", inno_version, "Inno Setup License"),
     ]
@@ -110,12 +135,13 @@ def collect(lock_path: Path, output: Path, *, version: str, installer_license: P
         "",
         *summary_lines(lock_path),
         "",
-        "The following license texts are copied from exact installed distributions resolved by requirements-mcp.lock.txt.",
+        "The following license texts are copied from exact installed distributions resolved by requirements-mcp.lock.txt",
+        "and requirements-webview.lock.txt (a package that ships none gets the text kept in packaging/notices).",
         "Each upstream component remains under its own license. BIO CE does not relicense these components.",
         "",
     ]
     missing: list[str] = []
-    for name in _locked_names(lock_path):
+    for name in _all_locked_names(lock_path):
         try:
             distribution = metadata.distribution(name)
         except metadata.PackageNotFoundError:
@@ -127,6 +153,9 @@ def collect(lock_path: Path, output: Path, *, version: str, installer_license: P
             or "See included license text"
         )
         files = _license_files(distribution)
+        fallback = FALLBACK_LICENSES.get(name.lower().replace("-", "_"))
+        if not files and fallback is not None and fallback.is_file():
+            files = [(f"packaging/notices/{fallback.name} (the package ships none)", fallback.read_bytes())]
         sections.extend(
             [
                 "=" * 78,
@@ -147,6 +176,14 @@ def collect(lock_path: Path, output: Path, *, version: str, installer_license: P
                 ]
             )
 
+    if any(name.lower() == "pywebview" for name in _all_locked_names(lock_path)):
+        for title, paths in EMBEDDED:
+            sections.extend(["=" * 78, title, ""])
+            for path in paths:
+                if not path.is_file():
+                    missing.append(f"{title}: {path.name}")
+                    continue
+                sections.extend([f"--- {path.name} ---", path.read_text(encoding="utf-8").strip(), ""])
     candidates = (Path(sys.base_prefix) / "LICENSE.txt", Path(sys.base_prefix) / "LICENSE")
     python_license = next((path for path in candidates if path.is_file()), None)
     if python_license is None:
