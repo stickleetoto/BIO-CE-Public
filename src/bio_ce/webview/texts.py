@@ -328,6 +328,7 @@ KO: dict[str, str] = {
     "import.commit": "가져오기",
     "import.done": "{count}개를 가져왔습니다.",
     "import.empty": "가져올 줄을 찾지 못했습니다.",
+    "import.replaced": "보이지 않는 제어 문자 {count}개를 빈칸으로 바꿨습니다. 줄바꿈과 탭은 그대로입니다.",
     # Copy context
     "copy.title": "내 맥락 복사",
     "copy.spaces": "넣을 공간",
@@ -678,6 +679,7 @@ EN: dict[str, str] = {
     "import.commit": "Import",
     "import.done": "Imported {count}.",
     "import.empty": "No lines to import were found.",
+    "import.replaced": "{count} invisible control characters became blanks. Line breaks and tabs stay as they are.",
     "copy.title": "Copy my context",
     "copy.spaces": "Spaces",
     "copy.length": "Length",

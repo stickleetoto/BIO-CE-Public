@@ -10,15 +10,16 @@ refuses C0 controls except tab, CR, and LF; an import splits lines first, so an 
 
 from __future__ import annotations
 
+from pathlib import Path
 import tempfile
 import unittest
 
-from bio_ce.control_store import MODE_AUTO_MEMORY
-from bio_ce.desktop import AppDataPaths, BIOCEDesktop, DesktopMemoryService
+from bio_ce.control_store import ControlStore, control_database_for
+from bio_ce.desktop import AppDataPaths, DesktopMemoryService
 from bio_ce.importer import parse_text
-from bio_ce.spaces import PERSONAL_SPACE
-from tests.integration.test_auto_memory_ui import FakeManagedConnections
-from tests.integration.test_desktop_ui_redesign import new_root
+from bio_ce.webview import texts as screen_texts
+from bio_ce.webview.bridge import Bridge, Context
+from tests.integration.test_webview_bridge import FakeDialogs
 
 TEXT = ("[2025-01-12] - The user\x01 likes\ttabs\x07 in Go code.\n"
         "[2025-01-13] - The team ships on Fridays.\r\n"
@@ -50,54 +51,46 @@ class ControlCharacterParseTests(unittest.TestCase):
 
 
 class ControlCharacterImportTests(unittest.TestCase):
+    """v0.5 V7: through the webview bridge (Settings → Import) instead of the Tk import page."""
+
     def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory(prefix="bio-ce-import-controls-")
-        self.paths = AppDataPaths.under(self.temp.name)
+        temp = tempfile.TemporaryDirectory(prefix="bio-ce-import-controls-")
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.paths = AppDataPaths.under(self.folder / "BIO-CE")
         self.service = DesktopMemoryService(self.paths.user_database)
-        self.connections = FakeManagedConnections(self.paths.user_database)
-        self.control = self.connections.control
-        self.control.set_mode(self.connections.grant.connection_id, MODE_AUTO_MEMORY)
-        self.root = new_root()
-        self.app = BIOCEDesktop(self.root, self.service, self.paths, self.connections)
-        self.root.update()
-        self.app.show_page("import")
-        self.page = self.app.importer
-        self.root.update()
+        self.addCleanup(self.service.close)
+        self.control = ControlStore(control_database_for(self.paths.user_database))
+        self.addCleanup(self.control.close)
+        self.control.set_ui_language("en")
+        self.dialogs = FakeDialogs()
+        self.bridge = Bridge(Context(paths=self.paths, dialogs=self.dialogs, service=self.service,
+                                     control=self.control))
 
-    def tearDown(self) -> None:
-        self.app.tasks.wait(10)
-        self.app.editor.load(None)
-        self.app.close()
-        self.connections.close()
-        self.temp.cleanup()
-
-    def preview(self, text: str) -> None:
-        self.page.set_text(text)
-        self.assertTrue(self.page.choose_destination("general"))
-        self.page.start_preview()
-        self.app.tasks.wait(30)
-        self.root.update()
+    def preview(self, text: str) -> dict:
+        source = self.folder / "export.txt"
+        source.write_bytes(text.encode("utf-8"))
+        self.dialogs.ask_open_file = lambda kinds=None: str(source)
+        result = self.bridge.import_preview("chatgpt", "general")
+        self.assertTrue(result["ok"], result)
+        return result
 
     def test_the_preview_says_how_many_changed_and_the_text_saved_is_what_it_showed(self):
-        self.preview(TEXT)
-        self.assertEqual(self.page.preview.summary()["replaced"], 6)
-        self.assertTrue(self.page.replaced_note.winfo_manager())
-        self.assertEqual(self.page.replaced_note.cget("text"),
+        result = self.preview(TEXT)
+        self.assertEqual(result["replaced"], 6)
+        self.assertEqual(screen_texts.texts("en")["import.replaced"].format(count=result["replaced"]),
                          "6 invisible control characters became blanks. Line breaks and tabs stay as they are.")
-        shown = [item.content for item in self.page.preview.items]
-        spaces = (*self.control.spaces(), PERSONAL_SPACE)
-        self.service.import_service(self.control, spaces).commit(self.page.preview)
+        shown = [item["content"] for item in result["items"]]
+        self.assertTrue(self.bridge.import_commit(result["token"])["ok"])
         # Rule change, v0.5 V4c (BIO_CE_V05_MODEL.md §3): imported entries are memories of the space at once (they
         # were in its inbox).
-        general = next(space for space in spaces if space.space_id == "general")
+        general = next(space for space in self.control.spaces() if space.space_id == "general")
         saved = sorted(item.content for item in self.service._store.list_current(general.curated, limit=50))
         self.assertEqual(saved, sorted(shown))
         self.assertIn("The user  likes\ttabs  in Go code.", saved)  # the tab is stored as it was
 
     def test_without_control_characters_there_is_no_line(self):
-        self.preview("[2025-01-13] - The team ships on Fridays.\n")
-        self.assertEqual(self.page.preview.summary()["replaced"], 0)
-        self.assertFalse(self.page.replaced_note.winfo_manager())
+        self.assertEqual(self.preview("[2025-01-13] - The team ships on Fridays.\n")["replaced"], 0)
 
 
 if __name__ == "__main__":

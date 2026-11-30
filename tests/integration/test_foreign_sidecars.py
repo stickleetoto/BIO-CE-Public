@@ -514,35 +514,41 @@ class BackupTests(_Fixture):
 
 class ExplanationTextTests(unittest.TestCase):
     def test_the_app_says_which_file_where_and_what_to_do_in_both_languages(self):
-        from bio_ce.ui.dialogs import leftover_sidecars_text
-        from bio_ce.ui.i18n import language, set_language
+        """Owner 2026-11-24 item 1: the first step is always a copy of the whole data folder; then what to do, saying
+        that moving a -wal that was BIO CE's own (a misjudgment) leaves its last changes only in the copy.
 
-        """Owner 2026-11-24 item 1: the first step is always a copy of the whole data folder; then each choice with
-        its result, saying that moving a -wal that was BIO CE's own (a misjudgment) loses its last changes."""
-        database = Path(tempfile.gettempdir()) / "data" / "memories.sqlite3"
-        before = language()
-        words = {"ko": ("데이터 폴더 전체", "다른 위치에 복사", "마지막 쓰기를 잃습니다", "복사본에만"),
-                 "en": ("the whole data folder", "to another place", "the last changes in it are lost",
-                        "only in your copy")}
-        try:
+        v0.5 V7: the webview start screen (BIO.start.problem: the text, then the two files with their full paths)
+        instead of the Tk notice."""
+        from unittest.mock import patch
+
+        from bio_ce.desktop import AppDataPaths
+        from bio_ce.webview import app as webapp
+        from bio_ce.webview import texts as screen_texts
+        from bio_ce.webview.bridge import Bridge, Context
+
+        root = Path(tempfile.gettempdir()) / "bio-ce-explanation"
+        paths = AppDataPaths.under(root)
+        database = paths.user_database
+        words = {"ko": ("데이터 폴더 전체", "다른 곳에 복사", "복사본에만"),
+                 "en": ("the whole data folder", "somewhere else", "stay only in the copy")}
+        for reason in (sidecars.NOT_WRITTEN_HERE, sidecars.FILE_CHANGED):
+            context = Context(paths=paths, dialogs=None)
+            with patch("bio_ce.desktop.privacy_acknowledged", return_value=True), \
+                    patch("bio_ce.desktop.DesktopMemoryService", side_effect=LeftoverSidecarsError(database, reason)):
+                webapp.open_data(context)
+            overview = Bridge(context).overview()
+            self.assertEqual(overview["state"], "refused")
+            self.assertEqual(overview["problem"]["files"], [f"{database}-wal", f"{database}-shm"],
+                             "both files with the folder they are in")
             for code in ("ko", "en"):
-                for reason in (sidecars.NOT_WRITTEN_HERE, sidecars.FILE_CHANGED):
-                    with self.subTest(language=code, reason=reason):
-                        set_language(code)
-                        title, parts = leftover_sidecars_text(LeftoverSidecarsError(database, reason))
-                        self.assertTrue(title)
-                        kinds = [kind for kind, _text in parts]
-                        self.assertEqual(kinds[:3], ["why", "first", "then"], "the copy comes first, always")
-                        self.assertEqual(kinds.count("choice"), 3)
-                        self.assertEqual(kinds.count("result"), 3)
-                        text = "\n".join(part for _kind, part in parts)
-                        for part in ("memories.sqlite3-wal", "memories.sqlite3-shm", str(database.parent),
-                                     *words[code]):
-                            self.assertIn(part, text)
-                        first = parts[1][1]
-                        self.assertIn(words[code][0], first)
-        finally:
-            set_language(before)
+                with self.subTest(language=code, reason=reason):
+                    texts = screen_texts.texts(code)
+                    self.assertTrue(texts["start.refused.title"])
+                    body = texts["start.refused.body"].format(name=overview["problem"]["name"])
+                    for part in ("memories.sqlite3", *words[code]):
+                        self.assertIn(part, body)
+                    self.assertLess(body.index(words[code][0]), body.index("-wal", body.index(words[code][0])),
+                                    "the copy comes first, before moving the files")
 
     def test_the_ai_tools_error_says_to_copy_the_folder_first(self):
         text = str(LeftoverSidecarsError(Path("x") / "memories.sqlite3", sidecars.NOT_WRITTEN_HERE))

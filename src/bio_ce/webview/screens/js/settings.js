@@ -206,6 +206,7 @@ BIO.importer = {
       BIO.el("span", { text: " " + item.content }))));
     const ok = await BIO.modal({ title: BIO.t("import.title") + " · " + preview.file,
       message: BIO.t("import.preview", { new: counts.new || 0, exists: counts.exists || 0, skipped }), body: list,
+      points: preview.replaced ? [BIO.t("import.replaced", { count: preview.replaced })] : undefined,
       confirmText: preview.ready ? BIO.t("import.commit") : null });
     if (!ok || !preview.ready) return;
     const done = await BIO.call("import_commit", preview.token);

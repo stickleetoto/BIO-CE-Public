@@ -830,7 +830,9 @@ class Bridge:
         return {"token": token, "file": Path(path).name,
                 "items": [{"content": item.content[:SUMMARY_CHARS], "state": item.state,
                            "sensitive": bool(item.sensitive)} for item in preview.items[:LIST_LIMIT]],
-                "counts": states, "ready": preview.ready()}
+                "counts": states, "ready": preview.ready(),
+                # Invisible control characters that became blanks (v0.4.5 item E; the Tk page said so too).
+                "replaced": int(preview.summary().get("replaced", 0))}
 
     @_call
     def import_commit(self, token: str) -> dict:

@@ -126,7 +126,9 @@ def open_data(context: Context) -> None:
         return
     except DiskSpaceError as exc:
         context.state = "disk"
-        context.problem = {"kind": "disk", "name": exc.database.name, "files": [], "detail": str(exc)}
+        # The full path, so the person sees which drive (the Tk notice named the data folder too).
+        context.problem = {"kind": "disk", "name": exc.database.name, "files": [str(exc.database)],
+                           "detail": str(exc)}
         return
     context.service, context.connections, context.control = service, manager, manager.control
     context.state = "ready"

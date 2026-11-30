@@ -299,20 +299,26 @@ class FullDriveOpenTests(_Fixture):
         self.assertIn("Kept", out.getvalue())
 
     def test_the_app_says_the_drive_is_full_in_both_languages(self):
-        from bio_ce.storage.sidecars import DiskSpaceError
-        from bio_ce.ui.dialogs import disk_space_text
-        from bio_ce.ui.i18n import language, set_language
+        # v0.5 V7: the webview start screen (BIO.start.problem) instead of the Tk notice.
+        from bio_ce.webview import app as webapp
+        from bio_ce.webview import texts as screen_texts
+        from bio_ce.webview.bridge import Bridge, Context
 
-        before = language()
-        try:
-            for code, word in (("ko", "공간"), ("en", "space")):
-                set_language(code)
-                title, text = disk_space_text(DiskSpaceError(self.database, disk_full=True))
-                self.assertTrue(title)
-                self.assertIn(word, text)
-                self.assertIn(str(self.database.parent), text)
-        finally:
-            set_language(before)
+        context = Context(paths=self.paths, dialogs=None)
+        with full_drive(self.folder):
+            webapp.open_data(context)
+        self.assertEqual(context.state, "disk")
+        self.assertIsNone(context.service, "nothing was opened for writing")
+        overview = Bridge(context).overview()
+        self.assertEqual(overview["state"], "disk")
+        self.assertEqual(overview["problem"]["files"], [str(self.database)], "the screen shows where")
+        for code, word in (("ko", "공간"), ("en", "space")):
+            with self.subTest(language=code):
+                words = screen_texts.texts(code)
+                self.assertTrue(words["start.disk.title"])
+                body = words["start.disk.body"].format(name=overview["problem"]["name"])
+                self.assertIn(word, body)
+                self.assertIn("memories.sqlite3", body)
 
 
 if __name__ == "__main__":
