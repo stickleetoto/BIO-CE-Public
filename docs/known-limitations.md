@@ -25,6 +25,8 @@
 ## v0.5 (in development)
 
 - **Development builds (0.5.0.devN) are not releases.** They are built for the owner's own use and are not published.
+- The installer and the programs it installs are **not code-signed**, and memories are **not encrypted** (plain SQLite
+  files in `%LOCALAPPDATA%\BIO-CE`, readable by any program running as your Windows user).
 - **v0.5 removed** conversation capture, sorting suggestions, the review queue, the inbox and the saving modes. The
   v0.4.5 items below about capture, candidates, cards, "Approve all shown", the Stop hook saving into the inbox, and
   Discard no longer apply. Nothing waits for review: a write the policy allows is saved at once, anything else is
@@ -37,6 +39,21 @@
 - **The memory export has no inbox option any more.** Use the migration's export for what an older version left.
 - **Going back to v0.4.x** keeps working (the tables and columns stay; no schema change). v0.4.x shows the old
   items as the migration left them; it doesn't undo the migration.
+- **The screens need the Microsoft Edge WebView2 Runtime** (part of Windows 11; the version is shown under Settings →
+  Diagnostics). Without it BIO CE says so and closes. The screens are a local page in a WebView2 window: no web
+  server, nothing loaded from outside the app, memory text shown as text only, and the page can call only a fixed
+  list of app functions. WebView2 itself is Microsoft's and is updated by Windows, not by BIO CE.
+- **WebView2 keeps a temporary profile while the window is open** in your temporary folder and deletes it when the
+  window closes; if BIO CE is ended by force, that folder can stay behind there (it holds no memory data; memories
+  reach the page only through the app's functions).
+- **You can't type or edit a memory in the app.** Memories come from your AI tools (saved only when the tool says
+  you stated or confirmed them) and from imports. In the app you read, mark wrong, go back to a version, undo what one
+  tool wrote, move, and forget completely.
+- **BIO CE takes the AI tool's word for "you stated or confirmed it".** A tool that reads files and pages could still
+  save such text as something you said; such a save shows its author, and you can go back or mark it wrong.
+- **An AI tool can make project spaces and move memories** (5 new spaces a day and 30 moves an hour per connection;
+  never out of Personal). Each move is listed in the memory's drawer and can be undone.
+- **Display scaling of 125% and 150% has not been checked with the new screens.** WebView2 scales the page itself.
 
 ## v0.4.5 (in development; draft)
 
