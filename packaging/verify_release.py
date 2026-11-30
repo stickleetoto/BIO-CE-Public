@@ -344,6 +344,13 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
     scripts = sorted(p.name for p in (screens / "js").glob("*.js")) if (screens / "js").is_dir() else []
     check("webview screens in the app", bool(page) and "default-src 'self'" in page and len(scripts) >= 5,
           scripts=scripts)
+    # pywebview's WebView2 module looks up all three runtime folders when it loads; the first dev4 build had two
+    # removed and stopped at start ("Cannot find win-arm64", 2026-11-30).
+    if page:
+        runtimes = payload / "_internal" / "webview" / "lib" / "runtimes"
+        found = {name: (runtimes / name / "native").is_dir() for name in ("win-arm64", "win-x64", "win-x86")}
+        loader = (runtimes / "win-x64" / "native" / "WebView2Loader.dll").is_file()
+        check("webview runtime folders", all(found.values()) and loader, folders=found, x64_loader=loader)
     return checks
 
 

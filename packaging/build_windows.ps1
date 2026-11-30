@@ -123,7 +123,10 @@ $common = @(
     # Owner 2026-11-24 item D: setuptools is not in the executables. Nothing BIO CE runs imports it (cffi's build
     # helpers and pywin32's demos do, and neither runs); it carried LGPL-3.0 and MPL-2.0 files (THIRD_PARTY_NOTICES.md).
     '--exclude-module', 'setuptools', '--exclude-module', 'pkg_resources',
-    '--exclude-module', '_distutils_hack', '--exclude-module', 'distutils'
+    '--exclude-module', '_distutils_hack', '--exclude-module', 'distutils',
+    # v0.5 V6: clr_loader (pywebview's .NET bridge) imports cffi.FFI, whose compile helpers reach distutils through
+    # this shim; clr_loader only opens DLLs (no compiling), so the shim stays out and so does distutils.
+    '--exclude-module', 'cffi._shimmed_dist_utils'
 )
 if (-not $PackageOnly) {
     # v0.5 V6: the webview screens (HTML, CSS, scripts) go beside the code that opens them.
@@ -159,10 +162,12 @@ foreach ($app in @($guiApp, $mcpApp)) {
 }
 Write-Output "SQLite: $($sqliteLock.version) in both executables ($($sqliteLock.dll_sha256))"
 
-# v0.5 V6: pywebview carries files for other systems; BIO CE is Windows x64 only.
+# v0.5 V6: pywebview carries files for other systems; BIO CE is Windows x64 only. The runtimes\win-x86 and
+# runtimes\win-arm64 folders stay: pywebview's WebView2 module looks all three up when it loads and stops without
+# them (the first dev4 build on 2026-11-30 did, "Cannot find win-arm64").
 $webviewLib = Join-Path $guiApp '_internal\webview\lib'
 if (Test-Path -LiteralPath $webviewLib) {
-    foreach ($item in @('pywebview-android.jar', 'WebBrowserInterop.x86.dll', 'runtimes\win-x86', 'runtimes\win-arm64')) {
+    foreach ($item in @('pywebview-android.jar', 'WebBrowserInterop.x86.dll')) {
         $path = Join-Path $webviewLib $item
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }

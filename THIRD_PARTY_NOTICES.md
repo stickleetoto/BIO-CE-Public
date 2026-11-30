@@ -85,8 +85,8 @@ against the value sqlite.org publishes), and the release check fails on any othe
 
 The owner chose pywebview 6.2.1 for the v0.5 screens (2026-11-29). These components are in `BIO-CE.exe` only (not in
 `BIO-CE-MCP.exe`), pinned with hashes in `requirements-webview.lock.txt`. The installed notices file carries their
-texts; for proxy_tools and the WebView2 SDK it uses the copies in `packaging/notices`. pywebview's files for other
-systems (Android, 32-bit and ARM Windows) are left out of the build.
+texts; for proxy_tools and the WebView2 SDK it uses the copies in `packaging/notices`. pywebview's Android file and
+its 32-bit browser interop file are left out of the build.
 
 | Component | Version | License | Note |
 |---|---|---|---|
