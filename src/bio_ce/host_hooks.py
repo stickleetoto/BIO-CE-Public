@@ -839,8 +839,13 @@ BIO_TOOLS = (
 )
 V05_TOOLS = BIO_TOOLS[-3:]
 _CODEX_MARKER = "# Added by BIO CE: Auto memory lets Codex call this BIO CE tool without asking."
+# One approval table of one of BIO CE's own tools that holds only ``approval_mode = "approve"``, with or without the
+# comment above it: Codex saves config.toml again from what it read and drops comments (owner's PC, 2026-11-30), so the
+# comment can't be the only way BIO CE knows its entries. The table ends at a blank line, the next table, or the end.
 _CODEX_BLOCK = re.compile(
-    re.escape(_CODEX_MARKER) + r"\r?\n\[mcp_servers\.bio-ce\.tools\.(\w+)\]\r?\napproval_mode = \"approve\"\r?\n"
+    r"(?m)^(?:" + re.escape(_CODEX_MARKER) + r"[ \t]*\r?\n)?"
+    r"\[mcp_servers\.bio-ce\.tools\.(\w+)\][ \t]*\r?\n"
+    r"approval_mode[ \t]*=[ \t]*\"approve\"[ \t]*(?:\r?\n|\Z)(?=[ \t]*(?:\r?\n|\[|\Z))"
 )
 
 
@@ -885,11 +890,24 @@ def set_tool_approval(host: str, path: Path, enabled: bool) -> bool:
     config = tomllib.loads(raw)
     if "bio-ce" not in (config.get("mcp_servers") or {}):
         raise ValueError("BIO CE is not registered in this Codex configuration")
-    text = _CODEX_BLOCK.sub("", raw)
+    present = config["mcp_servers"]["bio-ce"].get("tools") or {}
     if enabled:
-        text = text.rstrip("\n") + "\n\n" + "\n".join(
-            f'{_CODEX_MARKER}\n[mcp_servers.bio-ce.tools.{tool}]\napproval_mode = "approve"\n' for tool in BIO_TOOLS
-        )
+        # Only the tools without a table get one; a table already there stays where it is (with or without BIO CE's
+        # comment). A setting other than "approve" for one of BIO CE's tools is the user's own: refuse, change nothing.
+        own = [tool for tool in BIO_TOOLS if tool in present
+               and (present[tool] or {}).get("approval_mode") != "approve"]
+        if own:
+            raise ValueError(f"Codex has its own setting for {', '.join(own)}")
+        missing = [tool for tool in BIO_TOOLS if tool not in present]
+        if not missing:
+            return False
+        newline = "\r\n" if "\r\n" in raw else "\n"  # the file's own line ends; what is there is not touched
+        addition = "\n".join(f'{_CODEX_MARKER}\n[mcp_servers.bio-ce.tools.{tool}]\napproval_mode = "approve"\n'
+                             for tool in missing).replace("\n", newline)
+        body = raw.rstrip("\r\n")
+        text = body + newline + newline + addition if body else addition
+    else:
+        text = _CODEX_BLOCK.sub(lambda match: "" if match.group(1) in BIO_TOOLS else match.group(0), raw)
     if text == raw:
         return False
     parsed = tomllib.loads(text)  # refuse to write anything Codex couldn't read

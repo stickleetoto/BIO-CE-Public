@@ -41,8 +41,14 @@ LIST_LIMIT = 300
 IDLE_SERVER_SECONDS = 12 * 3600  # "end idle servers" ends only those with no request for this long (v0.4.4)
 SUMMARY_CHARS = 280
 HOST_ORDER = ("claude", "codex", "claude_desktop")
-HOST_NAMES = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude app"}
-HOST_NAMES_KO = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude 앱"}
+# The AI tools, and the names BIO CE itself writes into the activity log (owner's screen, 2026-11-30: rows from an
+# earlier version's conversation capture showed as "bio-ce-capture").
+HOST_NAMES = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude app",
+              "bio-ce-desktop": "BIO CE (you, in the app)", "bio-ce-import": "Import",
+              "bio-ce-capture": "Conversation capture (earlier version)"}
+HOST_NAMES_KO = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude 앱",
+                 "bio-ce-desktop": "BIO CE (앱에서 직접)", "bio-ce-import": "가져오기",
+                 "bio-ce-capture": "대화 수집(이전 버전)"}
 MODES = ("read_only", "auto_memory", "paused")
 
 
@@ -145,7 +151,10 @@ class Bridge:
         return text.format(**values) if values else text
 
     def _host_name(self, host: str) -> str:
-        return (HOST_NAMES_KO if self._language() == "ko" else HOST_NAMES).get(host, host)
+        names = HOST_NAMES_KO if self._language() == "ko" else HOST_NAMES
+        if host in names:
+            return names[host]
+        return "BIO CE" if str(host or "").startswith("bio-ce-") else host  # another internal name: never shown raw
 
     def _spaces(self) -> list[Space]:
         """Always first, then projects, then Personal (owner 2026-11-30); by name inside each group."""

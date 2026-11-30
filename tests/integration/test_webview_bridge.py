@@ -121,6 +121,16 @@ class ReadTests(_Fixture):
         self.assertEqual(result["error"], "일반과 개인은 보관할 수 없습니다.", "in the screens' language")
         self.assertEqual(i18n.language(), "en", "the process-wide language is left as it was")
 
+    def test_activity_never_shows_an_internal_name(self):
+        # Owner's screen, 0.5.0-dev4 (2026-11-30): rows an earlier version's capture wrote showed "bio-ce-capture".
+        for host in ("bio-ce-capture", "bio-ce-desktop", "bio-ce-import", "bio-ce-something-new"):
+            self.control.record(host=host, connection_id=None, action="other", outcome="other")
+        names = [row["host"] for row in self.bridge.activity()["rows"]]
+        self.assertFalse([name for name in names if name.startswith("bio-ce-")], names)
+        self.assertIn("Conversation capture (earlier version)", names)
+        self.control.set_ui_language("ko")
+        self.assertIn("대화 수집(이전 버전)", [row["host"] for row in self.bridge.activity()["rows"]])
+
     def test_markup_in_a_memory_comes_back_as_the_same_text(self):
         text = "<b>bold</b><img src=x onerror=alert(1)>"
         made = self.store.add(self.general.curated, title=text, content=text, source=USER)
