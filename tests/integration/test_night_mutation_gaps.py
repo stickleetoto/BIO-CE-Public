@@ -146,37 +146,8 @@ class StoreAddValidationGapTests(unittest.TestCase):
         self.assertEqual(self.count(), 0)
 
 
-class _NoLoopRoot:
-    """A window that is closing: scheduling a timer fails."""
-
-    def after(self, _ms, _callback):
-        raise RuntimeError("no event loop")
-
-    def after_cancel(self, _name):
-        raise AssertionError("no timer was made")
-
-
-class _ClosingApp:
-    def __init__(self) -> None:
-        self.root = _NoLoopRoot()
-        self.notices: list[tuple] = []
-
-    def notify(self, *args, **kwargs):
-        self.notices.append((args, kwargs))
-
-
-class PendingDeleteGapTests(unittest.TestCase):
-    def test_without_an_event_loop_the_delete_runs_at_once_and_is_never_left_waiting(self):
-        from bio_ce.ui.pending import PendingDeletes
-
-        app = _ClosingApp()
-        pending = PendingDeletes(app)
-        ran: list[str] = []
-        pending.defer(("m1",), lambda: ran.append("deleted"), message="Deleted", title="Deleted")
-        self.assertEqual(ran, ["deleted"])  # run now, not left behind with no timer
-        self.assertEqual(pending.hidden(), frozenset())
-        self.assertFalse(pending.undo())
-        self.assertEqual(app.notices, [])  # no Undo is offered for a delete that already ran
+# v0.5 V7: PendingDeleteGapTests (the Tk screens' delete waiting with Undo, bio_ce.ui.pending) went with the Tk
+# screens; the webview screens have no delete for the person.
 
 
 if __name__ == "__main__":

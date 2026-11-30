@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # Architecture
 
-BIO CE is a local Windows-first Python package with a Tkinter desktop app. It uses Python sqlite3, SQLite WAL for writable stores, a relational revision ledger, and SQLite FTS5 for lexical retrieval. A separate `control.sqlite3` holds connection grants, the AI activity log, and spaces (v0.5: the review queue's table stays only for what an older version left). CPU is the default; no model or embedding runtime is present.
+BIO CE is a local Windows-first Python package with a desktop app whose screens are a local page in a WebView2 window (pywebview; the Tkinter screens were removed in v0.5). It uses Python sqlite3, SQLite WAL for writable stores, a relational revision ledger, and SQLite FTS5 for lexical retrieval. A separate `control.sqlite3` holds connection grants, the AI activity log, and spaces (v0.5: the review queue's table stays only for what an older version left). CPU is the default; no model or embedding runtime is present.
 
 ## Components
 

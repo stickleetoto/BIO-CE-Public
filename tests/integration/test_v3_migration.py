@@ -210,7 +210,7 @@ class NoExpiryBeforeMigrationTests(_Fixture):
         legacy_v04.propose_discard(self.control, [old.memory_id],
                                    due_at=(datetime.now(timezone.utc) - timedelta(days=30)).isoformat())
         before = migration.inventory(store, self.control)
-        # What the app's daily pass does now (BIOCEDesktop.inbox_maintenance): the clean-ups the person chose, and
+        # What the app's daily pass does now (bio_ce.webview.app.Maintenance): the clean-ups the person chose, and
         # the candidates' 14 days.
         self.service.finish_cleanups(self.control)
         self.service.expire_old_candidates(self.control)

@@ -141,20 +141,21 @@ class FailedItemTests(unittest.TestCase):
         self.assertEqual(set(self.in_inbox()), {stuck})
         self.assertEqual(self.service.migration_counts(self.control)["inbox"], 1)
 
-    def test_the_dialog_says_the_error_and_not_done(self):
-        """The app's dialog (its text logic only: no window is needed for what it says)."""
-        from bio_ce.ui import migration_dialog
+    def test_the_screens_get_the_error_and_not_done(self):
+        """What the app's screens get (v0.5 V7: the webview bridge; it was the Tk dialog): an error answer, never
+        "done", and the question is asked again."""
+        from bio_ce.desktop import AppDataPaths
+        from bio_ce.webview.bridge import Bridge, Context
 
-        shown = {}
-        dialog = migration_dialog.MigrationDialog.__new__(migration_dialog.MigrationDialog)
-        dialog.control, dialog.folder, dialog.outcome = self.control, self.folder, None
-        dialog.result_label = mock.Mock(configure=lambda **options: shown.update(options))
-        dialog.memories_button = dialog.clear_button = dialog.later_button = mock.Mock()
+        self.control.set_ui_language("en")
+        bridge = Bridge(Context(paths=AppDataPaths.under(self.root), dialogs=None, service=self.service,
+                                control=self.control))
         with self.fail_at_second():
-            dialog._run(self.service.migrate_to_memories)
-        self.assertIsNone(dialog.outcome)
-        self.assertIn("malformed", shown["text"])
-        dialog.memories_button.set_enabled.assert_not_called()  # the choices stay available; nothing says "done"
+            result = bridge.migrate("to_memories", str(self.folder))
+        self.assertFalse(result["ok"])
+        self.assertIn("malformed", result["error"])
+        self.assertNotIn("made", result)
+        self.assertTrue(bridge.overview()["migration"], "the migration question stays")
 
 
 if __name__ == "__main__":

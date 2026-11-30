@@ -1,9 +1,7 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tkinter user interface for the BIO CE Windows desktop application.
+"""The app's text tables (``i18n``) and the service messages' Korean templates (``service_text``).
 
-The package depends only on the Python standard library. Storage, MCP
-registration, and backup logic stay in their existing modules; the UI calls
-them only in response to explicit user actions.
+v0.5 V7: the Tkinter screens that lived here were removed; the screens are bio_ce.webview.
 """

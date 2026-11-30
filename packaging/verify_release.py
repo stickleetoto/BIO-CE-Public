@@ -17,8 +17,9 @@ Checks (each reported as PASS, FAIL, or NOT RUN in the JSON report):
   packaging/sqlite-dll.lock.json, at 3.51.3 or later (the WAL-reset fix), not a withdrawn version (3.52.0), with
   the compile options BIO CE needs (FTS5, THREADSAFE=1, ...). CPython 3.12.10's own DLL (3.49.1) fails;
 * licenses: every runtime distribution pinned in requirements-mcp.lock.txt has a notice section,
-  plus the CPython, Tcl/Tk, PyInstaller bootloader, and Inno Setup notices; LICENSE, NOTICE, and
-  THIRD_PARTY_NOTICES are beside the app; the report names any weak-copyleft module found in the executables.
+  plus the CPython, PyInstaller bootloader, and Inno Setup notices; LICENSE, NOTICE, and
+  THIRD_PARTY_NOTICES are beside the app; the report names any weak-copyleft module found in the executables;
+* v0.5 V7: no Tcl/Tk in either executable (the Tk screens were removed).
 
 Usage:
   python verify_release.py --repo REPO --build-root BUILD --dist-root DIST --report OUT.json
@@ -331,7 +332,7 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
             match = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;]+)", line)
             if match and f"{canonical(match.group(1))} {match.group(2)}" not in headers:
                 missing.append(f"{match.group(1)}=={match.group(2)}")
-    extras = {name: name.lower() in notices.lower() for name in ("CPython", "Tcl", "PyInstaller", "Inno Setup")}
+    extras = {name: name.lower() in notices.lower() for name in ("CPython", "PyInstaller", "Inno Setup")}
     if len(locks) > 1:
         extras["WebView2 SDK"] = "webview2 sdk" in notices.lower()
     check("license notices", bool(notices) and not missing and all(extras.values()), missing=missing,
@@ -351,6 +352,10 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
         found = {name: (runtimes / name / "native").is_dir() for name in ("win-arm64", "win-x64", "win-x86")}
         loader = (runtimes / "win-x64" / "native" / "WebView2Loader.dll").is_file()
         check("webview runtime folders", all(found.values()) and loader, folders=found, x64_loader=loader)
+        # v0.5 V7: the Tk screens were removed and the build excludes tkinter; nothing of Tcl/Tk may come along.
+        tk_names = {"_tkinter.pyd", "tcl86t.dll", "tk86t.dll", "_tcl_data", "_tk_data", "tkinter"}
+        tk_found = sorted(str(p.relative_to(payload)) for p in payload.rglob("*") if p.name.lower() in tk_names)
+        check("no Tcl/Tk in the executables", not tk_found, found=tk_found[:10])
     return checks
 
 

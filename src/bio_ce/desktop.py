@@ -4,7 +4,7 @@
 """Windows desktop memory manager backed by the BIO CE SQLite store.
 
 This module owns data locations, settings, and the user-directed memory
-service. The window itself lives in :mod:`bio_ce.ui`.
+service. The window itself lives in :mod:`bio_ce.webview`.
 """
 
 from __future__ import annotations
@@ -18,8 +18,6 @@ import os
 from pathlib import Path
 import sys
 import time
-import tkinter as tk
-from tkinter import messagebox
 from typing import Mapping
 import uuid
 
@@ -59,10 +57,6 @@ from bio_ce.inbox import (
 from bio_ce.spaces import Space
 from bio_ce.storage.sidecars import DiskSpaceError, LeftoverSidecarsError
 from bio_ce.storage.sqlite_store import RetractedMemory, SQLiteMemoryStore
-from bio_ce.ui.app import BIOCEDesktop
-from bio_ce.ui.dialogs import ask_privacy_consent, explain_disk_space, explain_leftover_sidecars
-from bio_ce.ui.i18n import resolve, set_language
-from bio_ce.ui.theme import Theme, app_icon, apply_window_chrome, enable_windows_dpi_awareness
 
 
 _LOG = logging.getLogger(__name__)
@@ -633,123 +627,18 @@ def _try_claim(name: str) -> int | None:
     return handle
 
 
-def focus_existing_window(title: str = WINDOW_TITLE) -> bool:
-    """Restore and raise the running BIO CE window, if one is visible."""
-    if os.name != "nt":
-        return False
-    user32 = ctypes.WinDLL("user32")
-    user32.FindWindowW.restype = ctypes.c_void_p
-    user32.FindWindowW.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p)
-    window = user32.FindWindowW("TkTopLevel", title)
-    if not window:
-        return False
-    if user32.IsIconic(ctypes.c_void_p(window)):
-        user32.ShowWindow(ctypes.c_void_p(window), 9)  # SW_RESTORE
-    return bool(user32.SetForegroundWindow(ctypes.c_void_p(window)))
-
-
-RESTART_WAIT_SECONDS = 20.0
-
-
 def run_desktop(argv: list[str] | None = None) -> int:
-    """Start the Windows app after the user acknowledges the local data notice. ``--restarted`` (the app restarting
-    itself, e.g. for a new language) waits for the closing window to end instead of handing focus to it."""
-    restarted = "--restarted" in (sys.argv[1:] if argv is None else argv)
-    instance = claim_single_instance(wait_seconds=RESTART_WAIT_SECONDS if restarted else 0.0)
-    if instance is None:
-        focus_existing_window()
-        return 0
-    enable_windows_dpi_awareness()
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        paths = AppDataPaths.from_local_app_data()
-        acknowledged = privacy_acknowledged(paths.settings_file)
-    except (RuntimeError, DesktopSettingsError) as exc:
-        messagebox.showerror("BIO CE cannot start", str(exc), parent=root)
-        root.destroy()
-        return 2
-
-    theme = Theme(root)
-    root.title(WINDOW_TITLE)
-    icon = app_icon(root, theme.colors)
-    if icon is not None:
-        root.iconphoto(True, icon)
-    if not acknowledged:
-        width, height = theme.px(760), theme.px(700)
-        screen_w, screen_h = root.winfo_screenwidth(), root.winfo_screenheight()
-        width, height = min(width, int(screen_w * 0.95)), min(height, int(screen_h * 0.9))
-        root.geometry(f"{width}x{height}+{max(0, (screen_w - width) // 2)}+{max(0, (screen_h - height) // 3)}")
-        if not ask_privacy_consent(root, theme):
-            root.destroy()
-            return 0
-        root.withdraw()
-        try:
-            save_privacy_acknowledgement(paths.settings_file)
-        except DesktopSettingsError as exc:
-            messagebox.showerror("BIO CE cannot start", str(exc), parent=root)
-            root.destroy()
-            return 2
-
-    def refused(exc: LeftoverSidecarsError) -> int:
-        # D-127 (owner 2026-11-22): a -wal BIO CE did not write for a data file; nothing was opened or changed.
-        set_language(resolve(None))  # the control file may be the one refused: Setup's or Windows' language
-        explain_leftover_sidecars(root, exc, theme)
-        root.destroy()
-        return 2
-
-    def no_space(exc: DiskSpaceError) -> int:
-        # Owner 2026-11-24 item B: not opened for writing without its record (a full drive); nothing was written.
-        set_language(resolve(None))
-        explain_disk_space(root, exc, theme)
-        root.destroy()
-        return 2
-
-    try:
-        service = DesktopMemoryService(paths.user_database)
-    except LeftoverSidecarsError as exc:
-        return refused(exc)
-    except DiskSpaceError as exc:
-        return no_space(exc)
-    except Exception:
-        messagebox.showerror(
-            "BIO CE cannot start",
-            "The personal memory database could not be opened. No data was imported from the demo database.",
-            parent=root,
-        )
-        root.destroy()
-        return 2
-    try:
-        app = BIOCEDesktop(root, service, paths, theme=theme)
-    except LeftoverSidecarsError as exc:  # the control file's check, when the app opens it
-        service.close()
-        return refused(exc)
-    except DiskSpaceError as exc:
-        service.close()
-        return no_space(exc)
-    root.deiconify()
-    # Design R2 D22-3: the first start with AI tools found offers to connect them all (asked once).
-    root.after(600, app.offer_first_setup)
-    # v0.5 V4 (M15): items left outside the memories: the one-time migration question, at every start until done.
-    root.after(900, app.offer_migration)
-    if icon is not None:
-        # Tk drops an icon set while the root was never mapped (the path taken
-        # when the notice was already accepted), so apply it again once shown.
-        root.update_idletasks()
-        root.iconphoto(True, icon)
-    apply_window_chrome(root, theme.colors)
-    root.mainloop()
-    return 0
+    """Start the Windows app: the webview screens (v0.5 V6; the Tk screens were removed in V7)."""
+    from bio_ce.webview.app import run
+    return run(argv)
 
 
 __all__ = [
     "AppDataPaths",
-    "BIOCEDesktop",
     "DesktopMemoryService",
     "DesktopSettingsError",
     "PERSONAL_SCOPE",
     "claim_single_instance",
-    "focus_existing_window",
     "privacy_acknowledged",
     "run_desktop",
     "save_privacy_acknowledgement",

@@ -114,7 +114,6 @@ def summary_lines(lock_path: Path, *, inno_version: str = "6") -> list[str]:
         bootloader = "(not installed)"
     rows += [
         ("CPython", runtime, "PSF-2.0 and the Windows-build conditions below"),
-        ("Tcl/Tk", "8.6", "TCL (BSD-style)"),
         ("Microsoft Visual C++ runtime", f"from CPython {runtime}", "Microsoft Distributable Code terms"),
         ("Microsoft WebView2 SDK", "1.0.3856.49 (in pywebview)", "Microsoft BSD-style license"),
         ("PyInstaller bootloader", bootloader, "GPL-2.0-or-later WITH Bootloader-exception"),
@@ -225,19 +224,7 @@ def collect(lock_path: Path, output: Path, *, version: str, installer_license: P
                 "",
             ]
         )
-    tk_license = Path(sys.base_prefix) / "tcl" / "tk8.6" / "license.terms"
-    if tk_license.is_file():
-        sections.extend(
-            [
-                "=" * 78,
-                "Tcl/Tk 8.6 license terms (bundled with the Python Tk runtime)",
-                "",
-                tk_license.read_text(encoding="utf-8", errors="replace").strip(),
-                "",
-            ]
-        )
-    else:
-        missing.append("Tcl/Tk runtime license terms")
+    # v0.5 V7: Tcl/Tk is no longer in the executables (the Tk screens were removed; the build excludes tkinter).
     try:
         bootloader = metadata.distribution("pyinstaller")
     except metadata.PackageNotFoundError:

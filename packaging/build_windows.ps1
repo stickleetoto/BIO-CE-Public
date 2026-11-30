@@ -126,7 +126,9 @@ $common = @(
     '--exclude-module', '_distutils_hack', '--exclude-module', 'distutils',
     # v0.5 V6: clr_loader (pywebview's .NET bridge) imports cffi.FFI, whose compile helpers reach distutils through
     # this shim; clr_loader only opens DLLs (no compiling), so the shim stays out and so does distutils.
-    '--exclude-module', 'cffi._shimmed_dist_utils'
+    '--exclude-module', 'cffi._shimmed_dist_utils',
+    # v0.5 V7: the Tk screens are gone; Tcl/Tk stays out of both executables (verify_release checks it).
+    '--exclude-module', 'tkinter', '--exclude-module', '_tkinter'
 )
 if (-not $PackageOnly) {
     # v0.5 V6: the webview screens (HTML, CSS, scripts) go beside the code that opens them.

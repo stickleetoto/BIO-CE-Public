@@ -68,8 +68,9 @@ distribution in `requirements-mcp.lock.txt` (including vendored packages inside 
 runtime (`VCRUNTIME140*.dll`), bzip2, libffi, and Tcl/Tk/Tix; CPython's "Licenses and Acknowledgements for
 Incorporated Software" for 3.12.10 (`packaging/notices/cpython-3.12.10-license.rst`, a verbatim copy of
 `Doc/license.rst` at tag v3.12.10, pinned by SHA-256), which carries the OpenSSL 3 (Apache-2.0), expat, zlib,
-and libmpdec notices; the Tcl/Tk `license.terms`; the PyInstaller `COPYING.txt` (bootloader exception); and
-the Inno Setup license. SQLite and liblzma are public domain. The collector refuses to build with any other
+and libmpdec notices; the PyInstaller `COPYING.txt` (bootloader exception); and the Inno Setup license.
+(Until v0.4 the Tcl/Tk `license.terms` followed the CPython notices; v0.5 V7 removed the Tk screens and the build
+excludes tkinter, so Tcl/Tk is no longer shipped.) SQLite and liblzma are public domain. The collector refuses to build with any other
 CPython version until the matching `Doc/license.rst` is added.
 
 Rust extension modules (`pydantic-core`, `rpds-py`, `cryptography`) statically link crates whose individual
@@ -81,7 +82,7 @@ limitation that RC1 does not resolve.
 | Component | Version | License | How it ships |
 |---|---:|---|---|
 | CPython (official python.org Windows x64 build, PSF-signed) | 3.12.10 | PSF-2.0 plus the Windows-build third-party conditions in its `LICENSE.txt` | Frozen into both executables |
-| Tcl/Tk | 8.6 | Tcl/Tk license (BSD-style) | `_tcl_data`, `_tk_data`, `tcl86t.dll`, `tk86t.dll` in the GUI |
+| Tcl/Tk | 8.6 | Tcl/Tk license (BSD-style) | `_tcl_data`, `_tk_data`, `tcl86t.dll`, `tk86t.dll` in the GUI (until v0.4; not shipped since v0.5) |
 | Microsoft Visual C++ runtime | from the CPython 3.12.10 installer | Microsoft Distributable Code terms, as relayed by the CPython `LICENSE.txt` | `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` |
 | PyInstaller bootloader | 6.22.3 | GPL-2.0-or-later with the PyInstaller bootloader exception | Embedded in `BIO-CE.exe` and `MCP\BIO-CE-MCP.exe` |
 | Inno Setup | 6.7.3 | Inno Setup License (permissive; commercial use allowed) | Setup and uninstall programs (`unins000.exe`) |

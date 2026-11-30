@@ -72,7 +72,6 @@ licenses are represented only by the packages' own license files.
 | expat (in CPython) | 2.7.1 | MIT |
 | libmpdec (in CPython) | 2.5.1 | BSD-2-Clause |
 | libffi, bzip2, liblzma (in CPython) | as built into CPython 3.12.10 | MIT, bzip2-1.0.6, public domain |
-| Tcl/Tk | 8.6.15 | TCL (BSD-style) |
 | Microsoft Visual C++ runtime | from CPython 3.12.10 | Microsoft Distributable Code terms (see the first table) |
 | PyInstaller bootloader | 6.22.3 | GPL-2.0-or-later WITH Bootloader-exception (see the first table) |
 | Inno Setup | 6.7.3 | Inno Setup License (permissive) |

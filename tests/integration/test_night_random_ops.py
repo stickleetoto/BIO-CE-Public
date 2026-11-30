@@ -14,9 +14,9 @@ After every step:
 1. No silent loss: every memory, inbox item and kept item the model says exists is in its space with the same title
    and text, and nothing extra is there. Revision rows are append-only: every row that existed before is still there
    byte for byte, and no memory row disappears, unless the step was a delete and the row belongs to what it deletes.
-2. An undo gives back the same bytes: after Undo of a pending delete the memory rows and revision rows are equal to
-   before; after the other undos the restored items' title, text and metadata equal what they were before (the rows
-   of items that only moved are compared whole). A refused undo changes no row.
+2. An undo gives back the same bytes: the restored items' title, text and metadata equal what they were before (the
+   rows of items that only moved are compared whole). A refused undo changes no row. (v0.5 V7: the Tk screens'
+   pending delete with Undo is gone; a delete is the service's retraction.)
 3. Forget completely leaves no trace: no search of any space finds the forgotten memory or its marker word, and its
    id is in no table of the memory file.
 4. At the end of each seed, ``PRAGMA integrity_check`` of the memory file and the control file is ``ok``.
@@ -44,7 +44,6 @@ from bio_ce.core.models import MemoryNotFoundError, RevisionConflictError, Sourc
 from bio_ce.desktop import DesktopMemoryService
 from bio_ce.inbox import kept_scope
 from bio_ce.spaces import PERSONAL_SPACE
-from bio_ce.ui.pending import PendingDeletes
 from tests import legacy_v04
 
 HOST = SourceProvenance("ai-host-auto-memory", "codex:test", {"host": "codex", "stage": "inbox"})
@@ -108,29 +107,6 @@ class Model:
         self.texts.setdefault(memory_id, []).extend((title, content))
 
 
-class FakeRoot:
-    """The few Tk calls PendingDeletes makes; the test runs or undoes the pending delete itself."""
-
-    def __init__(self) -> None:
-        self.timers = 0
-
-    def after(self, _ms, _callback):
-        self.timers += 1
-        return f"after#{self.timers}"
-
-    def after_cancel(self, _timer) -> None:
-        pass
-
-
-class FakeApp:
-    def __init__(self) -> None:
-        self.root = FakeRoot()
-        self.notices: list[str] = []
-
-    def notify(self, _kind, message, **_kwargs) -> None:
-        self.notices.append(message)
-
-
 def snapshot(database: Path) -> tuple[dict[str, tuple], dict[str, tuple]]:
     with closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as raw:
         memories = {row[0]: row[1:] for row in raw.execute(
@@ -174,8 +150,6 @@ class RandomOps:
         self.spaces = (*self.control.spaces(), PERSONAL_SPACE)
         self.by_id = {space.space_id: space for space in self.spaces}
         self.model = Model()
-        self.app = FakeApp()
-        self.pending = PendingDeletes(self.app)
         self.undo_stack: list[dict] = []
         self.log: list[str] = []
         self.counter = 0
@@ -269,19 +243,11 @@ class RandomOps:
         entry = self.model.entries[mid]
         self.service.use_space(self.scope(entry.space, CURATED))
         current = self.service.read(mid)
-        self.pending.defer([mid], lambda: self.service.retract(current, control=self.control), message="deleted",
-                           title="Delete")
-        if self.rng.random() < 0.35:
-            before = snapshot(self.database)
-            if not self.pending.undo():
-                self.fail("Undo of a pending delete found nothing to undo")
-            if snapshot(self.database) != before:
-                self.fail(f"Undo of the pending delete of {mid} changed rows")
-            self.count("undo delete")
-            return f"delete {mid} then Undo"
+        # v0.5 V7: the Tk screens' delete waited 8 seconds with Undo (bio_ce.ui.pending); the webview screens have no
+        # delete for the person, so the delete is the service's retraction at once.
         gone = self.model.chain(mid, entry.space)
         self.left_behind(mid, entry.space, "delete")
-        self.pending.flush()
+        self.service.retract(current, control=self.control)
         self.retire(mid, retracted=True)
         for kept in gone:
             self.retire(kept)
@@ -622,7 +588,7 @@ class NightRandomOpsTests(unittest.TestCase):
         for note in notes:
             print("by design:", note)
         # The run must reach the operations it is about, or it proves little.
-        for name in ("add", "edit", "delete", "undo delete", "to_memories", "undo to-memories", "space_move",
+        for name in ("add", "edit", "delete", "to_memories", "undo to-memories", "space_move",  # V7: no pending delete
                      "undo space move", "forget"):  # v0.5 V5: the merge approve and undo are gone
             self.assertGreater(totals.get(name, 0), 0, f"no {name!r} ran: {totals}")
 

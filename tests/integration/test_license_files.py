@@ -88,10 +88,12 @@ class ThirdPartyTableTests(unittest.TestCase):
     def test_components_outside_the_lock_have_rows(self):
         # Rule change (owner 2026-11-24 item D): setuptools is left out of the executables, so the components that
         # came inside it (autocommand, validate-pyproject) are no longer listed as shipped.
-        for name in ("CPython", "Tcl/Tk", "Microsoft Visual C++ runtime", "PyInstaller bootloader", "Inno Setup"):
+        for name in ("CPython", "Microsoft Visual C++ runtime", "PyInstaller bootloader", "Inno Setup"):
             with self.subTest(name=name):
                 self.assertIn(name.lower(), self.rows)
         self.assertNotIn("autocommand (inside setuptools)", self.rows)
+        # Rule change, v0.5 V7: the Tk screens were removed and the build excludes tkinter: no Tcl/Tk row.
+        self.assertNotIn("tcl/tk", self.rows)
 
     def test_the_licenses_that_need_the_owner_are_listed_first(self):
         first = self.text.split("\n## ", 2)[1]
@@ -115,8 +117,9 @@ class ThirdPartyTableTests(unittest.TestCase):
                 continue
             with self.subTest(name=name):
                 self.assertRegex(text, rf"(?mi)^{re.escape(name)}\s+{re.escape(version)}\s+\S")
-        for name in ("CPython", "Tcl/Tk", "PyInstaller bootloader", "Inno Setup"):
+        for name in ("CPython", "PyInstaller bootloader", "Inno Setup"):
             self.assertIn(name, text)
+        self.assertNotIn("Tcl/Tk", text)  # rule change, v0.5 V7
 
 
 class InstalledFilesTests(unittest.TestCase):
