@@ -1203,6 +1203,29 @@ class ControlStore:
             self._connection.execute("UPDATE spaces SET archived_at = ? WHERE space_id = ? AND archived_at IS NULL",
                                      (_now(), space_id))
 
+    def unarchive_space(self, space_id: str) -> Space:
+        """Show an archived space again (owner 2026-11-30, dev7: a memory of it was brought back). When another space
+        took its name meanwhile (or an alias), it comes back as "Name (2)", "Name (3)", ... so two spaces never share
+        a name."""
+        with self._write():
+            row = self._connection.execute("SELECT display_name, archived_at FROM spaces WHERE space_id = ?",
+                                           (space_id,)).fetchone()
+            if row is None:
+                raise ControlStoreError("That space no longer exists.")
+            if row["archived_at"] is None:
+                return self.space(space_id)
+            taken = {normalize_space_name(other[0]) for other in self._connection.execute(
+                "SELECT display_name FROM spaces WHERE archived_at IS NULL AND space_id != ?", (space_id,))}
+            taken |= {normalize_space_name(other[0]) for other in self._connection.execute(
+                "SELECT alias FROM space_aliases WHERE space_id != ?", (space_id,))}
+            name, number = str(row["display_name"]), 2
+            while normalize_space_name(name) in taken:
+                name = f"{row['display_name']} ({number})"
+                number += 1
+            self._connection.execute("UPDATE spaces SET archived_at = NULL, display_name = ? WHERE space_id = ?",
+                                     (name, space_id))
+        return self.space(space_id)
+
     def folder_links(self) -> tuple[tuple[str, str, str], ...]:
         """(space_id, folder_key, label) for every linked folder. Only a hash of the path is stored."""
         with self._lock:

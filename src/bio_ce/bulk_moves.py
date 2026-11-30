@@ -10,8 +10,9 @@ so the moves need their own pass. ``preview`` takes every move the connection ma
 - ``undo``: the memory is where that move put it (counting the undos before it in this pass), so it goes back;
 - ``skipped``: ``already_undone`` (someone undid it), ``moved_since`` (moved on, by anyone, or deleted since).
 
-It also names the spaces the connection created in the period that would hold no current memory afterwards; those
-are archived (their memories, if any were deleted, stay in the file). Nothing changes until ``apply``, which makes an
+It also names the spaces the connection created in the period that would hold no current memory afterwards, counting
+the memory changes undone in the same pass too (dev7); those are archived (their deleted memories stay in the file,
+and bringing one back un-archives the space). Nothing changes until ``apply``, which makes an
 automatic backup, undoes each move through bio_ce.space_moves.undo_move (a new move row naming the one it undoes, by
 the person: no revision, text and history stay) and archives the spaces that are empty then. There is no undo of
 this undo (owner): each memory's moves stay in its history and can still be moved by hand.
@@ -56,35 +57,60 @@ def _current_at(store, memory_id: str) -> tuple[str, str] | None:
     return location
 
 
-def preview(store, control, connection_id: str, start, end) -> MovePlan:
+def preview(store, control, connection_id: str, start, end, revisions=None) -> MovePlan:
+    """``revisions``: the plan of the memory changes undone in the same pass (bio_ce.bulk_revert.preview), applied
+    first. Owner 2026-11-30 (dev7): which spaces end up empty is decided from the final state of both, and this
+    preview is that calculation, so what it lists is what ``apply`` archives."""
     plan = MovePlan(connection_id, _stamp(start), _stamp(end))
-    where: dict[str, tuple[str, str] | None] = {}
-    leaving: dict[tuple[str, str], int] = {}
-    arriving: dict[tuple[str, str], int] = {}
+    # Each touched memory: (where it is, whether it is current), now and as the pass leaves it.
+    start_state: dict[str, tuple[tuple[str, str] | None, bool]] = {}
+    state: dict[str, tuple[tuple[str, str] | None, bool]] = {}
+
+    def touch(memory_id: str) -> None:
+        if memory_id not in state:
+            location = store.location(memory_id)
+            current = _current_at(store, memory_id) is not None
+            start_state[memory_id] = state[memory_id] = (tuple(location) if location else None, current)
+
+    from bio_ce.bulk_revert import RESTORE, RETRACT
+
+    for item in getattr(revisions, "items", ()) or ():
+        touch(item.memory_id)
+        location, current = state[item.memory_id]
+        if item.action == RETRACT:
+            state[item.memory_id] = (location, False)
+        elif item.action == RESTORE:
+            state[item.memory_id] = ((item.scope.project, item.scope.namespace), True)
     for row in control.space_moves_by(connection_id, plan.start, plan.end):
         memory_id = row["memory_id"]
-        if memory_id not in where:
-            where[memory_id] = _current_at(store, memory_id)
+        touch(memory_id)
         here = (row["to_project"], row["to_namespace"])
         back = (row["from_project"], row["from_namespace"])
         title = ""
         try:
-            if where[memory_id] is not None:
-                title = store.read(MemoryScope(*where[memory_id]), memory_id).title
+            now = _current_at(store, memory_id)
+            if now is not None:
+                title = store.read(MemoryScope(*now), memory_id).title
         except MemoryNotFoundError:
             pass
         item = {"move_id": row["move_id"], "memory_id": memory_id, "title": title, "from": back, "to": here,
                 "moved_at": row["moved_at"]}
+        location, current = state[memory_id]
         if row["undone_by"]:
             item.update(action=SKIPPED, reason=ALREADY_UNDONE)
-        elif where[memory_id] != here:
+        elif not current or location != here:
             item.update(action=SKIPPED, reason=MOVED_SINCE)
         else:
             item.update(action=UNDO)
-            where[memory_id] = back  # an earlier move of the same memory in this pass starts from here
-            leaving[here] = leaving.get(here, 0) + 1
-            arriving[back] = arriving.get(back, 0) + 1
+            state[memory_id] = (back, True)  # an earlier move of the same memory in this pass starts from here
         plan.items.append(item)
+    delta: dict[tuple[str, str], int] = {}
+    for memory_id, (location, current) in state.items():
+        before_location, before_current = start_state[memory_id]
+        if before_current and before_location:
+            delta[before_location] = delta.get(before_location, 0) - 1
+        if current and location:
+            delta[location] = delta.get(location, 0) + 1
     for space_id in dict.fromkeys(control.spaces_created_by(connection_id, plan.start, plan.end)):
         try:
             space = control.space(space_id)
@@ -93,8 +119,7 @@ def preview(store, control, connection_id: str, start, end) -> MovePlan:
         if getattr(space, "archived_at", None):
             continue
         key = (space.curated.project, space.curated.namespace)
-        left = store.count_current(space.curated) - leaving.get(key, 0) + arriving.get(key, 0)
-        if left <= 0:
+        if store.count_current(space.curated) + delta.get(key, 0) <= 0:
             plan.archive.append({"id": space.space_id, "name": space.display_name})
     return plan
 

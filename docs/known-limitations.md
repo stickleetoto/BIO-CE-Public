@@ -53,8 +53,10 @@
   save such text as something you said; such a save shows its author, and you can go back or mark it wrong.
 - **An AI tool can make project spaces and move memories with no count limit** (never out of Personal); neither
   counts toward the 30 memory changes an hour. Each move is listed in the memory's drawer and can be undone; "Undo
-  what this tool wrote" also moves back what the tool moved in the period and archives its new spaces left empty.
-  That part can't be undone as a batch (each move stays in the memory's history).
+  what this tool wrote" also moves back what the tool moved in the period and archives its new spaces left empty
+  (counting the memory changes undone too). That part can't be undone as a batch (each move stays in the memory's
+  history). Bringing back a deleted memory of an archived space un-archives the space; if another space took its
+  name meanwhile, it comes back as "Name (2)".
 - **The 30 memory changes an hour per connection is fixed**, not a setting. A connection at the limit shows it on
   its Connections card like a brake, and you can lift it there at once.
 - **Display scaling of 125% and 150% has not been checked with the new screens.** WebView2 scales the page itself.

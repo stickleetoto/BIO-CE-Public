@@ -173,6 +173,14 @@ class Bridge:
             raise ValueError("That space no longer exists.")
         return found
 
+    def _archived_spaces(self) -> list[Space]:
+        """Archived spaces: their deleted memories are listed, and can be brought back or forgotten (dev7)."""
+        return [s for s in self._control.spaces(include_archived=True) if s.archived_at]
+
+    def _space_any(self, space_id: str) -> Space:
+        found = next((s for s in self._archived_spaces() if s.space_id == space_id), None)
+        return found if found is not None else self._space(space_id)
+
     def _space_name(self, space: Space) -> str:
         if space.is_personal:
             return "개인" if self._language() == "ko" else "Personal"
@@ -301,7 +309,7 @@ class Bridge:
     def deleted(self, space_id: str = ALL_SPACES) -> dict:
         service = self._service
         before = service.scope
-        chosen = self._spaces() if space_id == ALL_SPACES else [self._space(space_id)]
+        chosen = (self._spaces() + self._archived_spaces()) if space_id == ALL_SPACES else [self._space_any(space_id)]
         rows = []
         try:
             for space in chosen:
@@ -578,17 +586,19 @@ class Bridge:
         service = self._service
         before = service.scope
         try:
-            self._use(self._space(space_id))
+            self._use(self._space_any(space_id))
             service.restore_retracted(memory_id)
         finally:
             service.use_space(before)
-        return {}
+        # Owner 2026-11-30 (dev7): bringing back a memory of an archived space brings the space back.
+        unarchived = self._service.unarchive_spaces_for(self._control, [memory_id])
+        return {"unarchived": len(unarchived)}
 
     @_call
     def forget(self, space_id: str, memory_id: str) -> dict:
         """Rule 4: only after the confirmation Windows shows (dialogs.confirm_native), never from the page alone."""
         service, control = self._service, self._control
-        space = self._space(space_id)
+        space = self._space_any(space_id)  # dev7: a deleted memory of an archived space can be forgotten too
         before = service.scope
         try:
             self._use(space)
@@ -629,7 +639,7 @@ class Bridge:
         start, end = period_bounds(period)
         plan = self._service.bulk_revert_preview(self._control, connection_id, start, end)
         # Owner 2026-11-30 (dev6): what the connection moved in the period too, and its spaces left empty.
-        moves = self._service.bulk_move_preview(self._control, connection_id, start, end)
+        moves = self._service.bulk_move_preview(self._control, connection_id, start, end, revisions=plan)
         token = secrets.token_hex(8)
         self._plans = {token: (plan, moves)}
         batches = [dict(batch) for batch in self._service.bulk_revert_batches(self._control)

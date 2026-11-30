@@ -324,13 +324,35 @@ class DesktopMemoryService:
         """Carry out a previewed plan as one batch (new revisions only); returns what was done and skipped."""
         from bio_ce import bulk_revert
 
-        return bulk_revert.apply(self._store, control, plan)
+        result = bulk_revert.apply(self._store, control, plan)
+        self.unarchive_spaces_for(control, [item.memory_id for item in result.done])  # dev7: a memory back = its space
+        return result
 
-    def bulk_move_preview(self, control: ControlStore, connection_id: str, start, end):
-        """What undoing ``connection_id``'s moves in [start, end) would do (owner 2026-11-30); changes nothing."""
+    def unarchive_spaces_for(self, control: ControlStore, memory_ids) -> list[str]:
+        """Owner 2026-11-30 (dev7): a memory brought back into an archived space brings the space back. For each
+        memory that is current now and lives in an archived space, that space is un-archived; returns their ids."""
+        done: list[str] = []
+        for memory_id in dict.fromkeys(memory_ids):
+            location = self._store.location(memory_id)
+            if location is None:
+                continue
+            try:
+                self._store.read(MemoryScope(*location), memory_id)
+            except MemoryNotFoundError:
+                continue  # still deleted: its space stays as it is
+            space = control.space_for_project(location[0])
+            if space is not None and space.archived_at and space.space_id not in done:
+                control.unarchive_space(space.space_id)
+                done.append(space.space_id)
+        return done
+
+    def bulk_move_preview(self, control: ControlStore, connection_id: str, start, end, revisions=None):
+        """What undoing ``connection_id``'s moves in [start, end) would do (owner 2026-11-30); changes nothing.
+        ``revisions``: the memory-change plan undone first in the same pass (dev7: the final state decides which
+        spaces end up empty)."""
         from bio_ce import bulk_moves
 
-        return bulk_moves.preview(self._store, control, connection_id, start, end)
+        return bulk_moves.preview(self._store, control, connection_id, start, end, revisions=revisions)
 
     def bulk_move_apply(self, control: ControlStore, plan) -> dict:
         """Undo a previewed set of moves after an automatic backup, and archive the spaces left empty. Not undoable
@@ -347,7 +369,9 @@ class DesktopMemoryService:
         """Put a batch's memories back as they were before it (itself a batch that can be undone)."""
         from bio_ce import bulk_revert
 
-        return bulk_revert.undo(self._store, control, batch_id)
+        result = bulk_revert.undo(self._store, control, batch_id)
+        self.unarchive_spaces_for(control, [item.memory_id for item in result.done])  # dev7: a memory back = its space
+        return result
 
     def bulk_revert_batches(self, control: ControlStore) -> tuple[dict, ...]:
         return control.bulk_reverts()

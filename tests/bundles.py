@@ -104,6 +104,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # dev6 (owner 2026-11-30): undoing one tool's moves changes no revision, skips what moved on, keeps a space that
     # still holds memories
     "tests/integration/test_dev6_write_cap_and_move_undo.py": ("apply_moves", "still_holds"),
+    # dev7: what the preview lists is what is archived; a memory brought back brings its space back (never hidden)
+    "tests/integration/test_dev7_empty_spaces_and_unarchive.py": ("what_the_preview_lists", "bringing_one_back",
+                                                                  "undoing_the_batch", "forgotten"),
     # Tests can't reach real user data (the sandbox and its guard)
     "tests/unit/test_test_sandbox.py": None,
 }
