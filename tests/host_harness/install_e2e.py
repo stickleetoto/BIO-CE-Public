@@ -187,7 +187,7 @@ def capture(hwnd: int, path: Path) -> None:
                      + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 
 
-def launch_and_capture(run: Run, env: dict, name: str, wait: float = 4.0) -> dict:
+def launch_and_capture(run: Run, env: dict, name: str, wait: float = 6.0) -> dict:  # v0.5: the webview page loads
     before = all_windows()
     process = subprocess.Popen([str(APP_DIR / "BIO-CE.exe")], env=env, cwd=str(APP_DIR))
     hwnd, deadline = None, time.time() + 60

@@ -47,6 +47,9 @@ jobs:
           $python = (Resolve-Path .venv\Scripts\python.exe).Path
           & $python -m pip install --disable-pip-version-check -r requirements-mcp.lock.txt -r requirements-test.lock.txt -r requirements-build.lock.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # v0.5 V6: the webview screens (proxy_tools: the hash-checked source archive, built with the pinned setuptools).
+          & $python -m pip install --disable-pip-version-check --no-build-isolation --no-deps -r requirements-webview.lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python -m pip install --disable-pip-version-check --no-build-isolation --no-deps -e .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python -m pip check
@@ -59,6 +62,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $buildPython = (Resolve-Path (Join-Path $buildVenv 'Scripts\python.exe')).Path
           & $buildPython -m pip install --disable-pip-version-check -r requirements-mcp.lock.txt -r requirements-build.lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $buildPython -m pip install --disable-pip-version-check --no-build-isolation --no-deps -r requirements-webview.lock.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $buildPython -m pip install --disable-pip-version-check --no-build-isolation --no-deps -e .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

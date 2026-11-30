@@ -3,12 +3,14 @@
 
 """Installer end-to-end run for a release candidate on the current Windows account (synthetic data only).
 
-Steps: install the previous release -> create data with it (memories, revisions, a retraction, review
-items, a grant, settings, a user backup) -> upgrade to the candidate -> prove every byte of user data
-survived -> launch checks -> installed MCP server and hook (Korean text, duplicate proposals) ->
-rollback: data only the candidate understands (a project space, an inbox item; since v0.4.3 also a Personal
-memory, an import batch, and a sorting suggestion; since v0.4.4 also the new settings rows), reinstall the previous
-release over it, prove it still serves General without Personal and changes nothing, upgrade again and find the items ->
+Steps: install the previous release -> create data with it (memories, revisions, a retraction, a waiting review
+item, a grant, settings, a user backup) -> upgrade to the candidate -> prove every byte of user data
+survived -> launch checks -> installed MCP server and hook (Korean text; since v0.5 a guess is refused with
+needs_user_confirmation, twice, and nothing is stored) ->
+rollback: data the previous release may not understand (a project space, an inbox item as v0.4 wrote it; since v0.4.3
+also a Personal memory, an import batch, and a sorting suggestion; since v0.4.4 also the new settings rows; since v0.5
+the migration "To memories" with its export file), reinstall the previous release over it, prove it still serves
+General without Personal and changes nothing, upgrade again and find the items ->
 Claude Code and Codex registration plus hook install/remove through the real CLIs in isolated profiles
 -> revoke -> backup/restore and recovery from the pre-upgrade backup -> uninstall keeping data ->
 reinstall into a folder with Korean letters, spaces, and '#' -> uninstall -> full cleanup.
@@ -121,15 +123,24 @@ async def mcp_calls(mcp_exe: Path, connection_id: str, token: str) -> dict:
         found = await client.call_tool("bio_memory_search", {"query": "배포 금요일"})
         created = await client.call_tool("bio_memory_create", {
             "title": "답변 언어", "content": "사용자는 답변을 한국어로 받는 것을 선호한다.", "category": "preference",
-            "confidence": "high", "evidence": "user_stated"})
+            "confidence": "high", "evidence": "user_stated", "space": "General"})
+        # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): a guess is refused with "ask the user", every time, and
+        # nothing waits anywhere (it used to wait for review once).
         proposal = {"title": "Standing desk", "content": "The user might prefer a standing desk.",
-                    "category": "preference", "confidence": "medium", "evidence": "inferred"}
+                    "category": "preference", "confidence": "medium", "evidence": "inferred", "space": "General"}
         first = await client.call_tool("bio_memory_create", proposal)
         second = await client.call_tool("bio_memory_create", proposal)
+        guess = await client.call_tool("bio_memory_search", {"query": "standing desk"})
+    refusals = [(result.structured_content or {}) for result in (first, second)]
     return {"search_top": found.structured_content["results"][0]["title"] if found.structured_content["results"]
             else None, "create": created.structured_content.get("status"),
-            "proposal": first.structured_content.get("status"),
-            "same_review": first.structured_content.get("review_id") == second.structured_content.get("review_id")}
+            "proposal": [(r.get("status"), r.get("code")) for r in refusals],
+            "guess_stored": any(hit["title"] == "Standing desk" for hit in guess.structured_content["results"])}
+
+
+def calls_ok(calls: dict) -> bool:
+    return (calls["search_top"] == "배포 일정" and calls["create"] == "created" and not calls["guess_stored"]
+            and calls["proposal"] == [("refused", "needs_user_confirmation")] * 2)
 
 
 def host_registration(run: Run, root: Path, app_exe: Path, tag: str) -> None:
@@ -220,9 +231,7 @@ def clean_install(out: Path, candidate: Path, manifest: Path) -> int:
         control.close()
         _gui, mcp_exe = installed()
         calls = asyncio.run(asyncio.wait_for(mcp_calls(mcp_exe, grant.connection_id, token), timeout=120))
-        run.step("installed-mcp-search-create-and-duplicate-proposal", calls["search_top"] == "배포 일정"
-                 and calls["create"] == "created" and calls["proposal"] == "queued_for_review"
-                 and calls["same_review"], **calls)
+        run.step("installed-mcp-search-create-and-refused-guess", calls_ok(calls), **calls)
         hook = run_hook(mcp_exe, grant.connection_id, token)
         run.step("installed-hook-context", hook["exit"] == 0 and "배포는 매주 금요일" in hook["context"])
         app_exe, _mcp = installed()
@@ -255,6 +264,9 @@ def main(argv: list[str]) -> int:
     from bio_ce.core.models import MemoryScope
     from bio_ce.desktop import AppDataPaths, DesktopMemoryService, save_privacy_acknowledgement
     from bio_ce.storage.backup import validate_database
+    if str(HERE.parents[1]) not in sys.path:  # the repository root, for the tests package
+        sys.path.insert(0, str(HERE.parents[1]))
+    from tests import legacy_v04  # v0.5 V5: review items, inbox rows and suggestions as v0.4 wrote them
 
     scope = MemoryScope("bio-ce-personal", "default")
     gui_env = dict(os.environ, CLAUDE_CONFIG_DIR=str(out / "gui-profile" / ".claude"),
@@ -281,14 +293,16 @@ def main(argv: list[str]) -> int:
         service.close()
         control = ControlStore(control_database_for(DATABASE))
         grant, token = control.create_grant("claude", mode=MODE_AUTO_MEMORY)
-        writer = AutoMemoryWriter(DATABASE, control, scope=scope, connection_id=grant.connection_id)
-        pending = writer.create(title="Quiet room", content="The user might prefer a quiet room for calls.",
-                                category="preference", confidence="medium", evidence="inferred")
+        # The guess a v0.4 release left waiting for review (v0.5 refuses guesses, so the row is written as v0.4 did).
+        pending = {"review_id": legacy_v04.enqueue_review(
+            control, host="claude", connection_id=grant.connection_id, kind="create", title="Quiet room",
+            content="The user might prefer a quiet room for calls.", review_reason="inferred",
+            metadata={"category": "preference", "confidence": "medium", "evidence": "inferred"})}
         control.close()
         _gui, previous_mcp = installed()
         previous_hook = run_hook(previous_mcp, grant.connection_id, token)
         run.step("previous-release-data-created", revised.revision_number == 2
-                 and pending["status"] == "queued_for_review" and "배포는 매주 금요일" in previous_hook["context"])
+                 and pending["review_id"] > 0 and "배포는 매주 금요일" in previous_hook["context"])
         before = snapshot(user_backup)
 
         # 2. upgrade while a connected host still runs the previous MCP server ------------------------
@@ -328,9 +342,7 @@ def main(argv: list[str]) -> int:
         # 3. installed MCP server and hook ------------------------------------------------------
         _gui, mcp_exe = installed()
         calls = asyncio.run(asyncio.wait_for(mcp_calls(mcp_exe, grant.connection_id, token), timeout=120))
-        run.step("installed-mcp-korean-search-create-and-duplicate-proposal", calls["search_top"] == "배포 일정"
-                 and calls["create"] == "created" and calls["proposal"] == "queued_for_review"
-                 and calls["same_review"], **calls)
+        run.step("installed-mcp-korean-search-create-and-refused-guess", calls_ok(calls), **calls)
         hook = run_hook(mcp_exe, grant.connection_id, token)
         run.step("installed-hook-korean-context", hook["exit"] == 0 and "배포는 매주 금요일" in hook["context"])
         control = ControlStore(control_database_for(DATABASE))
@@ -339,23 +351,25 @@ def main(argv: list[str]) -> int:
         run.step("review-item-from-previous-release-still-pending", old_review.status == "pending")
 
         # 3b. rollback to the previous release and forward again -----------------------------------
-        from bio_ce.control_store import SAVE_COLLECT
+        from bio_ce.core.models import SourceProvenance
         from bio_ce.inbox import inbox_scope
+        from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
         control = ControlStore(control_database_for(DATABASE))
         alpha = control.create_space("알파 프로젝트")
-        control.set_connection_settings(grant.connection_id, save_mode=SAVE_COLLECT)
-        collector = AutoMemoryWriter(DATABASE, control, scope=scope, connection_id=grant.connection_id)
-        collected = collector.create(title="Inbox only", content="The user seems to review designs on Thursdays.",
-                                     category="preference", confidence="medium", evidence="inferred")
+        # v0.5 V5: nothing writes to the inbox any more; the item is one a v0.4 "collect" connection left there.
+        store = SQLiteMemoryStore(DATABASE)
+        collected = store.add(inbox_scope(scope), title="Inbox only",
+                              content="The user seems to review designs on Thursdays.",
+                              source=SourceProvenance("mcp", "release-e2e"))
+        legacy_v04.inbox_seen(control, collected.memory_id)
+        store.close()
         project_writer = AutoMemoryWriter(DATABASE, control, scope=alpha.curated, connection_id=grant.connection_id)
-        control.set_connection_settings(grant.connection_id, save_mode="curated")
         in_project = project_writer.create(title="Alpha release day", content="Alpha releases go out on Tuesdays.",
                                            category="decision", confidence="high", evidence="user_stated")
         control.close()
         candidate_only = everything()
-        run.step("candidate-only-data-created", collected.get("stage") == "inbox"
-                 and in_project.get("status") == "created", inbox=collected.get("status"),
+        run.step("candidate-only-data-created", in_project.get("status") == "created",
                  project=in_project.get("status"))
         ok = base.install(run, previous, "rollback")
         entry = uninstall_entry() or {}
@@ -374,23 +388,19 @@ def main(argv: list[str]) -> int:
         total, mismatched = base.installed_matches_manifest(manifest)
         _gui, again_mcp = installed()
         inbox_found = asyncio.run(asyncio.wait_for(mcp_search(again_mcp, grant.connection_id, token, {
-            "query": "designs Thursdays", "include_inbox": True}), timeout=120))
+            "query": "designs Thursdays"}), timeout=120))
         project_found = asyncio.run(asyncio.wait_for(mcp_search(again_mcp, grant.connection_id, token, {
             "query": "Alpha Tuesdays", "space": "알파 프로젝트"}), timeout=120))
-        run.step("re-upgrade-finds-inbox-and-project-items", ok and not mismatched
-                 and "Inbox only" in inbox_found["titles"] and "inbox" in inbox_found.get("stages", [])
+        # v0.5: the inbox item is kept untouched until the migration, and it is not a memory, so search leaves it out.
+        run.step("re-upgrade-keeps-inbox-item-and-finds-project-item", ok and not mismatched
+                 and "Inbox only" not in inbox_found["titles"]
                  and project_found["titles"][:1] == ["Alpha release day"]
                  and everything()["memories"] == candidate_only["memories"],
                  files=total, mismatched=mismatched[:10], inbox=inbox_found, project=project_found)
 
         # 3c. v0.4.3 data (Personal, an import, a suggestion): rollback and forward again -------------
-        from bio_ce.core.models import SourceProvenance
         from bio_ce.importer import ImportPlanner, ImportService, parse_text
-        if str(HERE.parents[1]) not in sys.path:  # the repository root, for the tests package
-            sys.path.insert(0, str(HERE.parents[1]))
-        from tests import legacy_v04  # v0.5 V5: suggestions and inbox rows as v0.4 wrote them
         from bio_ce.spaces import PERSONAL_SPACE
-        from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
         control = ControlStore(control_database_for(DATABASE))
         control.set_personal_enabled(True)
@@ -470,6 +480,51 @@ def main(argv: list[str]) -> int:
             control.close()
         run.step("re-upgrade-finds-v044-settings", ok and kept == ("ko", 7, view)
                  and everything()["memories"] == v044_settings["memories"], settings=list(kept[:2]))
+
+        # 3e. v0.5 migration ("To memories", the owner's path) over everything above, then rollback and forward ------
+        # The waiting review item, the inbox item and the suggestion become memories or go into the export file
+        # (BIO_CE_V05_MODEL.md §7); the previous release must start over the result and change nothing, and the
+        # candidate must not ask again.
+        from bio_ce import migration
+
+        service = DesktopMemoryService(DATABASE)
+        control = ControlStore(control_database_for(DATABASE))
+        try:
+            asked = service.migration_counts(control)
+            outcome = migration.to_memories(service, control, out / "migration export")
+            after_counts = service.migration_counts(control)
+            recorded = control.migration_state()
+        finally:
+            service.close()
+            control.close()
+        export_file = Path(outcome.export_path)
+        run.step("v05-migration-to-memories", any(asked.values()) and not any(after_counts.values())
+                 and export_file.is_file() and bool(recorded), asked=asked, made=len(outcome.made),
+                 closed=outcome.closed, not_applied=len(outcome.not_applied))
+        migrated = everything()
+        ok = base.install(run, previous, "rollback-after-migration")
+        _gui, rolled_mcp = installed()
+        rolled_search = asyncio.run(asyncio.wait_for(
+            mcp_search(rolled_mcp, grant.connection_id, token, {"query": "배포 금요일"}), timeout=120))
+        launched = base.launch_and_capture(run, gui_env, "gui-after-rollback-migration")
+        run.step("rollback-after-migration-previous-serves-general", ok and launched["window"]
+                 and launched["exit"] == 0 and rolled_search["titles"][:1] == ["배포 일정"],
+                 search=rolled_search, **launched)
+        run.step("rollback-after-migration-keeps-every-row", everything()["memories"] == migrated["memories"],
+                 integrity=base.integrity())
+        ok = base.install(run, candidate, "re-upgrade-after-migration")
+        launched = base.launch_and_capture(run, gui_env, "gui-after-re-upgrade-migration")
+        service = DesktopMemoryService(DATABASE)
+        control = ControlStore(control_database_for(DATABASE))
+        try:
+            again = service.migration_counts(control)
+            still = control.migration_state()
+        finally:
+            service.close()
+            control.close()
+        run.step("re-upgrade-after-migration-not-asked-again", ok and launched["window"] and launched["exit"] == 0
+                 and not any(again.values()) and bool(still)
+                 and everything()["memories"] == migrated["memories"], counts=again, **launched)
 
         # 4. host registration and hooks through the real CLIs (isolated profiles) ---------------
         app_exe, _mcp = installed()

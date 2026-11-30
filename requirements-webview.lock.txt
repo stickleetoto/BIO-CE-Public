@@ -4,7 +4,9 @@
 # which PyPI has only as a source archive: it is built offline (pip wheel --no-index --no-build-isolation --no-deps)
 # from proxy_tools-0.1.0.tar.gz, whose SHA-256 is the first hash on its line; the second is the wheel built from it.
 # Their other needs (cffi, pycparser, typing_extensions) are pinned in requirements-mcp.lock.txt.
-# Install: pip install --no-deps --no-index --require-hashes --find-links <wheels> -r requirements-webview.lock.txt
+# Install (offline): pip install --no-deps --no-index --require-hashes --find-links <wheels> -r requirements-webview.lock.txt
+# CI (after requirements-mcp.lock.txt, which brings setuptools): pip install --no-build-isolation --no-deps
+#   -r requirements-webview.lock.txt (PyPI serves proxy_tools as the source archive, checked by its hash, then built).
 pywebview==6.2.1 --hash=sha256:9d07275f53894ab4d5e2e0e996227193e7187dec276d9b624dccbce029216b46
 pythonnet==3.2.1 --hash=sha256:dd5668b74b0c903d9a24e1ba86f728fc490f8e919d56b3c24bf06739b9ee2b7f
 clr_loader==0.3.1 --hash=sha256:cbad189de20d202a7d621956b0fc38049e13c9bf7ca2923441eff725cd121aa1

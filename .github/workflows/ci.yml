@@ -43,6 +43,10 @@ jobs:
           $python = Join-Path $scripts "python.exe"
           & $python -m pip install --disable-pip-version-check -r requirements-mcp.lock.txt -r requirements-test.lock.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # v0.5 V6: the webview screens. proxy_tools is a source archive on PyPI (hash-checked, built with the
+          # setuptools pinned above, no other build download).
+          & $python -m pip install --disable-pip-version-check --no-build-isolation --no-deps -r requirements-webview.lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python -m pip install --disable-pip-version-check --no-build-isolation --no-deps -e .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python -m pip check
