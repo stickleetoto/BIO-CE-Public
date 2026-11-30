@@ -20,7 +20,7 @@ import re
 from bio_ce import display_version
 
 SKILL_NAME = "bio-ce-memory"
-SKILL_VERSION = 5
+SKILL_VERSION = 6
 CURATED = "curated"
 COLLECT = "collect"
 VERSION_PLACEHOLDER = "{BIO_CE_VERSION}"
@@ -267,8 +267,26 @@ def _v5(text: str) -> str:
             .replace(_STORE_RULE_V4_FULL, _STORE_RULE_V5, 1).replace(_CONFLICT_V4, _CONFLICT_V5, 1))
 
 
-# v5 (v0.5): the text BIO CE installs now, for every connection.
-SKILL_TEMPLATE = _v5(_SKILL_V4)
+# v5 (v0.5 dev builds up to 0.5.0.dev3). Shipped; never change it.
+_SKILL_V5 = _v5(_SKILL_V4)
+
+# v6 (owner 2026-11-30): when to create a space — none fits and a new project or a large, lasting topic is clear;
+# when unsure, General.
+_SPACE_CREATE_V5 = """them, or General. Create a project space with `bio_space_create` only for a lasting project no space fits, and move
+memories to the space they belong to with `bio_memory_move`."""
+_SPACE_CREATE_V6 = """them, or General. When no space fits and the memory clearly belongs to a new project or a large, lasting topic,
+create a project space with `bio_space_create` (a name and a one-line description); when you are not sure, use
+General. Move memories to the space they belong to with `bio_memory_move`."""
+
+
+def _v6(text: str) -> str:
+    assert text.count(_SPACE_CREATE_V5) == 1
+    return (text.replace("<!-- BIO CE memory skill v5 ·", "<!-- BIO CE memory skill v6 ·", 1)
+            .replace(_SPACE_CREATE_V5, _SPACE_CREATE_V6, 1))
+
+
+# v6: the text BIO CE installs now, for every connection.
+SKILL_TEMPLATE = _v6(_SKILL_V5)
 SKILL_COLLECT_TEMPLATE = SKILL_TEMPLATE  # v0.5: no collect mode; an old collect-mode file updates to this text
 
 _HEADER_COMMENT = re.compile(r"<!-- BIO CE memory skill v(\d+) · for BIO CE ([^ ]+) · ")
@@ -322,7 +340,8 @@ SHIPPED_DIGESTS: dict[int, str] = {
     2: _normalized_digest(_SKILL_V2),
     3: _normalized_digest(_SKILL_V3),
     4: _normalized_digest(_SKILL_V4),
-    5: _normalized_digest(SKILL_TEMPLATE),
+    5: _normalized_digest(_SKILL_V5),
+    6: _normalized_digest(SKILL_TEMPLATE),
 }
 # Collect-mode texts, by skill version (collect mode starts at v2 and ends at v4; v5 is the one text). v2–v4 are
 # pinned values: their texts left the product in v0.5 V5 (tests/legacy_v04.py rebuilds them and checks these).
@@ -330,7 +349,8 @@ SHIPPED_COLLECT_DIGESTS: dict[int, str] = {
     2: "25aa8cef0721335797cb099537b8b78251fd7333279652419034afedf67f4d95",
     3: "373e9ca90d5ae3014f67df327a32d15783c1a25d52a95c480eb2c255ad42e5e0",
     4: "e10f63a10c561d524e27a6d11619ba7d70021ea177d4c66458ffbab495880f06",
-    5: _normalized_digest(SKILL_COLLECT_TEMPLATE),
+    5: _normalized_digest(_SKILL_V5),
+    6: _normalized_digest(SKILL_COLLECT_TEMPLATE),
 }
 
 

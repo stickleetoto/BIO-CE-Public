@@ -169,6 +169,12 @@ class ListTests(_Fixture):
         self.assertLessEqual(len(space_lines), 20)
         self.assertIn("more", text)
 
+    def test_server_instructions_say_when_to_create_a_space(self):
+        # Owner 2026-11-30: create a space when none fits and a new project or large topic is clear; else General.
+        text = " ".join(self.server().instructions.split())
+        self.assertIn("new project or a large, lasting topic, you may create a space with bio_space_create", text)
+        self.assertIn("when you are not sure, use General", text)
+
     def test_session_start_hook_gives_the_list(self):
         request = HookRequest(SESSION_START, "claude", self.database, self.grant.connection_id, self.token)
         out = StringIO()

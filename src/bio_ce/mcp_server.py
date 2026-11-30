@@ -417,7 +417,9 @@ def create_mcp_server(
     spaces_note = (
         newline * 2 + newline.join(listed) + newline + "Pass space with a name from this list. A name that matches "
         "no space is "
-        "refused (BIO CE does not use General instead): pass space='General' when no space fits. Searching and "
+        "refused (BIO CE does not use General instead): pass space='General' when no space fits. When no space fits "
+        "and the memory clearly belongs to a new project or a large, lasting topic, you may create a space with "
+        "bio_space_create; when you are not sure, use General. Searching and "
         "reading without space use General." if listed else
         " Spaces this connection can use: " + ", ".join(repr(name) for name in names) + ". Pass space with one of "
         "these names; a name that matches no space is refused. Searching and reading without space use General."
@@ -695,7 +697,8 @@ def create_mcp_server(
         namespace: OptionalNamespace = None,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
-        """Create a project space when no space in bio_space_list fits what the user wants saved (Auto memory only).
+        """Create a project space when no space in bio_space_list fits and the memory clearly belongs to a new project
+        or a large, lasting topic; when you are not sure, use General instead (Auto memory only).
 
         It is always a project space (recalled when it applies); only the user makes a space recalled in every
         conversation, in the app. Refused when a space already has this name or alias (ignoring case, spaces,
