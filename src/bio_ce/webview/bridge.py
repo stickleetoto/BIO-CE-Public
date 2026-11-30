@@ -38,6 +38,7 @@ from bio_ce.webview import texts as screen_texts
 ALL_SPACES = "all"
 DELETED = "deleted"
 LIST_LIMIT = 300
+IDLE_SERVER_SECONDS = 12 * 3600  # "end idle servers" ends only those with no request for this long (v0.4.4)
 SUMMARY_CHARS = 280
 HOST_ORDER = ("claude", "codex", "claude_desktop")
 HOST_NAMES = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude app"}
@@ -448,6 +449,17 @@ class Bridge:
         return {"text": memory_skill.render(), "path": str(self._ctx.connections.memory_skill_path(host))
                 if host != "claude_desktop" else ""}
 
+    @_call
+    def servers(self) -> dict:
+        """BIO CE's running MCP servers: per connection, in total, and how many had no request for 12 hours."""
+        records = [record for record in self._service.mcp_servers() if record.pid != os.getpid()]
+        per: dict[str, int] = {}
+        for record in records:
+            if record.connection_id:
+                per[record.connection_id] = per.get(record.connection_id, 0) + 1
+        idle = sum(1 for record in records if record.idle_seconds() >= IDLE_SERVER_SECONDS)
+        return {"total": len(records), "per_connection": per, "idle": idle, "idle_hours": IDLE_SERVER_SECONDS // 3600}
+
     # Writes: spaces ------------------------------------------------------------------------------------------
 
     @_call
@@ -571,8 +583,11 @@ class Bridge:
                 if current is None:
                     raise
             title = current.title
-            confirmed = self._ctx.dialogs.confirm_native(self._t("forget.native.title"),
-                                                         self._t("forget.native.message", title=title))
+            message = self._t("forget.native.message", title=title)
+            kept = service.kept_count(memory_id)  # what an older version kept for it goes too (V5, also when deleted)
+            if kept:
+                message += "\n" + self._t("forget.native.kept", count=kept)
+            confirmed = self._ctx.dialogs.confirm_native(self._t("forget.native.title"), message)
             if not confirmed:
                 return {"ok": False, "refused": True, "error": self._t("drawer.forget.refused")}
             result = service.forget(current, control=control)
@@ -654,6 +669,27 @@ class Bridge:
     def update_guidance(self, host: str, replace_edited: bool = False) -> dict:
         self._manager().install_memory_skill(host, approved=True, replace_modified=bool(replace_edited))
         return {}
+
+    @_call
+    def save_skill_zip(self, host: str = "claude_desktop") -> dict:
+        """The memory skill as a ZIP for the person to upload in the Claude app (BIO CE never uploads it). A file of
+        that name is never overwritten."""
+        data = self._manager().skill_zip(host)
+        path = self._ctx.dialogs.ask_save_file("bio-ce-memory.zip")
+        if not path:
+            return {"cancelled": True}
+        try:
+            with open(path, "xb") as handle:
+                handle.write(data)
+        except FileExistsError:
+            return {"ok": False, "error": self._t("conn.zip.exists"), "exists": True}
+        return {"path": str(path)}
+
+    @_call
+    def end_idle_servers(self) -> dict:
+        """End the servers with no request for 12 hours; the page asks the person first. Nothing calls this on its
+        own."""
+        return {"ended": len(self._service.end_idle_mcp_servers(IDLE_SERVER_SECONDS))}
 
     @_call
     def apply_code_mode(self) -> dict:

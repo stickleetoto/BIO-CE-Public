@@ -44,6 +44,7 @@ READ_METHODS = (
     "activity",         # recent AI activity
     "settings",         # space details, backup, migration record, diagnostics
     "skill_text",       # the memory skill text the connections install
+    "servers",          # running BIO CE MCP servers per connection and how many are idle
 )
 SERVICE_CALLS = {
     "create_space": ("control", "create_space"),
@@ -68,6 +69,8 @@ SERVICE_CALLS = {
     "set_hooks": ("connections", "install_hooks"),
     "update_guidance": ("connections", "install_memory_skill"),
     "apply_code_mode": ("connections", "apply_codex_code_mode"),
+    "save_skill_zip": ("connections", "skill_zip"),  # for the Claude app to upload; never overwrites a file
+    "end_idle_servers": ("service", "end_idle_mcp_servers"),  # only when the person asks
     "release_brake": ("control", "release_brakes"),
     "set_personal_access": ("connections", "set_personal_access"),
     "set_all_projects": ("connections", "set_connection_settings"),

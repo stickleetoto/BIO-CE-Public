@@ -112,6 +112,7 @@ KO: dict[str, str] = {
     "drawer.similar": "같은 공간에 비슷한 기억이 있을 수 있습니다.",
     # Native forget confirmation (rule 4: shown by Windows, outside the page)
     "forget.native.title": "BIO CE — 완전히 잊기",
+    "forget.native.kept": "이 기억을 위해 이전 버전이 보관한 수집함 항목 {count}개도 지워집니다.",
     "forget.native.message": "“{title}”을(를) 완전히 잊을까요?\n\n이 기억과 모든 이전 버전이 BIO CE 파일에서 지워집니다. 되돌릴 수 없습니다.\n이미 만든 백업과 내보낸 파일, AI 대화에 이미 들어간 내용에는 남습니다.",
     # Bulk revert
     "bulk.title": "{who}이(가) 쓴 것 되돌리기",
@@ -184,6 +185,26 @@ KO: dict[str, str] = {
     "conn.code_mode.title": "Codex 코드 모드에 BIO CE 도구를 보일까요?",
     "conn.code_mode.message": "Codex 0.166 이상이 필요합니다. Codex 설정의 bio-ce 항목에 한 줄을 더하고, 먼저 백업합니다.",
     "conn.code_mode.on": "켜짐",
+    "conn.row.servers": "서버",
+    "conn.servers.count": "{count}개 실행 중",
+    "conn.servers.none": "실행 중인 서버 없음",
+    "conn.servers.summary": "BIO CE 서버 {count}개 실행 중 · {hours}시간 넘게 쉰 서버 {idle}개",
+    "conn.servers.end": "쉬는 서버 끝내기…",
+    "conn.servers.end.title": "쉬는 서버 {count}개를 끝낼까요?",
+    "conn.servers.end.message": "이 BIO CE 서버들은 {hours}시간 넘게 요청이 없었습니다. 이 서버를 쓰던 대화는 AI 도구가 "
+                                "새 서버를 띄울 때까지 다음 기억 호출이 실패할 수 있습니다. 최근 {hours}시간 안에 요청이 "
+                                "있던 서버는 계속 실행되고, 기억은 바뀌지 않습니다.",
+    "conn.servers.end.confirm": "서버 끝내기",
+    "conn.servers.ended": "쉬는 서버 {count}개를 끝냈습니다.",
+    "conn.servers.none_idle": "{hours}시간 넘게 쉰 서버가 없습니다. 아무것도 끝내지 않았습니다.",
+    "conn.zip.save": "스킬 ZIP 저장…",
+    "conn.zip.title": "기억 스킬을 ZIP으로 저장할까요?",
+    "conn.zip.message": "Claude 앱에는 BIO CE가 쓸 수 있는 스킬 폴더가 없습니다. ZIP으로 저장한 뒤 Claude의 Customize → "
+                        "Skills에서 직접 올리세요. 스킬은 Claude 계정에 올라가고 코드 실행이 켜져 있어야 하며, 기억은 "
+                        "들어 있지 않고 BIO CE의 고정 문구만 들어 있습니다. BIO CE는 파일을 저장하기만 합니다.",
+    "conn.zip.confirm": "저장할 곳 고르기…",
+    "conn.zip.saved": "저장했습니다. Claude에서 Customize → Skills를 열고 이 ZIP을 올리세요.",
+    "conn.zip.exists": "이 이름의 파일이 이미 있습니다. 덮어쓰지 않았습니다. 새 이름을 고르세요.",
     "conn.code_mode.off": "꺼짐",
     "conn.spaces.all": "일반과 프로젝트 공간 전부",
     "conn.spaces.general": "일반만",
@@ -436,6 +457,7 @@ EN: dict[str, str] = {
     "drawer.deleted_note": "A deleted memory: hidden from AI tools and search, kept in the files until you forget it completely.",
     "drawer.similar": "The same space may hold a similar memory.",
     "forget.native.title": "BIO CE — Forget completely",
+    "forget.native.kept": "The {count} inbox items an earlier version kept for it are erased too.",
     "forget.native.message": "Forget “{title}” completely?\n\nThis memory and all its earlier versions are erased from BIO CE's files. This can't be undone.\nBackups and exports made earlier, and what AI conversations already contain, keep it.",
     "bulk.title": "Undo what {who} wrote",
     "bulk.intro": "Puts each memory {who} changed in the period back to the version before its first change there. Recorded as one batch you can undo.",
@@ -506,6 +528,28 @@ EN: dict[str, str] = {
     "conn.code_mode.title": "Show BIO CE's tools in Codex code mode?",
     "conn.code_mode.message": "Needs Codex 0.166 or later. Adds one line to Codex's bio-ce entry, after a backup.",
     "conn.code_mode.on": "On",
+    "conn.row.servers": "Servers",
+    "conn.servers.count": "{count} running",
+    "conn.servers.none": "None running",
+    "conn.servers.summary": "{count} BIO CE servers running · {idle} idle for over {hours} hours",
+    "conn.servers.end": "End idle servers…",
+    "conn.servers.end.title": "End {count} idle servers?",
+    "conn.servers.end.message": "These BIO CE servers have had no request for over {hours} hours. A conversation that "
+                                "used one of them may fail its next memory call until the AI tool starts a new server. "
+                                "Servers with a request in the last {hours} hours keep running; your memories don't "
+                                "change.",
+    "conn.servers.end.confirm": "End servers",
+    "conn.servers.ended": "Ended {count} idle servers.",
+    "conn.servers.none_idle": "No server has been idle for over {hours} hours. Nothing was ended.",
+    "conn.zip.save": "Save skill ZIP…",
+    "conn.zip.title": "Save the memory skill as a ZIP?",
+    "conn.zip.message": "The Claude app has no skills folder BIO CE can use. Save the skill as a ZIP and upload it "
+                        "yourself in Claude: Customize → Skills. It goes to your Claude account, needs code execution "
+                        "turned on, and contains only BIO CE's fixed text, never your memories. BIO CE only saves "
+                        "the file.",
+    "conn.zip.confirm": "Choose where to save",
+    "conn.zip.saved": "Saved. In Claude, open Customize → Skills and upload this ZIP.",
+    "conn.zip.exists": "A file with this name already exists; it was not overwritten. Choose a new name.",
     "conn.code_mode.off": "Off",
     "conn.spaces.all": "General and every project space",
     "conn.spaces.general": "General only",

@@ -341,6 +341,22 @@ class DesktopMemoryService:
     def bulk_revert_batches(self, control: ControlStore) -> tuple[dict, ...]:
         return control.bulk_reverts()
 
+    # BIO CE's MCP servers (v0.4.4 §9.2; the screens' part moved here from the Tk Connections page in v0.5 V7) -------
+
+    def mcp_servers(self) -> list:
+        """The running BIO CE MCP servers recorded in the data folder (empty when the records can't be read)."""
+        from bio_ce.server_registry import running
+        try:
+            return running(Path(self.database).parent)
+        except OSError:
+            return []
+
+    def end_idle_mcp_servers(self, idle_seconds: float) -> list[int]:
+        """End the servers with no request for ``idle_seconds``; returns their process IDs. Only on the person's
+        request: nothing calls this on its own."""
+        from bio_ce.server_registry import end_idle
+        return end_idle(Path(self.database).parent, idle_seconds)
+
     # v0.5 V3: the one-time migration (bio_ce.migration) -----------------------------------------------------------
 
     def migration_counts(self, control: ControlStore) -> dict[str, int]:

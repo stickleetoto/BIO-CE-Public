@@ -98,6 +98,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # v0.5 V6 webview screens: Forget completely only after Windows' confirmation (rule 4), the person's move is the
     # recorded and undoable AI move, going back to a version never overwrites
     "tests/integration/test_webview_bridge.py": ("forget", "erased", "move", "moved", "going_back", "brought_back"),
+    # v0.5 V7 (checks the Tk tests made, kept when they go): a backup before the person's move, the skill ZIP never
+    # overwrites a file, nothing undone without the preview
+    "tests/integration/test_v7_ported_checks.py": ("backup", "overwritten", "without_a_preview"),
     # Tests can't reach real user data (the sandbox and its guard)
     "tests/unit/test_test_sandbox.py": None,
 }

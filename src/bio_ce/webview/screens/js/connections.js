@@ -15,9 +15,34 @@ BIO.connections = {
     root.appendChild(grid);
     const activity = BIO.el("section", { cls: "activity" });
     root.appendChild(activity);
-    const [cards, rows] = await Promise.all([BIO.call("connections"), BIO.call("activity")]);
+    const [cards, rows, servers] = await Promise.all([BIO.call("connections"), BIO.call("activity"), BIO.call("servers")]);
+    this.servers = servers.ok ? servers : null;
+    if (this.servers && this.servers.total) {
+      root.insertBefore(BIO.el("div", { cls: "notice info" },
+        BIO.el("span", { text: BIO.t("conn.servers.summary", { count: this.servers.total, idle: this.servers.idle, hours: this.servers.idle_hours }) }),
+        BIO.button(BIO.t("conn.servers.end"), () => this.endIdle(), "small")), grid);
+    }
     if (cards.ok) for (const card of cards.cards) grid.appendChild(this.card(card));
     if (rows.ok) this.renderActivity(activity, rows.rows);
+  },
+
+  async endIdle() {
+    const servers = await BIO.call("servers");
+    if (!servers.ok) return;
+    if (!servers.idle) { BIO.toast(BIO.t("conn.servers.none_idle", { hours: servers.idle_hours }), "info"); return; }
+    const ok = await BIO.modal({ title: BIO.t("conn.servers.end.title", { count: servers.idle }),
+      message: BIO.t("conn.servers.end.message", { hours: servers.idle_hours }), confirmText: BIO.t("conn.servers.end.confirm"), danger: true });
+    if (!ok) return;
+    const result = await BIO.call("end_idle_servers");
+    if (result.ok) BIO.toast(BIO.t("conn.servers.ended", { count: result.ended }), "success");
+    await this.load();
+  },
+
+  async saveZip() {
+    const ok = await BIO.modal({ title: BIO.t("conn.zip.title"), message: BIO.t("conn.zip.message"), confirmText: BIO.t("conn.zip.confirm") });
+    if (!ok) return;
+    const result = await BIO.call("save_skill_zip", "claude_desktop");
+    if (result.ok && !result.cancelled) BIO.toast(BIO.t("conn.zip.saved"), "success");
   },
 
   stateText(card) {
@@ -71,6 +96,12 @@ BIO.connections = {
       const skill = card.skill === "modified"
         ? BIO.button(BIO.t("conn.update.replace"), () => this.update(card, true), "link small") : null;
       add(BIO.t("conn.row.skill"), BIO.t("conn.skill." + (card.skill || "absent")), skill);
+    } else {
+      add(BIO.t("conn.row.skill"), "", BIO.button(BIO.t("conn.zip.save"), () => this.saveZip(), "link small"));
+    }
+    if (this.servers && card.connection_id) {
+      const count = (this.servers.per_connection || {})[card.connection_id] || 0;
+      add(BIO.t("conn.row.servers"), count ? BIO.t("conn.servers.count", { count }) : BIO.t("conn.servers.none"));
     }
     add(BIO.t("conn.row.spaces"), BIO.t(card.all_projects ? "conn.spaces.all" : "conn.spaces.general"),
       BIO.button(BIO.t("conn.spaces.toggle"), () => this.spaces(card), "link small"));
