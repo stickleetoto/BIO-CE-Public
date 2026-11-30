@@ -1881,6 +1881,15 @@ STRINGS: dict[str, object] = {
     "svc.export.space_gone": "고른 공간 중 하나가 더 이상 없습니다.",
     "svc.export.personal": "개인은 켜져 있고 직접 체크했을 때만 포함됩니다.",
     "svc.export.source": "출처를 하나 이상 고르세요.",
+    "svc.web.clipboard_busy": "다른 프로그램이 클립보드를 쓰고 있습니다. 다시 해 보세요.",
+    "svc.web.clipboard_missing": "클립보드를 쓸 수 없습니다",
+    "svc.web.data_closed": "BIO CE의 기억 파일이 열려 있지 않습니다",
+    "svc.web.control_closed": "BIO CE의 연결 파일이 열려 있지 않습니다",
+    "svc.web.no_archive": "일반과 개인은 보관할 수 없습니다.",
+    "svc.web.preview_again": "먼저 미리 보기를 다시 하세요.",
+    "svc.web.no_connections": "연결 기능을 쓸 수 없습니다",
+    "svc.web.not_connected": "연결되어 있지 않습니다",
+    "svc.web.no_migration": "되돌릴 이관이 없습니다.",
     "svc.export.file_exists": "같은 이름의 파일이 이미 있습니다. 새 이름을 고르세요. BIO CE는 파일을 덮어쓰지 않습니다.",
     #
     #

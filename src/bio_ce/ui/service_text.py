@@ -330,6 +330,16 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
      "the database file and its log. It cannot guarantee erasure from the drive itself (for example SSD wear "
      "leveling, the Windows page file, or file system journals). Backups you made earlier still contain these "
      "items; delete old backups you no longer need.", "svc.inbox.discard_notice"),
+    # v0.5 V6: the webview screens' bridge and window
+    ("The clipboard is busy; try again.", "svc.web.clipboard_busy"),
+    ("The clipboard is not available", "svc.web.clipboard_missing"),
+    ("BIO CE's data is not open", "svc.web.data_closed"),
+    ("BIO CE's connection file is not open", "svc.web.control_closed"),
+    ("General and Personal can't be archived.", "svc.web.no_archive"),
+    ("Preview again first.", "svc.web.preview_again"),
+    ("Connections are not available", "svc.web.no_connections"),
+    ("not connected", "svc.web.not_connected"),
+    ("No migration to undo.", "svc.web.no_migration"),
 )
 
 _compiled: list[tuple[re.Pattern[str], str]] | None = None

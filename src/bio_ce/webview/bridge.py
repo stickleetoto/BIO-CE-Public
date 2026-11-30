@@ -1,0 +1,820 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""What the webview screens may call (pywebview's js_api; BIO_CE_V05_MODEL.md §8 rule 3).
+
+The public methods of ``Bridge`` are exactly ``rules.JS_API``; everything else is private (pywebview exposes only
+public attributes). Reads change nothing. Writes go to the app's service objects: the desktop memory service
+(bio_ce.desktop), its control store and the connection manager, the same objects the Tk screens used; never the
+memory store or SQLite directly. Every call runs under one lock (pywebview calls from its own threads, and the
+service has one connection and a current space), returns plain JSON data, and turns an error into
+``{"ok": False, "error": ...}`` instead of raising into the page.
+
+Rule 4: ``forget`` (the one permanent delete) runs only after ``dialogs.confirm_native``, a confirmation Windows shows
+outside the page.
+
+Owner 2026-11-30: there is no way for the person to write a memory here (no add, no edit); the person views, marks
+wrong, goes back to a version, undoes what one tool wrote, makes and arranges spaces, moves memories, and forgets.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import functools
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import sys
+import threading
+from typing import Any, Callable
+
+from bio_ce import brand, display_version
+from bio_ce.authorship import author_of
+from bio_ce.spaces import PERSONAL_SPACE, Space
+from bio_ce.webview import texts as screen_texts
+
+ALL_SPACES = "all"
+DELETED = "deleted"
+LIST_LIMIT = 300
+SUMMARY_CHARS = 280
+HOST_ORDER = ("claude", "codex", "claude_desktop")
+HOST_NAMES = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude app"}
+HOST_NAMES_KO = {"claude": "Claude Code", "codex": "Codex", "claude_desktop": "Claude 앱"}
+MODES = ("read_only", "auto_memory", "paused")
+
+
+@dataclass
+class Context:
+    """What the bridge works with. ``service``, ``control`` and ``connections`` are None until the data is open
+    (before the first-run notice is accepted, or when a data file was refused)."""
+
+    paths: Any
+    dialogs: Any  # confirm_native(title, message) -> bool; ask_open_file(kinds); ask_save_file(name); ask_folder()
+    service: Any = None
+    control: Any = None
+    connections: Any = None
+    state: str = "ready"  # ready | privacy | refused | disk | failed
+    problem: dict = field(default_factory=dict)
+    open_data: Callable[[], None] | None = None  # opens service/control/connections after the notice
+    clipboard: Callable[[str], None] | None = None
+    open_file: Callable[[Path], None] | None = None
+
+
+def _say(exc: BaseException) -> str:
+    text = str(exc).strip()
+    return text or type(exc).__name__
+
+
+def _call(method):
+    @functools.wraps(method)
+    def run(self, *args):
+        with self._lock:
+            try:
+                result = method(self, *args)
+            except Exception as exc:  # noqa: BLE001 - every failure is reported to the page, never raised into it
+                return {"ok": False, "error": self._translated(exc)}
+        if isinstance(result, dict) and "ok" not in result:
+            result = {"ok": True, **result}
+        return result
+    return run
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Bridge:
+    def __init__(self, context: Context) -> None:
+        self._ctx = context
+        self._lock = threading.RLock()
+        self._plans: dict[str, Any] = {}
+        self._imports: dict[str, Any] = {}
+
+    # Helpers (private) -----------------------------------------------------------------------------------------
+
+    @property
+    def _service(self):
+        if self._ctx.service is None:
+            raise RuntimeError("BIO CE's data is not open")
+        return self._ctx.service
+
+    @property
+    def _control(self):
+        if self._ctx.control is None:
+            raise RuntimeError("BIO CE's connection file is not open")
+        return self._ctx.control
+
+    def _language(self) -> str:
+        choice = "auto"
+        if self._ctx.control is not None:
+            try:
+                choice = self._ctx.control.ui_language()
+            except Exception:  # noqa: BLE001 - an unreadable setting: same as Windows
+                choice = "auto"
+        if choice in ("ko", "en"):
+            return choice
+        try:
+            import ctypes
+            lang = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF
+            return "ko" if lang == 0x12 else "en"
+        except Exception:  # noqa: BLE001
+            return "en"
+
+    def _translated(self, exc: BaseException) -> str:
+        """A service message in the screens' language (the same templates the Tk screens used)."""
+        text = _say(exc)
+        try:
+            from bio_ce.ui import i18n
+            from bio_ce.ui.service_text import say
+        except Exception:  # noqa: BLE001 - the message as it is
+            return text
+        before = i18n.language()  # a process-wide setting: put back after (found 2026-11-30 by the commit run)
+        try:
+            i18n.set_language(self._language())
+            return say(text) or text
+        except Exception:  # noqa: BLE001 - the message as it is
+            return text
+        finally:
+            i18n.set_language(before)
+
+    def _t(self, key: str, **values) -> str:
+        text = screen_texts.texts(self._language()).get(key, key)
+        return text.format(**values) if values else text
+
+    def _host_name(self, host: str) -> str:
+        return (HOST_NAMES_KO if self._language() == "ko" else HOST_NAMES).get(host, host)
+
+    def _spaces(self) -> list[Space]:
+        """Always first, then projects, then Personal (owner 2026-11-30); by name inside each group."""
+        control = self._control
+        spaces = list(control.spaces())
+        if control.personal_enabled() and not any(s.is_personal for s in spaces):
+            spaces.append(PERSONAL_SPACE)
+        rank = {"always": 0, "project": 1, "personal": 2}
+        return sorted(spaces, key=lambda s: (rank.get(s.recall_kind, 1), not s.is_general,
+                                             s.display_name.casefold()))
+
+    def _space(self, space_id: str) -> Space:
+        found = next((s for s in self._spaces() if s.space_id == space_id), None)
+        if found is None:
+            raise ValueError("That space no longer exists.")
+        return found
+
+    def _space_name(self, space: Space) -> str:
+        if space.is_personal:
+            return "개인" if self._language() == "ko" else "Personal"
+        if space.is_general:
+            return "일반" if self._language() == "ko" else "General"
+        return space.display_name
+
+    def _use(self, space: Space) -> None:
+        self._service.use_space(space.curated)
+
+    def _author(self, revision) -> dict[str, Any]:
+        author = author_of(revision) or {}
+        kind = author.get("kind") or "unknown"
+        key = author.get("host") if kind == "ai" and author.get("host") in ("codex", "claude", "claude_desktop",
+                                                                             "chatgpt") else kind
+        name = self._t(f"author.{key}") if f"author.{key}" in screen_texts.KO else self._t("author.unknown")
+        return {"kind": kind, "name": name, "connection_id": author.get("connection_id"), "host": author.get("host")}
+
+    def _flagged(self) -> set[str]:
+        try:
+            return {flag["memory_id"] for flag in self._control.open_flags()}
+        except Exception:  # noqa: BLE001 - an older control file: no marks
+            return set()
+
+    def _row(self, space: Space, revision, created: str | None, flagged: set[str]) -> dict[str, Any]:
+        content = " ".join((revision.content or "").split())
+        return {"id": revision.memory_id, "space_id": space.space_id, "space": self._space_name(space),
+                "title": revision.title, "summary": content[:SUMMARY_CHARS], "changed_at": revision.recorded_at,
+                "created_at": created or revision.recorded_at, "author": self._author(revision)["name"],
+                "flagged": revision.memory_id in flagged}
+
+    # Reads ---------------------------------------------------------------------------------------------------
+
+    @_call
+    def texts(self) -> dict:
+        language = self._language()
+        return {"language": language, "texts": screen_texts.texts(language),
+                "mark": {"tile": brand.TILE, "radius": brand.TILE_RADIUS, "lines": brand.LINES}}
+
+    @_call
+    def overview(self) -> dict:
+        ctx = self._ctx
+        result: dict[str, Any] = {"state": ctx.state, "version": display_version(), "problem": ctx.problem}
+        if ctx.state != "ready":
+            return result
+        control = self._control
+        result["personal_enabled"] = control.personal_enabled()
+        try:
+            counts = self._service.migration_counts(control)
+        except Exception:  # noqa: BLE001 - nothing can be counted: nothing is asked
+            counts = {}
+        result["migration"] = counts if any(counts.values()) else None
+        result["migration_folder"] = str(Path(os.environ.get("USERPROFILE") or Path.home()) / "Documents")
+        result["first_setup"] = self._first_setup_hosts()
+        return result
+
+    def _first_setup_hosts(self) -> list[dict]:
+        """R2 D22-3: on the first start with AI tools found and none connected, offer to connect them (once)."""
+        control, manager = self._ctx.control, self._ctx.connections
+        notice = "first_setup"
+        try:
+            if manager is None or control.notice_shown(notice):
+                return []
+            statuses = manager.detect()
+            if any(status.connected for status in statuses):
+                control.mark_notice_shown(notice)
+                return []
+            found = [status.host for status in statuses if status.installed and not status.configuration_conflict]
+            if found:
+                control.mark_notice_shown(notice)
+            return [{"host": host, "name": self._host_name(host)} for host in found]
+        except Exception:  # noqa: BLE001 - an older control file: nothing is asked
+            return []
+
+    @_call
+    def spaces(self) -> dict:
+        service = self._service
+        before = service.scope
+        rows, total, deleted = [], 0, 0
+        try:
+            for space in self._spaces():
+                self._use(space)
+                count = service.count()
+                total += count
+                deleted += service.retracted_count()
+                rows.append({"id": space.space_id, "name": self._space_name(space), "kind": space.recall_kind,
+                             "count": count, "description": space.description, "general": space.is_general,
+                             "personal": space.is_personal})
+        finally:
+            service.use_space(before)
+        return {"spaces": rows, "total": total, "deleted": deleted}
+
+    @_call
+    def memories(self, space_id: str, query: str = "", sort: str = "changed", flagged_only: bool = False) -> dict:
+        service = self._service
+        before = service.scope
+        words = [word for word in str(query or "").casefold().split() if word]
+        flagged = self._flagged()
+        chosen = self._spaces() if space_id == ALL_SPACES else [self._space(space_id)]
+        rows: list[dict] = []
+        try:
+            for space in chosen:
+                self._use(space)
+                facts = service.memory_facts()
+                offset = 0
+                while True:
+                    page = service.list(limit=500, offset=offset)
+                    for revision in page:
+                        if words and not all(word in f"{revision.title}\n{revision.content or ''}".casefold()
+                                             for word in words):
+                            continue
+                        if flagged_only and revision.memory_id not in flagged:
+                            continue
+                        rows.append(self._row(space, revision, facts.get(revision.memory_id, {}).get("created_at"),
+                                              flagged))
+                    if len(page) < 500:
+                        break
+                    offset += 500
+        finally:
+            service.use_space(before)
+        key = "created_at" if sort == "created" else "changed_at"
+        rows.sort(key=lambda row: row[key] or "", reverse=True)
+        return {"rows": rows[:LIST_LIMIT], "total": len(rows)}
+
+    @_call
+    def deleted(self, space_id: str = ALL_SPACES) -> dict:
+        service = self._service
+        before = service.scope
+        chosen = self._spaces() if space_id == ALL_SPACES else [self._space(space_id)]
+        rows = []
+        try:
+            for space in chosen:
+                self._use(space)
+                for entry in service.retracted(limit=500):
+                    last = entry.last
+                    content = " ".join((last.content or "").split())
+                    rows.append({"id": last.memory_id, "space_id": space.space_id, "space": self._space_name(space),
+                                 "title": last.title, "summary": content[:SUMMARY_CHARS],
+                                 "deleted_at": entry.retracted_at, "author": self._author(last)["name"]})
+        finally:
+            service.use_space(before)
+        rows.sort(key=lambda row: row["deleted_at"] or "", reverse=True)
+        return {"rows": rows[:LIST_LIMIT], "total": len(rows)}
+
+    @_call
+    def memory(self, space_id: str, memory_id: str) -> dict:
+        service, control = self._service, self._control
+        space = self._space(space_id)
+        before = service.scope
+        try:
+            self._use(space)
+            current = service.read(memory_id)
+            history = service.history(memory_id)
+            flag = service.flag_of(control, memory_id)
+        finally:
+            service.use_space(before)
+        versions = [{"id": rev.revision_id, "number": rev.revision_number, "at": rev.recorded_at,
+                     "title": rev.title, "content": rev.content or "", "author": self._author(rev)["name"],
+                     "current": rev.revision_id == current.revision_id}
+                    for rev in reversed(history) if rev.content is not None]
+        first = self._author(history[0]) if history else self._author(current)
+        now = self._author(current)
+        names = {s.project + "/" + s.namespace: self._space_name(s) for s in self._spaces()}
+        for s in control.spaces(include_archived=True):
+            names.setdefault(s.project + "/" + s.namespace, s.display_name)
+        moves = []
+        for row in control.space_moves_of(memory_id):
+            moves.append({"id": row["move_id"], "at": row["moved_at"],
+                          "source": names.get(f"{row['from_project']}/{row['from_namespace']}", row["from_project"]),
+                          "target": names.get(f"{row['to_project']}/{row['to_namespace']}", row["to_project"]),
+                          "by": self._host_name(self._connection_host(row.get("connection_id")))
+                          if row.get("connection_id") else self._t("author.user_app"),
+                          "undone": bool(row.get("undone_by")), "undoes": row.get("undoes")})
+        targets = [{"id": s.space_id, "name": self._space_name(s)} for s in self._spaces()
+                   if s.space_id != space.space_id]
+        return {"memory": {"id": current.memory_id, "revision_id": current.revision_id, "title": current.title,
+                           "content": current.content or "", "space_id": space.space_id,
+                           "space": self._space_name(space), "number": current.revision_number,
+                           "changed_at": current.recorded_at, "created_at": history[0].recorded_at if history
+                           else current.recorded_at},
+                "first": first, "now": now, "versions": versions, "moves": list(reversed(moves)),
+                "flag": {"on": True, "at": flag.get("flagged_at") if isinstance(flag, dict) else None} if flag
+                else {"on": False}, "targets": targets,
+                "bulk": {"connection_id": now["connection_id"], "name": now["name"]} if now["kind"] == "ai"
+                and now["connection_id"] else None}
+
+    def _connection_host(self, connection_id: str | None) -> str:
+        if not connection_id:
+            return ""
+        try:
+            grant = self._control.grant(connection_id)
+            return grant.host if grant is not None else connection_id
+        except Exception:  # noqa: BLE001
+            return connection_id
+
+    @_call
+    def connections(self) -> dict:
+        manager, control = self._ctx.connections, self._control
+        if manager is None:
+            return {"cards": []}
+        from bio_ce import recalls
+        personal_on = control.personal_enabled()
+        cards = []
+        statuses = {status.host: status for status in manager.detect()}
+        for host in HOST_ORDER:
+            status = statuses.get(host)
+            if status is None:
+                continue
+            card: dict[str, Any] = {
+                "host": host, "name": self._host_name(host), "installed": status.installed,
+                "connected": status.connected, "conflict": status.configuration_conflict, "legacy": status.legacy,
+                "mode": status.mode, "hooks": None if host == "claude_desktop" else status.hooks_installed,
+                "skill": status.skill, "approvals_outdated": bool(status.approvals_outdated),
+                "code_mode": status.code_mode if host == "codex" else None, "connection_id": status.connection_id}
+            if status.connected and status.connection_id:
+                try:
+                    card["refusals"] = sum(control.refusals(status.connection_id).values())
+                    card["brakes"] = sorted(control.brakes(status.connection_id))
+                except Exception:  # noqa: BLE001 - numbers only
+                    card["refusals"], card["brakes"] = 0, []
+                try:
+                    card["missed"] = recalls.missed_recalls(Path(self._service.database).parent, control,
+                                                            status.connection_id)
+                except Exception:  # noqa: BLE001
+                    card["missed"] = 0
+                try:
+                    settings = manager.connection_settings(host) or {}
+                    card["all_projects"] = settings.get("all_projects", True)
+                except Exception:  # noqa: BLE001
+                    card["all_projects"] = True
+                if personal_on:
+                    try:
+                        access = manager.personal_access(host)
+                        card["personal"] = ("write" if access[1] else "read" if access[0] else "none") \
+                            if access else "none"
+                    except Exception:  # noqa: BLE001
+                        card["personal"] = "none"
+                else:
+                    card["personal"] = "off"
+            cards.append(card)
+        return {"cards": cards}
+
+    @_call
+    def activity(self) -> dict:
+        rows = []
+        for entry in self._control.recent_activity(limit=40):
+            rows.append({"at": entry.recorded_at, "host": self._host_name(entry.host), "action": entry.action,
+                         "outcome": entry.outcome, "title": entry.title or "",
+                         "code": (entry.detail or {}).get("code") if isinstance(entry.detail, dict) else None})
+        return {"rows": rows}
+
+    @_call
+    def settings(self) -> dict:
+        control, service = self._control, self._service
+        aliases = control.space_aliases()
+        folders: dict[str, list[dict]] = {}
+        for space_id, key, label in control.folder_links():
+            folders.setdefault(space_id, []).append({"key": key, "label": label})
+        spaces = [{"id": s.space_id, "name": self._space_name(s), "kind": s.recall_kind,
+                   "description": s.description, "aliases": aliases.get(s.space_id, []),
+                   "folders": folders.get(s.space_id, []), "general": s.is_general, "personal": s.is_personal}
+                  for s in self._spaces() if not s.is_personal]
+        migration = None
+        try:
+            state = control.migration_state()
+            if state:
+                made = len(control.migration_items(state["batch_id"])) if state.get("batch_id") else 0
+                migration = {"at": state.get("at"), "choice": state.get("choice"), "file": state.get("export"),
+                             "made": made, "undone_at": state.get("undone_at"), "batch_id": state.get("batch_id")}
+        except Exception:  # noqa: BLE001 - an older control file: nothing to show
+            migration = None
+        return {"spaces": spaces, "personal_enabled": control.personal_enabled(), "language": control.ui_language(),
+                "backup_keep": control.auto_backup_keep(), "migration": migration,
+                "diagnostics": self._diagnostics(service)}
+
+    def _diagnostics(self, service) -> dict:
+        from bio_ce.webview.runtime import webview2_version
+        return {"app": display_version(), "webview": webview2_version() or "", "sqlite": sqlite3.sqlite_version,
+                "data": str(Path(service.database).parent), "python": sys.version.split()[0]}
+
+    @_call
+    def skill_text(self, host: str) -> dict:
+        from bio_ce import memory_skill
+        return {"text": memory_skill.render(), "path": str(self._ctx.connections.memory_skill_path(host))
+                if host != "claude_desktop" else ""}
+
+    # Writes: spaces ------------------------------------------------------------------------------------------
+
+    @_call
+    def create_space(self, name: str, description: str = "", always: bool = False) -> dict:
+        control = self._control
+        made = control.create_space(" ".join(str(name or "").split()))
+        if str(description or "").strip():
+            control.set_space_description(made.space_id, description)
+        control.set_space_recall(made.space_id, "always" if always else "relevant")
+        return {"space": {"id": made.space_id, "name": made.display_name}}
+
+    @_call
+    def rename_space(self, space_id: str, name: str) -> dict:
+        renamed = self._control.rename_space(space_id, " ".join(str(name or "").split()))
+        return {"space": {"id": renamed.space_id, "name": renamed.display_name}}
+
+    @_call
+    def archive_space(self, space_id: str) -> dict:
+        space = self._space(space_id)
+        if space.is_general or space.is_personal:
+            raise ValueError("General and Personal can't be archived.")
+        self._control.archive_space(space_id)
+        return {}
+
+    @_call
+    def set_space_details(self, space_id: str, description: str, aliases: list, always: bool) -> dict:
+        control = self._control
+        space = self._space(space_id)
+        control.set_space_description(space_id, description or "")
+        wanted = [" ".join(str(a).split()) for a in (aliases or []) if str(a).strip()]
+        have = control.space_aliases().get(space_id, [])
+        for alias in have:
+            if alias not in wanted:
+                control.remove_space_alias(space_id, alias)
+        for alias in wanted:
+            if alias not in have:
+                control.add_space_alias(space_id, alias)
+        if not space.is_personal:
+            control.set_space_recall(space_id, "always" if always else "relevant")
+        return {}
+
+    @_call
+    def link_folder(self, space_id: str) -> dict:
+        folder = self._ctx.dialogs.ask_folder()
+        if not folder:
+            return {"cancelled": True}
+        self._control.link_folder(space_id, folder)
+        return {}
+
+    @_call
+    def unlink_folder(self, space_id: str, key: str) -> dict:
+        self._control.unlink_folder(space_id, key)
+        return {}
+
+    # Writes: memories ----------------------------------------------------------------------------------------
+
+    @_call
+    def move(self, space_id: str, memory_id: str, target_id: str) -> dict:
+        result = self._service.move_to_space(self._control, [memory_id], self._space(space_id),
+                                             self._space(target_id))
+        return {"result": {"moved": len(result["moved"]), "already": len(result["already_in_target"]),
+                           "refused": [r.get("code") for r in result["refused"]],
+                           "missing": len(result["not_found"])},
+                "target": self._space_name(self._space(target_id))}
+
+    @_call
+    def undo_move(self, move_id: str) -> dict:
+        return {"result": self._service.undo_space_move(self._control, move_id)}
+
+    @_call
+    def flag_wrong(self, space_id: str, memory_id: str) -> dict:
+        service = self._service
+        before = service.scope
+        try:
+            self._use(self._space(space_id))
+            service.flag_wrong(self._control, memory_id)
+        finally:
+            service.use_space(before)
+        return {}
+
+    @_call
+    def clear_flag(self, space_id: str, memory_id: str) -> dict:
+        self._service.clear_flag(self._control, memory_id)
+        return {}
+
+    @_call
+    def revert_to(self, space_id: str, memory_id: str, expected_revision_id: str, target_revision_id: str) -> dict:
+        service = self._service
+        before = service.scope
+        try:
+            self._use(self._space(space_id))
+            revision = service.revert_to(memory_id, expected_revision_id=expected_revision_id,
+                                         target_revision_id=target_revision_id)
+        finally:
+            service.use_space(before)
+        return {"revision_id": revision.revision_id}
+
+    @_call
+    def restore(self, space_id: str, memory_id: str) -> dict:
+        service = self._service
+        before = service.scope
+        try:
+            self._use(self._space(space_id))
+            service.restore_retracted(memory_id)
+        finally:
+            service.use_space(before)
+        return {}
+
+    @_call
+    def forget(self, space_id: str, memory_id: str) -> dict:
+        """Rule 4: only after the confirmation Windows shows (dialogs.confirm_native), never from the page alone."""
+        service, control = self._service, self._control
+        space = self._space(space_id)
+        before = service.scope
+        try:
+            self._use(space)
+            try:
+                current = service.read(memory_id)
+            except Exception:  # noqa: BLE001 - a deleted memory: its last revision
+                current = self._deleted_last(memory_id)
+                if current is None:
+                    raise
+            title = current.title
+            confirmed = self._ctx.dialogs.confirm_native(self._t("forget.native.title"),
+                                                         self._t("forget.native.message", title=title))
+            if not confirmed:
+                return {"ok": False, "refused": True, "error": self._t("drawer.forget.refused")}
+            result = service.forget(current, control=control)
+        finally:
+            service.use_space(before)
+        return {"completed": bool(getattr(result, "completed", True)), "title": title}
+
+    def _deleted_last(self, memory_id: str):
+        """A deleted memory's last revision in the current space (the store lists 500 at a time)."""
+        offset = 0
+        while True:
+            page = self._service.retracted(limit=500, offset=offset)
+            for entry in page:
+                if entry.last.memory_id == memory_id:
+                    return entry.last
+            if len(page) < 500:
+                return None
+            offset += 500
+
+    @_call
+    def bulk_preview(self, connection_id: str, period: str) -> dict:
+        from bio_ce.webview.periods import period_bounds
+        start, end = period_bounds(period)
+        plan = self._service.bulk_revert_preview(self._control, connection_id, start, end)
+        token = secrets.token_hex(8)
+        self._plans = {token: plan}
+        batches = [dict(batch) for batch in self._service.bulk_revert_batches(self._control)
+                   if dict(batch).get("connection_id") == connection_id and not dict(batch).get("undoes")][:5]
+        return {"token": token, "items": [{"title": item.title, "action": item.action} for item in plan.items],
+                "skipped": [{"title": item.title, "reason": item.reason} for item in plan.skipped],
+                "batches": [{"id": b["batch_id"], "at": b["created_at"], "count": b.get("changed", 0),
+                             "undone": bool(b.get("undone_by"))} for b in batches]}
+
+    @_call
+    def bulk_apply(self, token: str) -> dict:
+        plan = self._plans.pop(token, None)
+        if plan is None:
+            raise ValueError("Preview again first.")
+        result = self._service.bulk_revert_apply(self._control, plan)
+        return {"batch_id": result.batch_id, "done": len(result.done), "skipped": len(result.skipped)}
+
+    @_call
+    def bulk_undo(self, batch_id: str) -> dict:
+        result = self._service.bulk_revert_undo(self._control, batch_id)
+        return {"batch_id": result.batch_id, "done": len(result.done), "skipped": len(result.skipped)}
+
+    # Writes: connections -------------------------------------------------------------------------------------
+
+    def _manager(self):
+        if self._ctx.connections is None:
+            raise RuntimeError("Connections are not available")
+        return self._ctx.connections
+
+    @_call
+    def connect(self, host: str) -> dict:
+        result = self._manager().connect_all(host, approved=True)
+        ok = bool(getattr(result, "ok", True))
+        return {"ok": ok, "error": "" if ok else str(getattr(result, "detail", "") or getattr(result, "error", ""))}
+
+    @_call
+    def disconnect(self, host: str) -> dict:
+        self._manager().disconnect_all(host, approved=True)
+        return {}
+
+    @_call
+    def set_mode(self, host: str, mode: str) -> dict:
+        if mode not in MODES:
+            raise ValueError("unknown mode")
+        self._manager().set_mode(host, mode)
+        return {}
+
+    @_call
+    def set_hooks(self, host: str, on: bool) -> dict:
+        manager = self._manager()
+        (manager.install_hooks if on else manager.remove_hooks)(host, approved=True)
+        return {}
+
+    @_call
+    def update_guidance(self, host: str, replace_edited: bool = False) -> dict:
+        self._manager().install_memory_skill(host, approved=True, replace_modified=bool(replace_edited))
+        return {}
+
+    @_call
+    def apply_code_mode(self) -> dict:
+        result = self._manager().apply_codex_code_mode(approved=True)
+        return {"ok": result.state in ("applied", "already_applied"), "error": str(result.detail)}
+
+    @_call
+    def release_brake(self, host: str) -> dict:
+        status = self._manager().status(host)
+        if not status.connection_id:
+            raise ValueError("not connected")
+        released = self._control.release_brakes(status.connection_id, released_by="user_app")
+        return {"released": released}
+
+    @_call
+    def set_personal_access(self, host: str, level: str) -> dict:
+        read, write = level in ("read", "write"), level == "write"
+        self._manager().set_personal_access(host, can_read=read, can_write=write)
+        return {}
+
+    @_call
+    def set_all_projects(self, host: str, all_projects: bool) -> dict:
+        self._manager().set_connection_settings(host, all_projects=bool(all_projects))
+        return {}
+
+    @_call
+    def pause_all(self) -> dict:
+        return {"paused": self._control.pause_all()}
+
+    # Writes: settings ----------------------------------------------------------------------------------------
+
+    @_call
+    def set_personal_enabled(self, on: bool) -> dict:
+        self._control.set_personal_enabled(bool(on))
+        return {}
+
+    @_call
+    def set_language(self, choice: str) -> dict:
+        self._control.set_ui_language(choice)
+        return {}
+
+    @_call
+    def set_backup_keep(self, keep: int) -> dict:
+        return {"keep": self._control.set_auto_backup_keep(int(keep))}
+
+    @_call
+    def create_backup(self) -> dict:
+        stamp = _now().astimezone().strftime("%Y%m%d-%H%M%S")
+        path = self._ctx.dialogs.ask_save_file(f"BIO-CE-backup-{stamp}.sqlite3")
+        if not path:
+            return {"cancelled": True}
+        made = self._service.create_backup(path)
+        return {"path": str(made)}
+
+    @_call
+    def restore_backup(self) -> dict:
+        path = self._ctx.dialogs.ask_open_file(("SQLite (*.sqlite3)", "*.sqlite3"))
+        if not path:
+            return {"cancelled": True}
+        self._service.restore_backup(path, control=self._control)
+        return {}
+
+    @_call
+    def export_memories(self, space_ids: list) -> dict:
+        from bio_ce.exporter import ExportOptions, write_export
+        spaces = self._spaces()
+        stamp = _now().astimezone().strftime("%Y%m%d")
+        path = self._ctx.dialogs.ask_save_file(f"BIO-CE-memories-{stamp}.md")
+        if not path:
+            return {"cancelled": True}
+        chosen = tuple(space_ids or [s.space_id for s in spaces if not s.is_personal])
+        result = self._service.export_text(spaces, ExportOptions(chosen), personal_allowed=True,
+                                           aliases=self._control.space_aliases())
+        written = write_export(path, result.text)
+        return {"path": str(written), "count": result.count}
+
+    @_call
+    def copy_context(self, space_ids: list, short: bool = False) -> dict:
+        from bio_ce.context_copy import NORMAL, SHORT
+        spaces = [s for s in self._spaces() if s.space_id in set(space_ids or ["general"])]
+        copied = self._service.copy_text(spaces, budget=SHORT if short else NORMAL, language=self._language())
+        text = getattr(copied, "text", copied)
+        if self._ctx.clipboard is None:
+            raise RuntimeError("The clipboard is not available")
+        self._ctx.clipboard(str(text))
+        return {"characters": len(str(text))}
+
+    @_call
+    def import_preview(self, source: str, space_id: str) -> dict:
+        from bio_ce.importer import parse_text
+        path = self._ctx.dialogs.ask_open_file(("Text (*.txt;*.md;*.json)", "*.txt;*.md;*.json"))
+        if not path:
+            return {"cancelled": True}
+        raw = Path(path).read_bytes()
+        text = raw.decode("utf-8-sig", errors="replace")
+        spaces = self._spaces()
+        planner = self._service.import_planner(spaces, size_limit=self._control.inbox_settings()["file_content_limit"])
+        preview = planner.preview(parse_text(text), source=source, destination=space_id)
+        token = secrets.token_hex(8)
+        self._imports = {token: (preview, spaces)}
+        states: dict[str, int] = {}
+        for item in preview.items:
+            states[item.state] = states.get(item.state, 0) + 1
+        return {"token": token, "file": Path(path).name,
+                "items": [{"content": item.content[:SUMMARY_CHARS], "state": item.state,
+                           "sensitive": bool(item.sensitive)} for item in preview.items[:LIST_LIMIT]],
+                "counts": states, "ready": preview.ready()}
+
+    @_call
+    def import_commit(self, token: str) -> dict:
+        pending = self._imports.pop(token, None)
+        if pending is None:
+            raise ValueError("Preview again first.")
+        preview, spaces = pending
+        result = self._service.import_service(self._control, spaces).commit(preview)
+        return {"count": len(getattr(result, "saved", ()) or ()) if hasattr(result, "saved")
+                else getattr(result, "count", 0)}
+
+    @_call
+    def migrate(self, choice: str, folder: str) -> dict:
+        service, control = self._service, self._control
+        target = Path(folder or (Path(os.environ.get("USERPROFILE") or Path.home()) / "Documents"))
+        if choice == "to_memories":
+            outcome = service.migrate_to_memories(control, target)
+        elif choice == "clear_all":
+            outcome = service.migrate_clear_all(control, target)
+        else:
+            raise ValueError("unknown choice")
+        return {"made": len(outcome.made), "skipped": len(outcome.not_applied), "file": str(outcome.export_path)}
+
+    @_call
+    def choose_folder(self) -> dict:
+        folder = self._ctx.dialogs.ask_folder()
+        return {"folder": str(folder) if folder else ""}
+
+    @_call
+    def undo_migration(self) -> dict:
+        control = self._control
+        state = control.migration_state() or {}
+        if not state.get("batch_id"):
+            raise ValueError("No migration to undo.")
+        result = self._service.undo_migration(control, state["batch_id"])
+        return {"undone": len(result.get("undone", ())), "skipped": len(result.get("skipped", ()))}
+
+    @_call
+    def acknowledge_privacy(self) -> dict:
+        ctx = self._ctx
+        if ctx.state != "privacy" or ctx.open_data is None:
+            return {}
+        ctx.open_data()
+        return {"state": ctx.state}
+
+    @_call
+    def open_notices(self) -> dict:
+        if getattr(sys, "frozen", False):
+            path = Path(sys.executable).resolve().parent / "THIRD_PARTY_NOTICES"
+        else:
+            path = Path(__file__).resolve().parents[3] / "THIRD_PARTY_NOTICES.md"
+        if self._ctx.open_file is not None:
+            self._ctx.open_file(path)
+        return {"path": str(path)}
+
+
+__all__ = ["ALL_SPACES", "Bridge", "Context"]

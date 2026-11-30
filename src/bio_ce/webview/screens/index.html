@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Copyright 2026 stickleetoto | Apache-2.0 -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+<title>BIO CE</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span id="mark" class="mark"></span><b data-t="app.title"></b></div>
+  <nav id="nav" class="nav">
+    <button type="button" data-view="memories" data-t="nav.memories"></button>
+    <button type="button" data-view="connections" data-t="nav.connections"></button>
+    <button type="button" data-view="settings" data-t="nav.settings"></button>
+  </nav>
+  <div class="search-wrap" id="search-wrap"><input id="search" type="search" autocomplete="off" spellcheck="false"></div>
+</header>
+<main id="views">
+  <section id="view-memories" class="view view-memories" hidden>
+    <aside id="spaces" class="spaces"></aside>
+    <section id="list" class="list"></section>
+    <aside id="drawer" class="drawer" hidden></aside>
+  </section>
+  <section id="view-connections" class="view view-page" hidden></section>
+  <section id="view-settings" class="view view-page" hidden></section>
+  <section id="view-start" class="view view-page" hidden></section>
+</main>
+<div id="modal-root"></div>
+<div id="toast-root" class="toasts"></div>
+<script src="js/dom.js"></script>
+<script src="js/memories.js"></script>
+<script src="js/drawer.js"></script>
+<script src="js/connections.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/start.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

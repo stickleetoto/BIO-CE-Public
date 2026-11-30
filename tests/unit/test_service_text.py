@@ -74,6 +74,9 @@ NOT_SHOWN: dict[str, str] = {
     "kind must be retract or edit": _PROGRAMMING + " (v0.5 V1 brakes: the two kinds are constants)",
     "leave_inbox moves an inbox item to its own space only": _PROGRAMMING + " (v0.5 V3: the migration passes its own)",
     "recall must be always or relevant": _PROGRAMMING + " (v0.5 V2: the switch passes one of the two)",
+    "unknown mode": _PROGRAMMING + " (v0.5 V6: the mode buttons pass one of the three modes)",
+    "unknown choice": _PROGRAMMING + " (v0.5 V6: the migration buttons pass to_memories or clear_all)",
+    "unknown period": _PROGRAMMING + " (v0.5 V6: the period buttons pass one of the four periods)",
 }
 
 

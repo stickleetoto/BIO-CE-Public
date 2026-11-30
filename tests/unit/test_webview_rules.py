@@ -1,27 +1,26 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""The five webview rules (BIO_CE_V05_MODEL.md §8), pinned before the screens exist.
+"""The five webview rules (BIO_CE_V05_MODEL.md §8), on the screen files, the bridge and the window settings.
 
-Each test checks what exists now: the constants in bio_ce.webview.rules and the desktop service they name. The parts
-that need the wired screens (the page files, the js_api bridge, the window) are skipped with the same reason until
-the owner approves the V6 mocks (owner 2026-11-29); the screens' commit turns them on.
+The checks that need a real WebView2 window (markup shown as text, navigation blocked, no port) are in
+tests/integration/test_webview_window.py (marked ui).
 """
 
 from __future__ import annotations
 
 import inspect
+import re
 import unittest
+from pathlib import Path
 
+from bio_ce.connections import MCPConnectionManager
+from bio_ce.control_store import ControlStore
 from bio_ce.desktop import DesktopMemoryService
-from bio_ce.webview import rules
-
-WAITING = "the V6 screens are wired only after the owner approves the mocks (owner 2026-11-29)"
+from bio_ce.webview import app, bridge, rules
 
 
 def screen_files(*suffixes: str):
-    if not rules.SCREEN_FOLDER.is_dir():
-        return []
     return sorted(p for p in rules.SCREEN_FOLDER.rglob("*") if p.suffix.lower() in suffixes)
 
 
@@ -35,68 +34,83 @@ class Rule1TextOnlyTests(unittest.TestCase):
 
     def test_no_screen_file_uses_an_html_sink(self):
         files = screen_files(".js", ".html")
-        if not files:
-            self.skipTest(WAITING)
+        self.assertTrue(any(p.suffix == ".js" for p in files), "the screens have scripts")
         for path in files:
             with self.subTest(path=path.name):
                 self.assertEqual(rules.forbidden_sinks(path.read_text(encoding="utf-8")), [])
 
-    @unittest.skip(WAITING)
-    def test_a_memory_with_markup_shows_as_text_in_the_window(self):
-        """A memory whose text is "<b>x</b><img src=x onerror=…>" reads back from the page as that exact text."""
+    def test_no_screen_script_evaluates_text(self):
+        for path in screen_files(".js"):
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.name):
+                self.assertIsNone(re.search(r"\beval\s*\(|new Function\s*\(|setTimeout\s*\(\s*[\"'`]", text))
 
 
 class Rule2NothingOutsideTests(unittest.TestCase):
     def test_the_policy_allows_only_the_apps_own_files(self):
         self.assertEqual(rules.CONTENT_SECURITY_POLICY, "default-src 'self'")
 
-    def test_every_page_carries_the_policy(self):
+    def test_every_page_carries_the_policy_and_loads_only_local_files(self):
         pages = screen_files(".html")
-        if not pages:
-            self.skipTest(WAITING)
+        self.assertTrue(pages)
         for page in pages:
+            text = page.read_text(encoding="utf-8")
             with self.subTest(page=page.name):
-                self.assertIn(f'content="{rules.CONTENT_SECURITY_POLICY}"', page.read_text(encoding="utf-8"))
+                self.assertIn(f'content="{rules.CONTENT_SECURITY_POLICY}"', text)
+                self.assertNotIn("<script>", text, "no inline script")
+                self.assertNotIn("style=", text, "no inline style")
+                for target in re.findall(r'(?:src|href)="([^"]+)"', text):
+                    self.assertFalse(re.match(r"^[a-z]+:", target), target)
+                    self.assertTrue((page.parent / target).is_file(), target)
 
-    @unittest.skip(WAITING)
-    def test_links_new_windows_and_location_changes_are_blocked(self):
-        """A link, window.open and a location change in the window leave the page where it is."""
+    def test_only_the_screen_file_may_be_navigated_to(self):
+        own = app.screen_url()
+        self.assertTrue(own.startswith("file:///"))
+        self.assertTrue(app.allowed_navigation(own))
+        self.assertTrue(app.allowed_navigation(own + "#settings"))
+        for other in ("https://example.com/", "file:///C:/Windows/win.ini", own.replace("index.html", "other.html"),
+                      "data:text/html,hi", "javascript:alert(1)"):
+            with self.subTest(uri=other):
+                self.assertFalse(app.allowed_navigation(other))
 
 
 class Rule3AllowListTests(unittest.TestCase):
-    def test_the_allow_list_has_no_repeats_and_reads_are_not_writes(self):
+    def test_the_bridge_exposes_exactly_the_allow_list(self):
+        public = {name for name, member in inspect.getmembers(bridge.Bridge)
+                  if not name.startswith("_") and callable(member)}
+        self.assertEqual(public, set(rules.JS_API))
         self.assertEqual(len(rules.JS_API), len(set(rules.JS_API)))
         self.assertFalse(set(rules.READ_METHODS) & set(rules.WRITE_METHODS))
 
-    def test_each_write_goes_to_a_desktop_service_method_that_exists(self):
-        public = {name for name, _ in inspect.getmembers(DesktopMemoryService, inspect.isfunction)
-                  if not name.startswith("_")}
-        for write, target in rules.SERVICE_CALLS.items():
+    def test_each_write_goes_to_a_service_method_that_exists(self):
+        owners = {"service": DesktopMemoryService, "control": ControlStore, "connections": MCPConnectionManager,
+                  "dialogs": app.NativeDialogs}
+        for write, (owner, method) in rules.SERVICE_CALLS.items():
             with self.subTest(write=write):
-                self.assertIn(target, public)
+                if owner == "app":
+                    continue
+                self.assertTrue(callable(getattr(owners[owner], method, None)), f"{owner}.{method}")
+
+    def test_the_bridge_never_reaches_below_the_service(self):
+        text = Path(bridge.__file__).read_text(encoding="utf-8")
+        for below in ("SQLiteMemoryStore", "._store", "sqlite3.connect", "from bio_ce.storage"):
+            with self.subTest(below=below):
+                self.assertNotIn(below, text)
+
+    def test_the_person_writes_no_memory_text(self):
+        # Owner 2026-11-30: no add and no edit for the person.
+        for name in ("add", "revise", "add_memory", "edit", "retract"):
+            self.assertNotIn(name, rules.JS_API)
 
     def test_permanent_delete_is_a_write_on_the_list(self):
         self.assertLessEqual(rules.PERMANENT_DELETE, set(rules.WRITE_METHODS))
-
-    @unittest.skip(WAITING)
-    def test_the_bridge_exposes_exactly_the_allow_list(self):
-        """The methods pywebview's js_api exposes are JS_API, no more, no fewer."""
-
-
-class Rule4OutsideConfirmationTests(unittest.TestCase):
-    @unittest.skip(WAITING)
-    def test_forget_without_the_os_confirmation_is_refused(self):
-        """Calling the bridge's forget with the native confirmation answered No (or not shown) changes nothing."""
 
 
 class Rule5NoServerTests(unittest.TestCase):
     def test_the_window_starts_without_a_local_server(self):
         self.assertIs(rules.START_OPTIONS["http_server"], False)
         self.assertIs(rules.START_OPTIONS["private_mode"], True)
-
-    @unittest.skip(WAITING)
-    def test_the_page_is_a_file_url_and_no_port_listens(self):
-        """The window's URL is file:///…/screens/…; the app process listens on no TCP port while it is open."""
+        self.assertTrue(app.screen_url().startswith("file:///"), "a file, not http://127.0.0.1")
 
 
 if __name__ == "__main__":

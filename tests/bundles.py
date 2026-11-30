@@ -95,6 +95,9 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_day_import_fuzz.py": None,  # E: broken files: no loss, explicit errors
     "tests/integration/test_import_control_chars.py": None,  # E: control characters kept visible and counted
     "tests/unit/test_unicode_forms.py": None,  # F: NFC/NFD/full-width give one search and duplicate answer
+    # v0.5 V6 webview screens: Forget completely only after Windows' confirmation (rule 4), the person's move is the
+    # recorded and undoable AI move, going back to a version never overwrites
+    "tests/integration/test_webview_bridge.py": ("forget", "erased", "move", "moved", "going_back", "brought_back"),
     # Tests can't reach real user data (the sandbox and its guard)
     "tests/unit/test_test_sandbox.py": None,
 }
@@ -108,8 +111,8 @@ MARKERS = {
 # (pytest-xdist) these ran about five times slower each, so a full run is split (owner test rules, 2026-11-17):
 #     python -m pytest -m "not ui" --numprocesses=8 --dist=load
 #     python -m pytest -m ui
-_UI_SOURCE = re.compile(r"^\s*(?:import tkinter|from tkinter|from tests\.tk_support|from tests\.integration\.\S+ import .*"
-                        r"\bnew_root\b)|BIOCEDesktop\(", re.MULTILINE)
+_UI_SOURCE = re.compile(r"^\s*(?:import tkinter|from tkinter|import webview|from tests\.tk_support|"
+                        r"from tests\.integration\.\S+ import .*\bnew_root\b)|BIOCEDesktop\(", re.MULTILINE)
 _ui_modules: dict[Path, bool] = {}
 
 

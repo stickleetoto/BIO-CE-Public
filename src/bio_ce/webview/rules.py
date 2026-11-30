@@ -29,33 +29,63 @@ _SINK = re.compile(r"\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\.
 # Rule 2
 CONTENT_SECURITY_POLICY = "default-src 'self'"
 
-# Rule 3: the screens' calls. Reads change nothing; writes go to one desktop-service method each.
+# Rule 3: the screens' calls (bio_ce.webview.bridge.Bridge has exactly these public methods). Reads change nothing.
+# Each write goes to one method of the app's service objects — the desktop memory service ("service",
+# bio_ce.desktop), its control store ("control") or the connection manager ("connections") — the objects the Tk screens
+# used; never the memory store or SQLite. (Owner 2026-11-30: the person writes no memory text: no add, no edit.)
 READ_METHODS = (
-    "spaces",           # spaces with kind, description, aliases, counts
-    "memories",         # one space's memories, a page at a time
-    "search",
-    "memory",           # one memory with its marks
-    "history",          # revisions and move rows of one memory
-    "retracted",        # deleted memories
-    "connections",      # connection cards and recent AI activity
-    "settings",         # backup, migration record, diagnostics
+    "texts",            # the screen words and the mark
+    "overview",         # app state: ready, first-run notice, refused data file; migration and first setup offers
+    "spaces",           # spaces with kind and count
+    "memories",         # memory rows of one space or all
+    "deleted",          # deleted (retracted) memories
+    "memory",           # one memory: text, versions, moves, authors, mark
+    "connections",      # connection cards
+    "activity",         # recent AI activity
+    "settings",         # space details, backup, migration record, diagnostics
+    "skill_text",       # the memory skill text the connections install
 )
 SERVICE_CALLS = {
-    "add": "add",
-    "revise": "revise",
-    "retract": "retract",
-    "restore": "restore_retracted",
-    "revert_to": "revert_to",
-    "move": "move_memories",
-    "flag_wrong": "flag_wrong",
-    "clear_flag": "clear_flag",
-    "bulk_revert_preview": "bulk_revert_preview",
-    "bulk_revert_apply": "bulk_revert_apply",
-    "bulk_revert_undo": "bulk_revert_undo",
-    "undo_migration": "undo_migration",
-    "create_backup": "create_backup",
-    "restore_backup": "restore_backup",
-    "forget": "forget",
+    "create_space": ("control", "create_space"),
+    "rename_space": ("control", "rename_space"),
+    "archive_space": ("control", "archive_space"),
+    "set_space_details": ("control", "set_space_description"),
+    "link_folder": ("control", "link_folder"),
+    "unlink_folder": ("control", "unlink_folder"),
+    "move": ("service", "move_to_space"),
+    "undo_move": ("service", "undo_space_move"),
+    "flag_wrong": ("service", "flag_wrong"),
+    "clear_flag": ("service", "clear_flag"),
+    "revert_to": ("service", "revert_to"),
+    "restore": ("service", "restore_retracted"),
+    "forget": ("service", "forget"),
+    "bulk_preview": ("service", "bulk_revert_preview"),
+    "bulk_apply": ("service", "bulk_revert_apply"),
+    "bulk_undo": ("service", "bulk_revert_undo"),
+    "connect": ("connections", "connect_all"),
+    "disconnect": ("connections", "disconnect_all"),
+    "set_mode": ("connections", "set_mode"),
+    "set_hooks": ("connections", "install_hooks"),
+    "update_guidance": ("connections", "install_memory_skill"),
+    "apply_code_mode": ("connections", "apply_codex_code_mode"),
+    "release_brake": ("control", "release_brakes"),
+    "set_personal_access": ("connections", "set_personal_access"),
+    "set_all_projects": ("connections", "set_connection_settings"),
+    "pause_all": ("control", "pause_all"),
+    "set_personal_enabled": ("control", "set_personal_enabled"),
+    "set_language": ("control", "set_ui_language"),
+    "set_backup_keep": ("control", "set_auto_backup_keep"),
+    "create_backup": ("service", "create_backup"),
+    "restore_backup": ("service", "restore_backup"),
+    "export_memories": ("service", "export_text"),
+    "copy_context": ("service", "copy_text"),
+    "import_preview": ("service", "import_planner"),
+    "import_commit": ("service", "import_service"),
+    "migrate": ("service", "migrate_to_memories"),
+    "undo_migration": ("service", "undo_migration"),
+    "choose_folder": ("dialogs", "ask_folder"),
+    "acknowledge_privacy": ("app", "open_data"),
+    "open_notices": ("app", "open_file"),
 }
 WRITE_METHODS = tuple(SERVICE_CALLS)
 JS_API = READ_METHODS + WRITE_METHODS

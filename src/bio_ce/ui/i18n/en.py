@@ -1992,6 +1992,15 @@ STRINGS: dict[str, object] = {
     "svc.export.space_gone": "A chosen space no longer exists.",
     "svc.export.personal": "Personal is included only when it is on and you tick it.",
     "svc.export.source": "Choose at least one source.",
+    "svc.web.clipboard_busy": "The clipboard is busy; try again.",
+    "svc.web.clipboard_missing": "The clipboard is not available",
+    "svc.web.data_closed": "BIO CE's data is not open",
+    "svc.web.control_closed": "BIO CE's connection file is not open",
+    "svc.web.no_archive": "General and Personal can't be archived.",
+    "svc.web.preview_again": "Preview again first.",
+    "svc.web.no_connections": "Connections are not available",
+    "svc.web.not_connected": "not connected",
+    "svc.web.no_migration": "No migration to undo.",
     "svc.export.file_exists": "A file with this name already exists. Choose a new name; BIO CE never overwrites "
                               "files.",
     #

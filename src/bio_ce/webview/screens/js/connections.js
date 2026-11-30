@@ -1,0 +1,181 @@
+// Copyright 2026 stickleetoto | Apache-2.0
+// The Connections screen: every connection looks the same (no host ratings); refusals and brakes, update notices,
+// mode, hooks, spaces and Personal, undo what it wrote, disconnect; then the recent AI activity.
+"use strict";
+
+BIO.connections = {
+  busy: {},
+
+  async load() {
+    const root = BIO.clear(document.getElementById("view-connections"));
+    root.appendChild(BIO.el("div", { cls: "page-head" },
+      BIO.el("h1", { text: BIO.t("conn.title") }), BIO.el("span", { cls: "spacer" }),
+      BIO.button(BIO.t("conn.pause_all"), () => this.pauseAll())));
+    const grid = BIO.el("div", { cls: "cards" });
+    root.appendChild(grid);
+    const activity = BIO.el("section", { cls: "activity" });
+    root.appendChild(activity);
+    const [cards, rows] = await Promise.all([BIO.call("connections"), BIO.call("activity")]);
+    if (cards.ok) for (const card of cards.cards) grid.appendChild(this.card(card));
+    if (rows.ok) this.renderActivity(activity, rows.rows);
+  },
+
+  stateText(card) {
+    if (!card.installed && !card.connected) return BIO.t("conn.state.not_installed");
+    if (card.conflict) return BIO.t("conn.state.conflict");
+    if (card.legacy) return BIO.t("conn.state.legacy");
+    return BIO.t(card.connected ? "conn.state.connected" : "conn.state.not_connected");
+  },
+
+  card(card) {
+    const node = BIO.el("section", { cls: "card host" });
+    node.appendChild(BIO.el("div", { cls: "card-head" },
+      BIO.el("h2", { text: card.name }), BIO.el("span", { cls: "spacer" }),
+      BIO.el("span", { cls: "chip " + (card.connected ? "ok" : ""), text: this.stateText(card) })));
+    if (this.busy[card.host]) { node.appendChild(BIO.el("p", { cls: "muted", text: this.busy[card.host] })); return node; }
+    if (!card.connected) {
+      if (card.installed && !card.conflict) node.appendChild(BIO.button(BIO.t("conn.connect"), () => this.connect(card), "primary"));
+      return node;
+    }
+    const modes = BIO.el("div", { cls: "segmented", attrs: { role: "radiogroup" } }, ["read_only", "auto_memory", "paused"].map((mode) =>
+      BIO.el("button", { cls: "seg" + (card.mode === mode ? " on" : ""), text: BIO.t("conn.mode." + mode),
+        attrs: { type: "button", role: "radio", "aria-checked": card.mode === mode ? "true" : "false" },
+        on: { click: () => this.setMode(card, mode) } })));
+    node.appendChild(modes);
+    if (card.brakes && card.brakes.length) {
+      node.appendChild(BIO.el("div", { cls: "notice warn" },
+        BIO.el("span", { text: BIO.t("conn.brake", { kinds: card.brakes.map((k) => BIO.t("conn.brake." + k)).join(", ") }) }),
+        BIO.button(BIO.t("conn.brake.release"), () => this.release(card), "small")));
+    }
+    const notices = [];
+    if (card.skill === "outdated") notices.push(BIO.t("conn.notice.outdated"));
+    if (card.approvals_outdated) notices.push(BIO.t("conn.notice.approvals"));
+    if (notices.length) {
+      node.appendChild(BIO.el("div", { cls: "notice info" }, BIO.el("span", { text: notices.join(" · ") }),
+        BIO.button(BIO.t("conn.update"), () => this.update(card, false), "small")));
+    }
+    if (card.code_mode === "missing") {
+      node.appendChild(BIO.el("div", { cls: "notice info" }, BIO.el("span", { text: BIO.t("conn.notice.code_mode") }),
+        BIO.button(BIO.t("conn.code_mode.apply"), () => this.codeMode(card), "small")));
+    }
+    const rows = BIO.el("dl", { cls: "kv" });
+    const add = (label, value, action) => {
+      rows.appendChild(BIO.el("dt", { text: label }));
+      rows.appendChild(BIO.el("dd", {}, BIO.el("span", { text: value }), action || null));
+    };
+    add(BIO.t("conn.row.refusals"), card.refusals ? BIO.t("conn.refusals.count", { count: card.refusals }) : BIO.t("conn.refusals.none"));
+    if (card.hooks === null) add(BIO.t("conn.row.hooks"), BIO.t("conn.hooks.none"));
+    else add(BIO.t("conn.row.hooks"), BIO.t(card.hooks ? "conn.hooks.on" : "conn.hooks.off"),
+      BIO.button(BIO.t(card.hooks ? "conn.hooks.turn_off" : "conn.hooks.turn_on"), () => this.hooks(card), "link small"));
+    if (card.host !== "claude_desktop") {
+      const skill = card.skill === "modified"
+        ? BIO.button(BIO.t("conn.update.replace"), () => this.update(card, true), "link small") : null;
+      add(BIO.t("conn.row.skill"), BIO.t("conn.skill." + (card.skill || "absent")), skill);
+    }
+    add(BIO.t("conn.row.spaces"), BIO.t(card.all_projects ? "conn.spaces.all" : "conn.spaces.general"),
+      BIO.button(BIO.t("conn.spaces.toggle"), () => this.spaces(card), "link small"));
+    if (card.personal && card.personal !== "off") {
+      add(BIO.t("conn.row.personal"), BIO.t("conn.personal." + card.personal),
+        BIO.button(BIO.t("conn.personal.change"), () => this.personal(card), "link small"));
+    }
+    if (card.hooks !== null) add(BIO.t("conn.row.recall"), card.missed ? BIO.t("conn.recall.missed", { count: card.missed }) : BIO.t("conn.recall.ok"));
+    if (card.code_mode === "applied" || card.code_mode === "user_set") add(BIO.t("conn.row.code_mode"), BIO.t("conn.code_mode.on"));
+    node.appendChild(rows);
+    if (card.host === "claude_desktop") node.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("conn.desktop_restart") }));
+    node.appendChild(BIO.el("div", { cls: "card-actions" },
+      card.connection_id ? BIO.button(BIO.t("conn.bulk"), () => BIO.bulk.open(card.connection_id, card.name), "small") : null,
+      BIO.el("span", { cls: "spacer" }),
+      BIO.button(BIO.t("conn.disconnect"), () => this.disconnect(card), "link small")));
+    return node;
+  },
+
+  async run(card, busyKey, call, success) {
+    this.busy[card.host] = BIO.t(busyKey);
+    await this.load();
+    const result = await call();
+    delete this.busy[card.host];
+    if (result.ok && success) BIO.toast(success, "success");
+    await this.load();
+    return result;
+  },
+
+  async connect(card) {
+    const ok = await BIO.modal({ title: BIO.t("conn.connect.title", { name: card.name }), message: BIO.t("conn.connect.message"), confirmText: BIO.t("conn.connect") });
+    if (ok) await this.run(card, "conn.connecting", () => BIO.call("connect", card.host), BIO.t("conn.connected", { name: card.name }));
+  },
+
+  async disconnect(card) {
+    const ok = await BIO.modal({ title: BIO.t("conn.disconnect.title", { name: card.name }), message: BIO.t("conn.disconnect.message", { name: card.name }), confirmText: BIO.t("conn.disconnect"), danger: true });
+    if (ok) await this.run(card, "common.loading", () => BIO.call("disconnect", card.host), BIO.t("conn.disconnected", { name: card.name }));
+  },
+
+  async setMode(card, mode) {
+    if (card.mode === mode) return;
+    if (mode === "auto_memory") {
+      const ok = await BIO.modal({ title: BIO.t("conn.mode.auto.title", { name: card.name }), message: BIO.t("conn.mode.auto.message", { name: card.name }), confirmText: BIO.t("conn.mode.auto_memory") });
+      if (!ok) return;
+    }
+    if ((await BIO.call("set_mode", card.host, mode)).ok) await this.load();
+  },
+
+  async hooks(card) {
+    if (!card.hooks) {
+      const ok = await BIO.modal({ title: BIO.t("conn.hooks.title", { name: card.name }), message: BIO.t("conn.hooks.message"), confirmText: BIO.t("conn.hooks.turn_on") });
+      if (!ok) return;
+    }
+    await this.run(card, "common.loading", () => BIO.call("set_hooks", card.host, !card.hooks), BIO.t("common.done"));
+  },
+
+  async update(card, replaceEdited) {
+    const ok = await BIO.modal({ title: BIO.t("conn.update.title", { name: card.name }), message: BIO.t("conn.update.message"),
+      confirmText: replaceEdited ? BIO.t("conn.update.replace") : BIO.t("conn.update"), danger: replaceEdited });
+    if (ok) await this.run(card, "common.loading", () => BIO.call("update_guidance", card.host, replaceEdited), BIO.t("conn.updated", { name: card.name }));
+  },
+
+  async codeMode(card) {
+    const ok = await BIO.modal({ title: BIO.t("conn.code_mode.title"), message: BIO.t("conn.code_mode.message"), confirmText: BIO.t("conn.code_mode.apply") });
+    if (ok) await this.run(card, "common.loading", () => BIO.call("apply_code_mode"), BIO.t("common.done"));
+  },
+
+  async release(card) {
+    if ((await BIO.call("release_brake", card.host)).ok) { BIO.toast(BIO.t("conn.brake.released"), "success"); await this.load(); }
+  },
+
+  async spaces(card) {
+    if ((await BIO.call("set_all_projects", card.host, !card.all_projects)).ok) await this.load();
+  },
+
+  async personal(card) {
+    const values = await BIO.modal({ title: BIO.t("conn.personal.title", { name: card.name }), confirmText: BIO.t("common.save"),
+      fields: [{ name: "level", label: BIO.t("conn.row.personal"), type: "select", value: card.personal,
+        options: ["none", "read", "write"].map((v) => ({ value: v, label: BIO.t("conn.personal." + v) })) },
+        { name: "consent", label: BIO.t("conn.personal.consent", { name: card.name }), type: "checkbox", value: card.personal !== "none" }],
+      validate: (v) => (v.level !== "none" && !v.consent ? BIO.t("conn.personal.consent", { name: card.name }) : "") });
+    if (!values) return;
+    if ((await BIO.call("set_personal_access", card.host, values.level)).ok) await this.load();
+  },
+
+  async pauseAll() {
+    if ((await BIO.call("pause_all")).ok) { BIO.toast(BIO.t("conn.pause_all.done"), "success"); await this.load(); }
+  },
+
+  outcome(row) {
+    const known = ["created", "updated", "retracted", "rejected", "moved", "duplicate", "denied", "rate_limited"];
+    const key = row.outcome === "rate-limited" ? "rate_limited" : row.outcome;
+    return BIO.t("conn.activity." + (known.includes(key) ? key : "other"));
+  },
+
+  renderActivity(root, rows) {
+    root.appendChild(BIO.el("h2", { text: BIO.t("conn.activity") }));
+    if (!rows.length) { root.appendChild(BIO.el("p", { cls: "muted", text: BIO.t("conn.activity.none") })); return; }
+    const table = BIO.el("table", { cls: "table" });
+    for (const row of rows) {
+      table.appendChild(BIO.el("tr", {},
+        BIO.el("td", { cls: "nowrap muted", text: BIO.when(row.at, true) }),
+        BIO.el("td", { cls: "nowrap", text: row.host }),
+        BIO.el("td", { cls: "nowrap" }, BIO.el("span", { cls: "chip " + (row.outcome === "rejected" ? "warn" : ""), text: this.outcome(row) })),
+        BIO.el("td", { text: row.title })));
+    }
+    root.appendChild(table);
+  },
+};
