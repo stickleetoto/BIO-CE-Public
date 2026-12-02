@@ -263,6 +263,7 @@ def main(argv: list[str]) -> int:
     from bio_ce.control_store import ControlStore, MODE_AUTO_MEMORY, control_database_for
     from bio_ce.core.models import MemoryScope
     from bio_ce.desktop import AppDataPaths, DesktopMemoryService, save_privacy_acknowledgement
+    from bio_ce.storage import sidecars
     from bio_ce.storage.backup import validate_database
     if str(HERE.parents[1]) not in sys.path:  # the repository root, for the tests package
         sys.path.insert(0, str(HERE.parents[1]))
@@ -299,6 +300,12 @@ def main(argv: list[str]) -> int:
             content="The user might prefer a quiet room for calls.", review_reason="inferred",
             metadata={"category": "preference", "confidence": "medium", "evidence": "inferred"})}
         control.close()
+        # The rows above were written with this checkout's code, which keeps per-file records (runtime/db-sessions)
+        # that v0.4.4 never writes. Take them away so the folder is as v0.4.4 leaves it: with them, the -wal the
+        # previous server leaves when Setup closes it by force is (rightly) refused as another version's over a file
+        # this version wrote (release-qualification 46867802817), which no real upgrade from v0.4.4 can meet.
+        shutil.rmtree(sidecars.sessions_folder(DATABASE), ignore_errors=True)
+        assert not sidecars.sessions_folder(DATABASE).exists(), "the data folder is as v0.4.4 leaves it"
         _gui, previous_mcp = installed()
         previous_hook = run_hook(previous_mcp, grant.connection_id, token)
         run.step("previous-release-data-created", revised.revision_number == 2
