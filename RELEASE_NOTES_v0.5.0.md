@@ -1,9 +1,10 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v0.5.0 — Release Notes (draft, not released)
+# BIO CE v0.5.0 — Release Notes (release candidate 0.5.0-rc1, not released)
 
-**Status: draft.** v0.5.0 is in development. Development builds (0.5.0-devN) are for the owner's own use and are not
-published. The last published version is v0.4.4-rc4; v0.4.5 was never released, so these notes cover everything
-since v0.4.4-rc4. The "Verified" table is filled in for the candidate.
+**Status: release candidate 0.5.0-rc1, not released.** Development builds (0.5.0-devN) were for the owner's own use
+and are not published. The last published version is v0.4.4-rc4; v0.4.5 was never released, so these notes cover
+everything since v0.4.4-rc4. The candidate installer is the one the release-qualification workflow builds and tests;
+its run and SHA-256 go in the "Verified" table.
 
 ## Before you install
 
@@ -133,6 +134,6 @@ To be filled in for the candidate. So far, on development builds:
 ## Not verified
 
 - A clean Windows PC without Python and Git.
-- The owner's use of the new screens over days (0.5.0-dev4 handed over 2026-11-30).
+- Use of the new screens over weeks: the owner used development builds 0.5.0-dev4 to dev7 from 2026-11-30 on.
 - 125% and 150% display scaling with the WebView2 screens.
 - Real AI models working with the v0.5 rules (spaces, refusals, moves) beyond the tests' synthetic calls.

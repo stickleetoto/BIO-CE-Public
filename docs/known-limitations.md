@@ -22,9 +22,11 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
-## v0.5 (in development)
+## v0.5 (release candidate 0.5.0-rc1)
 
-- **Development builds (0.5.0.devN) are not releases.** They are built for the owner's own use and are not published.
+- **0.5.0-rc1 is a pre-release for testing.** Development builds (0.5.0.devN) were built for the owner's own use and
+  are not published; the published candidate installer is the one built and tested by the release-qualification
+  workflow.
 - The installer and the programs it installs are **not code-signed**, and memories are **not encrypted** (plain SQLite
   files in `%LOCALAPPDATA%\BIO-CE`, readable by any program running as your Windows user).
 - **v0.5 removed** conversation capture, sorting suggestions, the review queue, the inbox and the saving modes. The

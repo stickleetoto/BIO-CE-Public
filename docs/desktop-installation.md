@@ -3,10 +3,10 @@
 
 ## Status
 
-v0.3.0-rc1 is a **release candidate** for Windows 11 x64. It has been built and exercised only on
+v0.5.0-rc1 is a **release candidate** for Windows 11 x64. It has been built and exercised only on
 Windows 11 x64 (build 26200). Windows 10 has **not** been tested, and installation on a clean Windows
 account or VM with no Python, Git, or developer tools is **not yet verified**. See the
-[v0.3.0-rc1 report](release-v0.3-rc1-report.md) for exactly what was and was not verified.
+[v0.5.0 release notes](../RELEASE_NOTES_v0.5.0.md) for exactly what was and was not verified.
 
 The installer and programs are **not code-signed**. When the installer is downloaded from the internet,
 Windows SmartScreen may warn that the publisher is unknown. BIO CE never asks you to turn off SmartScreen,
@@ -14,12 +14,12 @@ Microsoft Defender, or any other Windows security feature. If you are not sure t
 run it; compare its SHA-256 with the `SHA256SUMS.txt` published with the release first:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v0.3.0-rc1.exe
+Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v0.5.0-rc1.exe
 ```
 
 ## Install
 
-1. Double-click `BIO-CE-Setup-v0.3.0-rc1.exe`. No administrator rights are requested, and no Python, Git,
+1. Double-click `BIO-CE-Setup-v0.5.0-rc1.exe`. No administrator rights are requested, and no Python, Git,
    or other runtime is needed. The wizard is shown in Korean on Korean Windows and in English otherwise.
 2. Keep the default folder or choose another one. The default is:
 
@@ -38,16 +38,21 @@ Setup installs only program files: the desktop app `BIO-CE.exe`, the separate MC
 
 ## First start
 
-BIO CE first explains how your data is handled. Select **Continue** to create your data folder and
-database, or **Quit** to close BIO CE without creating any file. BIO CE never records conversations. Memories
-are stored when you select **Save memory**, or when an AI host that you switched to **Auto memory** saves a
-lasting fact under BIO CE's rules.
+BIO CE first explains how your data is handled. Accept it to create your data folder and database; closing the
+window creates no file. The screens need the Microsoft Edge WebView2 Runtime, which is part of Windows 11. BIO CE
+never records conversations. Memories are saved by a connected AI tool when you stated or confirmed them, under BIO
+CE's rules, or by an import; the app itself has no Add or Edit.
 
-- **Dashboard**: status, memory count, recent memories, connected AI hosts, quick search.
-- **Memories**: search, read, edit (each save creates a new revision), history, and retract.
-- **Connections**: connect or disconnect Codex CLI and Claude Code, choose each host's access (Read only,
-  Auto memory, Paused), install session hooks, release a connection's brake, and see recent AI activity.
-- **Settings**: database location, backup and restore, privacy notes, keyboard shortcuts, licenses.
+- **Memories**: the spaces on the left, one line per memory, one search box. Selecting a memory opens a drawer:
+  versions and going back, moves, authors, Mark wrong, move to another space, undo what one tool wrote, Forget
+  completely.
+- **Connections**: one card per AI tool (Codex, Claude Code, the Claude app): connect or disconnect, refusals in the
+  last 7 days, brakes and the hourly write limit (released there), and update notices.
+- **Settings**: space details, Personal, language, backups and restore, export, import, copy my context, what
+  v0.4 left (with undo), diagnostics, licenses.
+
+Upgrading from v0.4: the first start lists what v0.4 left (waiting reviews, inbox items, suggestions, conversation
+candidates) and asks once what to do with it, after writing all of it to a file.
 
 ## Where your data is stored
 
@@ -102,20 +107,20 @@ and refuses it; moving it aside, as the app then explains, loses those last chan
 Install the host first and confirm `codex --version` or `claude --version` works in a new terminal. A host
 that is not installed is shown as **Not installed** and can simply be skipped; BIO CE works without one.
 
-On **Connections**, select **Connect** for a host and read the confirmation. When you confirm, BIO CE:
+On **Connections**, select **Connect** for a host (the first start offers **Connect all** for the tools it finds)
+and read the confirmation. When you confirm, BIO CE:
 
-1. backs up the host's MCP settings to `%LOCALAPPDATA%\BIO-CE\connections\backups`;
-2. creates a connection with its own token and runs the host's own command (`codex mcp add` or
-   `claude mcp add --scope user`) to add one stdio entry named `bio-ce` that starts `MCP\BIO-CE-MCP.exe` for
-   your personal database;
-3. starts that server once with the official MCP SDK and runs a read-only search/read check. If the check
-   fails, the entry is removed again.
+1. backs up the host's settings to `%LOCALAPPDATA%\BIO-CE\connections\backups`;
+2. creates a connection with its own token and adds one stdio entry named `bio-ce` that starts
+   `MCP\BIO-CE-MCP.exe` for your personal database, plus the recall hooks and the memory instructions where the
+   host supports them;
+3. starts that server once with the official MCP SDK and runs a read-only search/read check. If any step
+   fails, everything it added is taken out again.
 
-A new connection is **Read only**: the host can search and read your active memories. You can switch it to
-**Auto memory** (it may also save and update lasting memories; secrets, document content and anything you didn't
-state or confirm are refused; v0.5: nothing waits for review, and a retraction can be brought back) or **Paused**,
-and optionally install session
-hooks. For Codex's code mode, see [Codex support](codex-support.md). Memories a host
+A new connection is in **Auto memory**: the host may search and read your active memories and save what you stated
+or confirmed; secrets, document content and anything you didn't state or confirm are refused, nothing waits for
+review, and a retraction can be brought back. You can switch it to **Read only** or **Paused**, and turn its
+session hooks off. For Codex's code mode, see [Codex support](codex-support.md). Memories a host
 reads or writes become part of your conversation and **may be sent to the AI model provider that host uses**
 (for example OpenAI for Codex CLI or Anthropic for Claude Code) under that provider's terms. BIO CE itself
 never calls an AI model. **Disconnect** revokes the connection and removes only BIO CE's entries, after another
@@ -124,12 +129,13 @@ backup.
 ## Developer build
 
 Requirements: Windows 11 x64, the official python.org CPython 3.12 x64 installer build, and
-[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). v0.3.0-rc1 was built
-with CPython 3.12.10 and Inno Setup 6.7.3.
+[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). v0.5.0-rc1 is built
+with CPython 3.12.10 and Inno Setup 6.7.3; the screens' packages come from `requirements-webview.lock.txt`.
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-mcp.lock.txt -r requirements-test.lock.txt -r requirements-build.lock.txt
+.\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -r requirements-webview.lock.txt
 .\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -e .
 .\.venv\Scripts\python.exe -m pip check
 .\.venv\Scripts\python.exe -m pytest -q tests
