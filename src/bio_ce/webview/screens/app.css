@@ -35,7 +35,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .search-wrap input:focus { outline: 2px solid var(--accent-text); outline-offset: -1px; }
 
 main { flex: 1; min-height: 0; display: flex; }
-.view { flex: 1; min-height: 0; }
+.view { flex: 1; min-height: 0; min-width: 0; } /* never wider than the window (the drawer was cut at 900x600) */
 .view-page { overflow: auto; padding: 18px 24px 32px; }
 
 /* Memories: spaces | rows | drawer */
@@ -59,10 +59,11 @@ main { flex: 1; min-height: 0; display: flex; }
 .menu-item:hover { background: var(--hover) !important; }
 
 .list { flex: 1; min-width: 0; overflow: auto; padding: 16px 22px; }
-.list-head { display: flex; align-items: baseline; gap: 10px; }
+.list-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .list-head h1 { font-size: 19px; margin: 0; }
 .space-description { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
-.list-options { display: flex; gap: 18px; padding: 8px 0; }
+.list-options { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 0; }
+.list-options .inline { white-space: nowrap; }
 .inline { display: inline-flex; gap: 6px; align-items: center; }
 .rows { margin-top: 10px; display: flex; flex-direction: column; }
 .row { display: flex; flex-direction: column; gap: 2px; text-align: left; background: none; border: none; border-bottom: 1px solid var(--border); padding: 10px 8px; cursor: pointer; }
@@ -74,7 +75,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .empty { color: var(--muted); padding: 24px 8px; }
 .note { color: var(--muted); font-size: 13px; }
 
-.drawer { width: 440px; flex: none; background: var(--surface); border-left: 1px solid var(--border-strong); padding: 14px 18px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.drawer { width: clamp(320px, 38vw, 440px); flex: none; background: var(--surface); border-left: 1px solid var(--border-strong); padding: 14px 18px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .drawer-head { display: flex; align-items: center; }
 .drawer-title { font-size: 18px; margin: 0; }
 .drawer-body { background: var(--raised); border-radius: 6px; padding: 10px 12px; white-space: pre-wrap; }
