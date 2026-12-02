@@ -75,8 +75,6 @@ class ProcessStatusTests(unittest.TestCase):
         running = process_cases.running()
         self.addCleanup(process_cases.stop, running)
         ended = process_cases.ended_but_held(259)
-        uncheckable = process_cases.uncheckable()
-        self.addCleanup(process_cases.stop, uncheckable)
         started = process_cases.start_time(running)
         self.assertEqual(status.process_state(running.pid), status.RUNNING)
         self.assertEqual(status.process_state(running.pid, started), status.RUNNING)
@@ -84,12 +82,19 @@ class ProcessStatusTests(unittest.TestCase):
         self.assertEqual(status.process_state(running.pid, started - 1), status.ENDED, "its ID, another process")
         self.assertEqual(status.process_state(ended.pid), status.ENDED)
         self.assertIsNone(status.process_started(ended.pid))
-        self.assertEqual(status.process_state(uncheckable.pid), status.UNKNOWN)
-        self.assertIsNone(status.process_started(uncheckable.pid))
-        self.assertFalse(status.process_alive(uncheckable.pid))
         for pid in (0, -1):
             self.assertEqual(status.process_state(pid), status.ENDED)
         self.assertEqual(status.THIS_PROCESS_STARTED, status.process_started(__import__("os").getpid()))
+
+    def test_the_third_answer_unknown(self):
+        """The third answer, apart: the access-denied child can't be made under an administrator with debug rights."""
+        from bio_ce import process_status as status
+
+        uncheckable = process_cases.uncheckable()
+        self.addCleanup(process_cases.stop, uncheckable)
+        self.assertEqual(status.process_state(uncheckable.pid), status.UNKNOWN)
+        self.assertIsNone(status.process_started(uncheckable.pid))
+        self.assertFalse(status.process_alive(uncheckable.pid))
 
     def test_a_server_whose_parent_cannot_be_checked_does_not_end(self):
         """The parent watch ends the server only when its parent has ended, not when it can't be checked."""
@@ -99,6 +104,9 @@ class ProcessStatusTests(unittest.TestCase):
         lifetime = server_lifetime.ServerLifetime(reasons.append, idle_seconds=0, parent_pid=child.pid)
         lifetime._watch_parent()  # returns at once: it can't wait on that process
         self.assertEqual(reasons, [])
+
+    def test_a_server_whose_parent_has_ended_ends(self):
+        reasons: list[str] = []
         ended = process_cases.ended_but_held(9)
         server_lifetime.ServerLifetime(reasons.append, idle_seconds=0, parent_pid=ended.pid)._watch_parent()
         self.assertEqual(reasons, ["the process that started it has ended"])

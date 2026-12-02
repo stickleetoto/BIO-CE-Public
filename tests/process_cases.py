@@ -16,6 +16,7 @@ from ctypes import wintypes
 import os
 import subprocess
 import sys
+import unittest
 
 BASE_PYTHON = getattr(sys, "_base_executable", sys.executable)
 ENVIRONMENT = {**os.environ, "PYTHONPATH": os.pathsep.join(entry for entry in sys.path if entry)}
@@ -80,11 +81,20 @@ def running(script: str = "import sys; sys.stdin.read()") -> subprocess.Popen:
 
 
 def uncheckable() -> subprocess.Popen:
-    """A running child that no other process can open (access denied)."""
+    """A running child that no other process can open (access denied).
+
+    Skips the calling test where this account opens it anyway: an administrator with debug rights, as on GitHub's
+    hosted Windows runners (release-qualification 46855136898, 2026-12-02), opens a process whatever its DACL says, so
+    the case can't be made there. It runs on a normal user's PC."""
     child = running(UNCHECKABLE)
     line = child.stdout.readline().strip()
     assert line == "ready", line
-    assert open_error(child.pid) == 5, "the child can't be opened: access denied"
+    error = open_error(child.pid)
+    if error == 0:
+        stop(child)
+        raise unittest.SkipTest("this account opens a process that denies every right (administrator with debug "
+                                "rights), so a process that can't be checked can't be made here")
+    assert error == 5, f"the child can't be opened: access denied (got error {error})"
     return child
 
 
