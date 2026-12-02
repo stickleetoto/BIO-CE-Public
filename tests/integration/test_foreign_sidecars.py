@@ -61,6 +61,17 @@ for number in range(int(sys.argv[3])):
 os._exit(9)  # killed: no close, the -wal and the session record stay
 """
 
+# v0.4.4-rc4 writing the control file (no session records in that version) and being closed by force by Setup.
+RC4_LIKE_KILLED_WRITER = r"""
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1], isolation_level=None)
+connection.execute('PRAGMA journal_mode=WAL')
+connection.execute('PRAGMA wal_autocheckpoint=0')
+connection.execute('CREATE TABLE IF NOT EXISTS rc4_left (note TEXT)')
+connection.execute("INSERT INTO rc4_left VALUES ('v0.4.4''s last write')")
+os._exit(9)
+"""
+
 KILLED_IN_CHECKPOINT = r"""
 import os, sys
 sys.path.insert(0, sys.argv[1])
@@ -286,6 +297,37 @@ class AppStartTests(_Fixture):
         self.killed_writer()
         shutil.rmtree(sidecars.sessions_folder(self.database))
         self.assertIn("After crash 0", titles(self.database))
+
+    def test_a_version_before_this_one_left_the_control_files_wal_opens_after_the_memories_file(self):
+        """release-qualification 46860799638 (2026-12-02): Setup closed v0.4.4-rc4's MCP server by force, which left
+        control.sqlite3-wal. The first start opens memories.sqlite3 first, which makes runtime/db-sessions; the
+        control file, never opened by this version, must still open as before (not "not written by BIO CE")."""
+        control_path = control_database_for(self.database)
+        with closing(ControlStore(control_path)) as control:
+            control.create_grant("claude")
+        shutil.rmtree(sidecars.sessions_folder(self.database))  # as v0.4.4 left the data folder: no records
+        completed = subprocess.run([sys.executable, "-c", RC4_LIKE_KILLED_WRITER, str(control_path)],
+                                   capture_output=True, text=True, timeout=60)
+        self.assertEqual(completed.returncode, 9, completed.stderr)
+        self.assertTrue(sidecars.has_frames(control_path), "the killed v0.4.4 writer left its -wal")
+        service = DesktopMemoryService(self.database)  # memories first: the sessions folder now exists
+        service.close()
+        self.assertTrue(sidecars.sessions_folder(self.database).is_dir())
+        with closing(ControlStore(control_path)) as control:  # refused before the fix
+            self.assertTrue(control.grants())
+        with closing(sqlite3.connect(control_path)) as connection:
+            self.assertEqual(connection.execute("SELECT note FROM rc4_left").fetchall(), [("v0.4.4's last write",)])
+
+    def test_a_file_this_version_wrote_keeps_its_guard_after_the_other_file_opened(self):
+        """The fix above is per file: once this version wrote a file, another file's -wal beside it is refused."""
+        control_path = control_database_for(self.database)
+        with closing(ControlStore(control_path)) as control:
+            control.create_grant("claude")
+        self.place(self.other_wal())
+        before = files(self.database)
+        with self.assertRaises(LeftoverSidecarsError):
+            DesktopMemoryService(self.database)
+        self.assertEqual(files(self.database), before)
 
     def test_a_normal_close_leaves_no_wal(self):
         store = SQLiteMemoryStore(self.database)

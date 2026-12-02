@@ -330,11 +330,23 @@ def _live_writer(path: Path) -> bool:
     return any(not record.get("closed") and _alive(record) for _path, record in _sessions(folder, path.name))
 
 
+def _never_written_here(folder: Path, name: str) -> bool:
+    """No record of this file at all: no session, no -wal header and no file state. A writable connection of this
+    version leaves a file state (``<name>.base.json``) or a -wal header (``<name>.wal.json``) that stays after it
+    closes, so a file it ever wrote is never taken for an earlier version's."""
+    return not any((folder / f"{name}{suffix}").exists() for suffix in (".base.json", ".wal.json"))
+
+
 def _verdict(path: Path, header: WalHeader) -> None:
     folder = sessions_folder(path)
     if not folder.is_dir():
         return  # written by a version before this check (the first start after an upgrade): as before
     sessions = _sessions(folder, path.name)
+    if not sessions and _never_written_here(folder, path.name):
+        # This version never had this very file open for writing: its -wal is an earlier version's (the first start
+        # after an upgrade), even when the other file of the folder already made the folder (release-qualification
+        # 46860799638: memories.sqlite3 opened first, then v0.4.4-rc4's control.sqlite3-wal was refused). As before.
+        return
     if not sessions:
         raise LeftoverSidecarsError(path, NOT_WRITTEN_HERE)
     current = identity(path)
