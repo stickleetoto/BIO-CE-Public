@@ -211,6 +211,11 @@ BIO.bulk = {
       if (moves.length || (preview.archive || []).length) body.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("bulk.moves.note") }));
       if (preview.items.length || moves.length || (preview.archive || []).length) {
         body.appendChild(BIO.button(BIO.t("bulk.apply"), async () => {
+          // rc2: a second confirmation with the counts, as the Tk dialog had (dialogs stack: this one closes alone).
+          const sure = await BIO.modal({ title: BIO.t("bulk.confirm.title", { who: name }),
+            message: BIO.t("bulk.confirm.message", { count: preview.items.length, moved: moves.length,
+              archived: (preview.archive || []).length }), confirmText: BIO.t("bulk.apply"), danger: true });
+          if (!sure) return;
           const done = await BIO.call("bulk_apply", preview.token);
           if (done.ok) {
             BIO.toast(BIO.t("bulk.done.all", { count: done.done, moved: done.moves_undone, archived: done.archived }), "success");

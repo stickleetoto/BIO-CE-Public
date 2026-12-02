@@ -446,7 +446,7 @@ class ConcurrentWritersTests(unittest.TestCase):
         summary["overlap_s"] = round(min(w[1] for w in windows) - max(w[0] for w in windows), 2)
         summary["silent_examples"] = silent[:5]
         summary["error_but_stored_examples"] = error_but_stored[:5]
-        summary["server_stderr_tail"] = [text[-400:] for text in server_stderr]
+        summary["server_stderr_tail"] = [text[-1500:] for text in server_stderr]
         target = os.environ.get("BIO_CE_NIGHT_SUMMARY")
         if target:
             with open(target, "a", encoding="utf-8") as stream:
@@ -553,11 +553,14 @@ class ConcurrentWritersTests(unittest.TestCase):
         summary = self._run(count, server_code=_SERVER_REAL)
         for name in ("mcp-c", "mcp-d"):
             writer = summary["writers"][name]
-            self.assertEqual(writer["successes"], 30, writer)
+            # mcp 2.x shows the AI only "Error executing tool <name>" for an unexpected exception and logs the rest
+            # on the server's stderr: put that in the message (2026-12-03: one such error, cause not visible).
+            seen = {"writer": writer, "server_stderr_tail": summary.get("server_stderr_tail")}
+            self.assertEqual(writer["successes"], 30, seen)
             # Rule change, v0.5 V1: a brake refusal is its own explicit answer and does not count as a change.
             # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): the hourly limit is a refusal too (status "refused",
             # code rate_limited), not a tool error; every call past the limit gets one of the two refusals.
-            self.assertEqual(writer["statuses"].get("refused", 0), count - 30, writer)
+            self.assertEqual(writer["statuses"].get("refused", 0), count - 30, seen)
             self.assertFalse([text for text in writer["explicit_errors"] if "Too many automatic" in text], writer)
         self.assertEqual(summary["writers"]["app"]["successes"], count, summary["writers"]["app"])
 

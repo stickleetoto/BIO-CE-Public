@@ -61,6 +61,12 @@ BIO.start = {
       points: [BIO.t("migration.point_memories"), BIO.t("migration.point_not"), BIO.t("migration.point_file"), BIO.t("migration.point_undo")],
       body, confirmText: BIO.t("migration.to_memories"), cancelText: BIO.t("migration.later") });
     if (!ok) return;
+    if (choice === "clear_all") {
+      // rc2: "Clear all" asks once more, as the Tk dialog did (everything is still written to the file first).
+      const sure = await BIO.modal({ title: BIO.t("migration.clear.title"), message: BIO.t("migration.clear.message", counts),
+        points: [BIO.t("migration.point_file"), BIO.t("migration.point_undo")], confirmText: BIO.t("migration.clear_all"), danger: true });
+      if (!sure) return;
+    }
     const result = await BIO.call("migrate", choice || "to_memories", target);
     if (result.ok) {
       BIO.toast(BIO.t("migration.done", { made: result.made, skipped: result.skipped }), "success");

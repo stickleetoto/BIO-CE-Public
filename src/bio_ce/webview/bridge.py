@@ -790,10 +790,19 @@ class Bridge:
 
     @_call
     def restore_backup(self) -> dict:
+        from bio_ce.desktop import LeftoverSidecarsError  # the service's own error (the bridge stays above storage)
         path = self._ctx.dialogs.ask_open_file(("SQLite (*.sqlite3)", "*.sqlite3"))
         if not path:
             return {"cancelled": True}
-        self._service.restore_backup(path, control=self._control)
+        try:
+            self._service.restore_backup(path, control=self._control)
+        except LeftoverSidecarsError as exc:
+            # The live file could not be opened again after the refusal (D-127): the app can't go on with it. Say
+            # what the start screen says and show that screen from now on (the Tk app explained and closed).
+            problem = {"kind": "refused", "name": exc.database.name,
+                       "files": [f"{exc.database}-wal", f"{exc.database}-shm"], "detail": str(exc)}
+            self._ctx.state, self._ctx.problem = "refused", problem
+            return {"ok": False, "error": self._translated(exc), "refused": problem}
         return {}
 
     @_call
@@ -853,6 +862,23 @@ class Bridge:
         result = self._service.import_service(self._control, spaces).commit(preview)
         return {"count": len(getattr(result, "saved", ()) or ()) if hasattr(result, "saved")
                 else getattr(result, "count", 0)}
+
+    @_call
+    def imports(self) -> dict:
+        """The recent imports, newest first, with what "Undo import" would do (owner 2026-12-03, rc2)."""
+        rows = []
+        for batch in self._control.import_batches(limit=20):
+            counts = batch.get("counts") or {}
+            rows.append({"batch_id": batch["batch_id"], "created_at": batch["created_at"], "source": batch["source"],
+                         "status": batch["status"], "memories": int(counts.get("memories", len(batch["memory_ids"]))),
+                         "undone_at": batch.get("undone_at"), "can_undo": batch["status"] != "undone"})
+        return {"rows": rows}
+
+    @_call
+    def import_undo(self, batch_id: str) -> dict:
+        """Deletes (restorably) what one import brought in, except memories changed since (importer.undo)."""
+        result = self._service.import_service(self._control, self._spaces()).undo(str(batch_id))
+        return {"retracted": int(result["retracted"]), "kept": int(result["kept"]), "removed": int(result["removed"])}
 
     @_call
     def migrate(self, choice: str, folder: str) -> dict:

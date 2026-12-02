@@ -45,6 +45,7 @@ READ_METHODS = (
     "settings",         # space details, backup, migration record, diagnostics
     "skill_text",       # the memory skill text the connections install
     "servers",          # running BIO CE MCP servers per connection and how many are idle
+    "imports",          # recent imports and whether each can be undone (rc2)
 )
 SERVICE_CALLS = {
     "create_space": ("control", "create_space"),
@@ -84,6 +85,7 @@ SERVICE_CALLS = {
     "copy_context": ("service", "copy_text"),
     "import_preview": ("service", "import_planner"),
     "import_commit": ("service", "import_service"),
+    "import_undo": ("service", "import_service"),  # deletes (restorably) what one import brought in
     "migrate": ("service", "migrate_to_memories"),
     "undo_migration": ("service", "undo_migration"),
     "choose_folder": ("dialogs", "ask_folder"),

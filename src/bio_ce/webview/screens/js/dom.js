@@ -80,7 +80,8 @@ BIO.modal = function (spec) {
   return new Promise((resolve) => {
     const root = document.getElementById("modal-root");
     const inputs = {};
-    const close = (value) => { BIO.clear(root); document.removeEventListener("keydown", onKey, true); resolve(value); };
+    // Dialogs stack (rc2): a confirmation opened from a dialog closes only itself and leaves the one under it.
+    const close = (value) => { back.remove(); document.removeEventListener("keydown", onKey, true); resolve(value); };
     const confirm = () => {
       const values = {};
       for (const [name, input] of Object.entries(inputs)) values[name] = input.type === "checkbox" ? input.checked : input.value;
@@ -91,6 +92,7 @@ BIO.modal = function (spec) {
       close(values);
     };
     const onKey = (event) => {
+      if (root.lastChild !== back) return;  // only the dialog on top answers keys
       if (event.key === "Escape") { event.stopPropagation(); close(null); }
       if (event.key === "Enter" && event.target.tagName !== "TEXTAREA" && event.target.tagName !== "BUTTON") { event.preventDefault(); confirm(); }
     };
@@ -128,7 +130,8 @@ BIO.modal = function (spec) {
       BIO.el("div", { cls: "modal-actions" },
         spec.cancel === false ? null : BIO.button(spec.cancelText || BIO.t("common.cancel"), () => close(null)),
         spec.confirmText ? BIO.button(spec.confirmText, confirm, spec.danger ? "danger" : "primary") : null));
-    BIO.clear(root).appendChild(BIO.el("div", { cls: "modal-back" }, box));
+    const back = BIO.el("div", { cls: "modal-back" }, box);
+    root.appendChild(back);
     document.addEventListener("keydown", onKey, true);
     const first = box.querySelector("input, select, textarea") || box.querySelector(".modal-actions .btn:last-child");
     if (first) first.focus();

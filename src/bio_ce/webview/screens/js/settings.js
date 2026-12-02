@@ -81,6 +81,11 @@ BIO.settings = {
       BIO.el("div", { cls: "row-line" },
         BIO.el("span", { text: BIO.t(d.personal_enabled ? "set.personal.on" : "set.personal.off") }), BIO.el("span", { cls: "spacer" }),
         BIO.button(BIO.t(d.personal_enabled ? "set.personal.turn_off" : "set.personal.turn_on"), async () => {
+          // rc2: asked first, with what changes (the Tk card did).
+          const key = d.personal_enabled ? "set.personal.off_confirm" : "set.personal.on_confirm";
+          const ok = await BIO.modal({ title: BIO.t(key + ".title"), points: [BIO.t(key + ".point1"), BIO.t(key + ".point2")],
+            confirmText: BIO.t(d.personal_enabled ? "set.personal.turn_off" : "set.personal.turn_on"), danger: d.personal_enabled });
+          if (!ok) return;
           if ((await BIO.call("set_personal_enabled", !d.personal_enabled)).ok) { await this.load(); BIO.memories.loadSpaces(); }
         }, "small")));
   },
@@ -102,17 +107,51 @@ BIO.settings = {
           const ok = await BIO.modal({ title: BIO.t("set.backup.restore.title"), message: BIO.t("set.backup.restore.message"), confirmText: BIO.t("set.backup.restore"), danger: true });
           if (!ok) return;
           const r = await BIO.call("restore_backup");
+          if (r.refused) { BIO.start.problem("refused", r.refused); return; }  // rc2: as the start screen explains it
           if (r.ok && !r.cancelled) { BIO.toast(BIO.t("set.backup.restored"), "success"); BIO.memories.load(); }
         }, "small")),
       BIO.el("label", { cls: "inline" }, BIO.el("span", { cls: "muted small", text: BIO.t("set.backup.keep") }), keep));
   },
 
   dataSection() {
+    const history = BIO.el("div", { cls: "imports" });
+    this.loadImports(history);
     return this.section(BIO.t("set.data"),
       BIO.el("div", { cls: "stack" },
         BIO.button(BIO.t("set.data.export"), () => this.exportMemories(), "link"),
         BIO.button(BIO.t("set.data.import"), () => BIO.importer.open(), "link"),
-        BIO.button(BIO.t("set.data.copy"), () => this.copyContext(), "link")));
+        BIO.button(BIO.t("set.data.copy"), () => this.copyContext(), "link")),
+      history);
+  },
+
+  // rc2: the recent imports and "Undo import" (the release notes promise an import can be undone).
+  async loadImports(container) {
+    const result = await BIO.call("imports");
+    BIO.clear(container);
+    if (!result.ok || !result.rows.length) return;
+    container.appendChild(BIO.el("h3", { cls: "small-head", text: BIO.t("set.imports") }));
+    for (const row of result.rows.slice(0, 5)) {
+      const line = BIO.el("div", { cls: "row-line" },
+        BIO.el("span", { cls: "small", text: BIO.t("set.imports.row", { date: BIO.when(row.created_at, true),
+          source: BIO.t("import.source." + (["chatgpt", "claude"].includes(row.source) ? row.source : "other")),
+          count: row.memories }) }),
+        BIO.el("span", { cls: "spacer" }));
+      if (row.can_undo) line.appendChild(BIO.button(BIO.t("set.imports.undo"), () => this.undoImport(row, container), "link small"));
+      else line.appendChild(BIO.el("span", { cls: "muted small", text: BIO.t("set.imports.undone") }));
+      container.appendChild(line);
+    }
+  },
+
+  async undoImport(row, container) {
+    const ok = await BIO.modal({ title: BIO.t("set.imports.undo.title"), message: BIO.t("set.imports.undo.message", { count: row.memories }),
+      points: [BIO.t("set.imports.undo.point_kept"), BIO.t("set.imports.undo.point_back")],
+      confirmText: BIO.t("set.imports.undo"), danger: true });
+    if (!ok) return;
+    const result = await BIO.call("import_undo", row.batch_id);
+    if (!result.ok) return;
+    BIO.toast(BIO.t("set.imports.undo.done", { count: result.retracted, kept: result.kept }), "success");
+    await BIO.memories.load();
+    this.loadImports(container);
   },
 
   spaceOptions() {
@@ -120,8 +159,14 @@ BIO.settings = {
   },
 
   async exportMemories() {
-    const spaces = this.spaceOptions().filter((s) => !s.personal);
-    const r = await BIO.call("export_memories", spaces.map((s) => s.value));
+    // rc2: the person chooses the spaces; Personal can be chosen but starts unchecked (the Tk export dialog did so).
+    const spaces = this.spaceOptions();
+    const values = await BIO.modal({ title: BIO.t("export.title"), confirmText: BIO.t("export.save"),
+      message: spaces.some((s) => s.personal) ? BIO.t("export.personal_warning") : "",
+      fields: spaces.map((s) => ({ name: "space:" + s.value, label: s.label, type: "checkbox", value: !s.personal })),
+      validate: (v) => (spaces.some((s) => v["space:" + s.value]) ? "" : BIO.t("export.none")) });
+    if (!values) return;
+    const r = await BIO.call("export_memories", spaces.filter((s) => values["space:" + s.value]).map((s) => s.value));
     if (r.ok && !r.cancelled) BIO.toast(BIO.t("set.data.exported", { path: r.path }), "success");
   },
 

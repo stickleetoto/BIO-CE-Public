@@ -15,8 +15,6 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 import tempfile
-import threading
-import time
 import unittest
 
 from bio_ce.auto_memory import AutoMemoryWriter
@@ -26,21 +24,18 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from tests import legacy_v04
 
 SCOPE = MemoryScope("bio-ce-personal", "default")
-HOLD_SECONDS = 6.5  # longer than busy_timeout (5 s)
-
-
-def _hold(path: Path, seconds: float) -> threading.Thread:
+def _hold(path: Path):
+    """Lock the control file (BEGIN IMMEDIATE) until the returned function is called. Held for as long as the call
+    under test runs, not for a fixed time: on 2026-12-03 a loaded machine started the write after most of a fixed
+    6.5 s hold had passed, the lock was gone before the 5 s busy_timeout ran out, and the write went through."""
     connection = sqlite3.connect(str(path), timeout=30, isolation_level=None, check_same_thread=False)
     connection.execute("BEGIN IMMEDIATE")
 
     def release() -> None:
-        time.sleep(seconds)
         connection.execute("ROLLBACK")
         connection.close()
 
-    thread = threading.Thread(target=release, daemon=True)
-    thread.start()
-    return thread
+    return release
 
 
 def _snapshot(path: Path, tables: tuple[str, ...]) -> dict[str, list[tuple]]:
@@ -73,12 +68,12 @@ class HeldWriteTests(unittest.TestCase):
 
     def _fails_and_changes_nothing(self, call) -> None:
         before = self._both()
-        thread = _hold(self.control_path, HOLD_SECONDS)
+        release = _hold(self.control_path)
         try:
             with self.assertRaises(sqlite3.OperationalError):
                 call()
         finally:
-            thread.join(timeout=30)
+            release()
         self.assertEqual(self._both(), before, "the write failed but changed a file")
 
     def test_create_under_a_locked_control_file_stores_nothing(self):

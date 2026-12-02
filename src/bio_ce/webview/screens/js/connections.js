@@ -187,6 +187,10 @@ BIO.connections = {
   },
 
   async pauseAll() {
+    // rc2: asked first, as the Tk screen did.
+    const ok = await BIO.modal({ title: BIO.t("conn.pause_all.title"), message: BIO.t("conn.pause_all.message"),
+      confirmText: BIO.t("conn.pause_all"), danger: true });
+    if (!ok) return;
     if ((await BIO.call("pause_all")).ok) { BIO.toast(BIO.t("conn.pause_all.done"), "success"); await this.load(); }
   },
 

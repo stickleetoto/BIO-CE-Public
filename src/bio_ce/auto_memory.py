@@ -38,6 +38,7 @@ from bio_ce.core.models import (
     MemoryRevision,
     MemoryScope,
     RevisionConflictError,
+    SnapshotChangedError,
     SourceProvenance,
     validate_revision_id,
 )
@@ -76,6 +77,7 @@ def refusal(code: str, message: str, next_step: str, **extra: Any) -> dict[str, 
 AUTO_SOURCE_TYPE = "ai-auto-memory"
 APPROVED_SOURCE_TYPE = "ai-suggested-user-approved"
 MAX_WRITES_PER_HOUR = 30
+SIMILAR_READ_TRIES = 3  # the read before a save, again when another writer changed a memory meanwhile
 
 
 class AutoMemoryWriter:
@@ -202,14 +204,23 @@ class AutoMemoryWriter:
 
     def _similar_everywhere(self, store: SQLiteMemoryStore, text: str
                             ) -> tuple[tuple[tuple[str, str], ...], dict[str, Space]]:
-        found: list[tuple[str, str]] = []
-        where: dict[str, Space] = {}
-        for space in self._readable_spaces():
-            for memory_id, other in self._similar(store, text, scope=space.curated):
-                if memory_id not in where:
-                    where[memory_id] = space
-                    found.append((memory_id, other))
-        return tuple(found), where
+        # The read before a save; nothing is written yet. Another writer (the app, another tool) can change a memory
+        # while it reads ("memory changed during read; retry"): read again, up to three times (2026-12-03,
+        # test_night_concurrent_writers: the AI got a bare "Error executing tool" instead).
+        for attempt in range(SIMILAR_READ_TRIES):
+            try:
+                found: list[tuple[str, str]] = []
+                where: dict[str, Space] = {}
+                for space in self._readable_spaces():
+                    for memory_id, other in self._similar(store, text, scope=space.curated):
+                        if memory_id not in where:
+                            where[memory_id] = space
+                            found.append((memory_id, other))
+                return tuple(found), where
+            except SnapshotChangedError:
+                if attempt + 1 == SIMILAR_READ_TRIES:
+                    raise
+        raise AssertionError("unreachable")
 
     def update(
         self,

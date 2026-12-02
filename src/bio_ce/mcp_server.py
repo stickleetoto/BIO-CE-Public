@@ -497,6 +497,11 @@ def create_mcp_server(
             raise ToolError(str(exc)) from None
         except MemoryNotFoundError:
             raise ToolError("Memory is unavailable in the requested scope.") from None
+        except SnapshotChangedError:
+            # Another writer changed a memory while this one read (2026-12-03). As the read tools say it; mcp 2.x
+            # would show the AI only "Error executing tool <name>". A retry is safe: a save that did happen comes back
+            # as already_exists, a changed memory as a version conflict.
+            raise ToolError("Memory changed during the request; retry.") from None
         except ValidationError as exc:
             raise ToolError(f"The request is invalid: {exc}") from None
         except (sidecars.DiskSpaceError, sidecars.LeftoverSidecarsError) as exc:  # D-127 / item B: says why
