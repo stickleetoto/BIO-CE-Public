@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v0.5.0 — Release Notes (release candidate 0.5.0-rc2, not released)
+# BIO CE v0.5.0 — Release Notes (release candidate 0.5.0-rc3, not released)
 
-**Status: release candidate 0.5.0-rc2, not released.** Development builds (0.5.0-devN) were for the owner's own use
+**Status: release candidate 0.5.0-rc3, not released.** Development builds (0.5.0-devN) were for the owner's own use
 and are not published. The last published version is v0.4.4-rc4; v0.4.5 was never released, so these notes cover
 everything since v0.4.4-rc4. The candidate installer is the one the release-qualification workflow builds and tests;
 its run and SHA-256 go in the "Verified" table.
