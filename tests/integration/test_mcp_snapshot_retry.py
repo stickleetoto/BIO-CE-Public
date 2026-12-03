@@ -25,9 +25,12 @@ from mcp import Client
 
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
-from bio_ce.core.models import SnapshotChangedError
+from bio_ce.core.models import MemoryScope, SnapshotChangedError, SourceProvenance
 from bio_ce.mcp_server import create_mcp_server
+from bio_ce.spaces import CURATED_NAMESPACE, GENERAL_PROJECT
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+GENERAL = MemoryScope(GENERAL_PROJECT, CURATED_NAMESPACE)
 
 MEMORY_ID, REVISION_ID = "mem_" + "0" * 32, "rev_" + "0" * 64  # well formed, never looked up
 CREATE = {"title": "Coffee", "content": "The user drinks coffee without sugar.", "category": "preference",
@@ -90,6 +93,48 @@ class SnapshotRetryTests(unittest.TestCase):
         self.assertIn("Memory changed during the request; retry.", text_of(result))
         self.assertEqual(self.stored(), 0, "the read comes before the save: nothing stored")
         self.assertLessEqual(always.call_count, 3 * 8, "a bounded number of tries")
+
+    def test_a_retry_never_writes_over_another_authors_change(self):
+        """Owner 2026-12-03: the retry must not lose another author's change. The server retries only the read
+        before a create; an update the AI sends again after "retry" still carries its expected_revision_id, so a
+        memory another author changed meanwhile is refused as stale_revision (BIO_CE_V05_MODEL.md §1.1) and the
+        other author's text stays."""
+        made = self.call("bio_memory_create", CREATE).structured_content
+        self.assertEqual(made["status"], "created")
+        store = SQLiteMemoryStore(self.database)
+        try:
+            current = store.read(GENERAL, made["memory_id"])
+            theirs = store.revise(GENERAL, made["memory_id"],
+                                  expected_revision_id=current.revision_id, title="Coffee",
+                                  content="The user now drinks coffee with oat milk.",
+                                  source=SourceProvenance("user-entered", "another author"))
+        finally:
+            store.close()
+        update = {"memory_id": made["memory_id"], "expected_revision_id": made["revision_id"], "title": "Coffee",
+                  "content": "The user drinks coffee black.", "change_type": "refinement", "confidence": "high",
+                  "evidence": "user_stated"}
+        real = AutoMemoryWriter.update
+        calls = {"n": 0}
+
+        def changed_first(writer, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise SnapshotChangedError("memory changed during read; retry the request")
+            return real(writer, **kwargs)
+
+        with mock.patch.object(AutoMemoryWriter, "update", changed_first):
+            first = self.call("bio_memory_update", update)
+            self.assertIn("Memory changed during the request; retry.", text_of(first))
+            again = self.call("bio_memory_update", update)  # the AI sends the same request again
+        self.assertEqual((again.structured_content["status"], again.structured_content["code"]),
+                         ("refused", "stale_revision"))
+        self.assertEqual(again.structured_content["current_revision_id"], theirs.revision_id)
+        store = SQLiteMemoryStore(self.database, read_only=True)
+        try:
+            now = store.read(GENERAL, made["memory_id"])
+        finally:
+            store.close()
+        self.assertEqual((now.revision_id, now.content), (theirs.revision_id, "The user now drinks coffee with oat milk."))
 
     def test_every_write_tool_names_the_change(self):
         for method, tool, arguments in (
