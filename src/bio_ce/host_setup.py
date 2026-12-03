@@ -208,7 +208,9 @@ def connect_all(manager, host: str, *, approved: bool = False) -> SetupResult:
     supported = SUPPORTED[host]
     status = manager.status(host)
     if not status.installed:
-        return SetupResult(host, False, (Step(REGISTER, FAILED, "not installed"),), REGISTER, "not installed")
+        # D-155: the same sentence connections.connect says, so the screens can show (and translate) it.
+        reason = f"{host} CLI is not installed."
+        return SetupResult(host, False, (Step(REGISTER, FAILED, reason),), REGISTER, reason)
     new = not status.connected or status.legacy
     earlier = None if new else (status.mode, (manager.connection_settings(host) or {}).get("save_mode"))
     stale = Journal.load(manager, host)

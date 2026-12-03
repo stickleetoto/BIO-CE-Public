@@ -1739,6 +1739,7 @@ STRINGS: dict[str, object] = {
     # connections.py
     "svc.conn.register_approval": "Host registration requires explicit user approval.",
     "svc.conn.cli_missing": "{host} CLI is not installed.",
+    "svc.conn.cli_timeout": "{host} did not answer within {seconds} seconds. Press it again to try once more.",
     "svc.conn.not_saved": "The host did not save the expected BIO CE MCP configuration.",
     "svc.conn.reconnect_for_modes": "Reconnect this host in BIO CE first; only connections made by this version can "
                                     "change modes.",

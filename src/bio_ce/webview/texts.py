@@ -350,6 +350,7 @@ KO: dict[str, str] = {
     "import.state.skipped": "넣지 않음",
     "import.commit": "가져오기",
     "import.done": "{count}개를 가져왔습니다.",
+    "import.partial": "가져오기가 중간에 멈춰 {count}개만 들어왔습니다({error}). 설정 → 최근 가져오기에서 되돌릴 수 있습니다.",
     "import.empty": "가져올 줄을 찾지 못했습니다.",
     "import.replaced": "보이지 않는 제어 문자 {count}개를 빈칸으로 바꿨습니다. 줄바꿈과 탭은 그대로입니다.",
     # Copy context
@@ -726,6 +727,7 @@ EN: dict[str, str] = {
     "import.state.skipped": "Left out",
     "import.commit": "Import",
     "import.done": "Imported {count}.",
+    "import.partial": "The import stopped partway: only {count} came in ({error}). You can undo it under Settings → Recent imports.",
     "import.empty": "No lines to import were found.",
     "import.replaced": "{count} invisible control characters became blanks. Line breaks and tabs stay as they are.",
     "copy.title": "Copy my context",

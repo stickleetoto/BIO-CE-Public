@@ -175,10 +175,16 @@ class HostConnectionIntegrationTests(unittest.TestCase):
         self._exercise_host("claude")
 
     def test_registration_failure_rolls_back_only_bio_ce_entry(self):
+        # Owner 2026-12-03 (rc3 item 4): without the CLIs this checked nothing and still passed (CI: 0 subtests).
+        # Now it says so: skipped when neither CLI is here, and each missing one is a skipped subtest.
+        installed = [host for host in ("codex", "claude") if shutil.which(host) is not None]
+        if not installed:
+            self.skipTest("neither the Codex nor the Claude Code CLI is installed")
         for host in ("codex", "claude"):
-            if shutil.which(host) is not None:
-                with self.subTest(host=host):
-                    self._exercise_host(host, fail_sdk_verification=True)
+            with self.subTest(host=host):
+                if host not in installed:
+                    self.skipTest(f"{host} CLI is not installed")
+                self._exercise_host(host, fail_sdk_verification=True)
 
 
 if __name__ == "__main__":

@@ -1638,6 +1638,7 @@ STRINGS: dict[str, object] = {
     # connections.py
     "svc.conn.register_approval": "AI 도구를 등록하려면 사용자의 명시적인 승인이 필요합니다.",
     "svc.conn.cli_missing": "{host} CLI가 설치되어 있지 않습니다.",
+    "svc.conn.cli_timeout": "{host}이(가) {seconds}초 안에 응답하지 않았습니다. 다시 눌러 보세요.",
     "svc.conn.not_saved": "AI 도구가 BIO CE MCP 설정을 예상대로 저장하지 않았습니다.",
     "svc.conn.reconnect_for_modes": "먼저 BIO CE에서 이 AI 도구를 다시 연결하세요. 이 버전에서 만든 연결만 방식을 바꿀 수 "
                                     "있습니다.",

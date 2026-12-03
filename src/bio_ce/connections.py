@@ -36,6 +36,8 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 
 SERVER_NAME = "bio-ce"
+CLI_TIMEOUT_SECONDS = 30  # each AI tool CLI command (mcp add / remove / get, --version)
+CLI_NAMES = {"codex": "Codex", "claude": "Claude Code"}  # for messages the person reads
 DESKTOP = claude_desktop.HOST  # the Claude desktop chat app: no CLI, BIO CE edits its settings file (v0.4.3 E-1)
 HOSTS = ("codex", "claude", DESKTOP)
 _PERSONAL_SCOPE = MemoryScope("bio-ce-personal", "default")
@@ -1016,11 +1018,16 @@ class MCPConnectionManager:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=30,
+                timeout=CLI_TIMEOUT_SECONDS,
                 check=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            # D-155 (owner 2026-12-03): say which tool did not answer, and that pressing again may work.
+            raise MCPConnectionError(
+                f"{CLI_NAMES.get(host, host)} did not answer within {CLI_TIMEOUT_SECONDS} seconds. "
+                "Press it again to try once more.") from exc
+        except OSError as exc:
             raise MCPConnectionError(f"{host} MCP command could not be completed.") from exc
 
     def _config_path(self, host: str) -> Path:

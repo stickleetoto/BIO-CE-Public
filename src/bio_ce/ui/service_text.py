@@ -26,6 +26,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     # connections.py
     ("Host registration requires explicit user approval.", "svc.conn.register_approval"),
     ("{host} CLI is not installed.", "svc.conn.cli_missing"),
+    ("{host} did not answer within {seconds} seconds. Press it again to try once more.", "svc.conn.cli_timeout"),
     ("The host did not save the expected BIO CE MCP configuration.", "svc.conn.not_saved"),
     ("Reconnect this host in BIO CE first; only connections made by this version can change modes.",
      "svc.conn.reconnect_for_modes"),

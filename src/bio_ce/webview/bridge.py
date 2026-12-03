@@ -685,8 +685,11 @@ class Bridge:
     @_call
     def connect(self, host: str) -> dict:
         result = self._manager().connect_all(host, approved=True)
-        ok = bool(getattr(result, "ok", True))
-        return {"ok": ok, "error": "" if ok else str(getattr(result, "detail", "") or getattr(result, "error", ""))}
+        if result.ok:
+            return {}
+        # D-155: host_setup.SetupResult keeps why in ``reason`` (the page showed only "Error: " when this read
+        # ``detail``/``error``), in the screens' language like every other service message.
+        return {"ok": False, "error": self._translated(RuntimeError(result.reason or result.failed_step or ""))}
 
     @_call
     def disconnect(self, host: str) -> dict:
@@ -860,8 +863,12 @@ class Bridge:
             raise ValueError("Preview again first.")
         preview, spaces = pending
         result = self._service.import_service(self._control, spaces).commit(preview)
-        return {"count": len(getattr(result, "saved", ()) or ()) if hasattr(result, "saved")
-                else getattr(result, "count", 0)}
+        # Owner 2026-12-03 item 2 (the D-155 sweep): ImportResult keeps the count in ``stored`` (this read ``saved``
+        # or ``count``, so every import said 0), and a partial import is not a success.
+        if result.status == "partial":
+            return {"ok": False, "count": result.stored,
+                    "error": self._t("import.partial", count=result.stored, error=result.error or "")}
+        return {"count": result.stored, "skipped": result.skipped}
 
     @_call
     def imports(self) -> dict:
