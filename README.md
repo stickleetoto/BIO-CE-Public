@@ -7,11 +7,11 @@ into spaces you can see and manage. BIO CE keeps the memories in SQLite files in
 desktop app shows them, who wrote each version, and lets you go back, mark a memory wrong, move it, or forget it
 completely.
 
-**v0.5.0-rc3 is a release candidate (not released yet).** The last published version is v0.4.4-rc4. What v0.5 changes, and what is
-and isn't verified: [v0.5.0 release notes](RELEASE_NOTES_v0.5.0.md) and
+**v1.0.0-rc1 is a release candidate (not released yet).** The last published version is the pre-release v0.5.0-rc3. What v0.5 changes, and what is
+and isn't verified: [v1.0.0 release notes](RELEASE_NOTES_v1.0.0.md) and
 [Known limitations](docs/known-limitations.md).
 
-| Area | Status (v0.5.0-rc3) |
+| Area | Status (v1.0.0-rc1) |
 |---|---|
 | Windows version actually exercised | Windows 11 Home x64, build 26200, Korean locale, 100% display scale |
 | Automated tests (official CPython 3.12.10, sandboxed) | PASS on the owner's PC; numbers in each candidate report |

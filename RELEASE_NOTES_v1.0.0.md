@@ -1,10 +1,20 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v0.5.0 — Release Notes (release candidate 0.5.0-rc3, not released)
+# BIO CE v1.0.0 — Release Notes (release candidate 1.0.0-rc1, not released)
 
-**Status: release candidate 0.5.0-rc3, not released.** Development builds (0.5.0-devN) were for the owner's own use
-and are not published. The last published version is v0.4.4-rc4; v0.4.5 was never released, so these notes cover
-everything since v0.4.4-rc4. The candidate installer is the one the release-qualification workflow builds and tests;
+**Status: release candidate 1.0.0-rc1, not released.** v1.0.0 is what was being prepared as v0.5.0: there is no final
+v0.5.0 (owner 2026-12-04). The last published version is the pre-release v0.5.0-rc3; these notes cover everything
+since v0.4.4-rc4 (v0.4.5 was never released), and "Since v0.5.0-rc3" lists what changed after that pre-release. The candidate installer is the one the release-qualification workflow builds and tests;
 its run and SHA-256 go in the "Verified" table.
+
+## Since v0.5.0-rc3
+
+- **A refused undo of a move says why**: the memory was moved again or deleted since, the move was undone already,
+  or BIO CE can't find it (it said only "That didn't work").
+- **Disconnect lists the files another program changed meanwhile**: in those, BIO CE took out only its own items and
+  kept the rest.
+- **Korean texts use the particle that fits the name** ("Codex가" instead of "Codex이(가)"), and the CLI-missing
+  message names the tool ("Codex CLI").
+- No new features, and the data files are the same as in v0.5.0-rc3: going back to it keeps working.
 
 ## Before you install
 
