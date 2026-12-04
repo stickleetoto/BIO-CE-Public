@@ -129,7 +129,11 @@ class HookRecallTests(unittest.TestCase):
         code = host_hooks.run_hook(host_hooks.HookRequest(host_hooks.SESSION_START, "claude", missing,
                                                           self.grant.connection_id, self.token),
                                    io.StringIO("{}"), out)
-        self.assertEqual((code, out.getvalue()), (0, ""))
+        # D-159 (owner 2026-12-04): the AI gets the code and the next step as context instead of nothing.
+        from bio_ce import no_data
+
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"], no_data.HOOK_CONTEXT)
         self.assertFalse(missing.parent.exists())
         recalls.note_hook(missing.parent, connection_id="c", event="session-start", session_id="s", items=1)
         self.assertFalse(missing.parent.exists(), "note_hook itself never makes it either")

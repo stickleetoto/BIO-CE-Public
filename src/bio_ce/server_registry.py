@@ -143,6 +143,7 @@ class ServerRegistration:
 
     def __init__(self, data_folder: str | Path, *, connection_id: str | None, parent_pid: int | None,
                  clock=time.monotonic) -> None:
+        self._data_folder = Path(data_folder)
         self.path = folder(data_folder) / f"{os.getpid()}.json"
         self._calls: dict[str, int] = {}
         self._clock = clock
@@ -157,7 +158,9 @@ class ServerRegistration:
 
     def _write(self) -> None:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)  # inside the data folder, which already exists
+            if not self._data_folder.is_dir():
+                return  # D-159: removed while the server ran; never made again here (an MSIX AI app would keep it)
+            self.path.parent.mkdir(parents=True, exist_ok=True)  # inside the data folder
             temporary = self.path.with_suffix(".tmp")
             temporary.write_text(json.dumps(asdict(self._record)), encoding="utf-8")
             os.replace(temporary, self.path)

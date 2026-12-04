@@ -37,7 +37,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from bio_ce import display_version
+from bio_ce import display_version, no_data
 from bio_ce.authorship import author_name, author_of, without_authorship
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal
@@ -130,9 +130,16 @@ class _Connections:
         self._store: SQLiteMemoryStore | None = None
         self._lock = threading.RLock()
 
+    def require_data(self) -> None:
+        """D-159: before a file is opened again (after the idle release, or for a write), the data must be there.
+        Opening it would make the folder and an empty database again, inside an MSIX AI app's private storage."""
+        if not no_data.present(self.database):
+            raise ToolError(no_data.TOOL_MESSAGE)
+
     def store(self) -> SQLiteMemoryStore:
         with self._lock:
             if self._store is None:
+                self.require_data()
                 try:
                     self._store = SQLiteMemoryStore(self.database, read_only=True)
                 except sidecars.LeftoverSidecarsError as exc:  # D-127: a tool error, nothing opened or changed
@@ -142,6 +149,7 @@ class _Connections:
     def control(self) -> ControlStore | None:
         with self._lock:
             if self.managed and self._control is None:
+                self.require_data()
                 try:
                     self._control = _open_control(control_database_for(self.database))
                 except sidecars.LeftoverSidecarsError as exc:
@@ -237,6 +245,7 @@ class _Access:
         control = self.control
         if control is None:
             raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
+        self._connections.require_data()  # D-159: every write opens the memories file anew
         return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client)
 
 

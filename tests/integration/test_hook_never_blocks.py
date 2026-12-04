@@ -10,8 +10,9 @@ global/settings").
 
 Now, for the hook entry point (no arguments, ``hook ...``, or an unknown command):
 
-- any failure (arguments it can't read, an unknown command, an exception, a data folder problem) exits 0 with nothing
-  on stdout or stderr; the cause goes only to ``runtime/diagnostics/hook-errors.jsonl`` (no argument values);
+- any failure (arguments it can't read, an unknown command, an exception) exits 0 with nothing on stdout or stderr;
+  the cause goes only to ``runtime/diagnostics/hook-errors.jsonl`` (no argument values); without the data folder
+  (D-159, 2026-12-04) it also exits 0 and makes nothing, and its context tells the AI why and what to do;
 - under another tool that runs Claude Code's hooks (``GROK_HOOK_EVENT`` set: Grok's own marker on every hook it runs)
   nothing is recalled or saved, and it exits 0 with nothing printed.
 
@@ -123,7 +124,11 @@ class NeverBlocksTests(_Fixture):
                     if raw.strip() and raw.strip() not in ('"a string"',):
                         self.assertEqual(done.stdout, "", "broken input: no context")
 
-    def test_a_data_folder_problem_exits_0_and_prints_nothing(self):
+    def test_a_data_folder_problem_exits_0_and_only_tells_the_ai_why(self):
+        # D-159 (owner 2026-12-04): without the data the hook still exits 0 and makes nothing, and now gives the AI
+        # the code and the next step (open the BIO CE app once) as its context, instead of nothing. stderr stays empty.
+        from bio_ce import no_data
+
         missing = self.root / "gone" / "memories.sqlite3"
         folder = self.root / "a-folder"
         folder.mkdir()
@@ -131,7 +136,12 @@ class NeverBlocksTests(_Fixture):
             with self.subTest(case=name):
                 args = self.hook_args()
                 args[args.index("--db") + 1] = str(database)
-                self.assert_quiet_pass(self.run_cli(args, {"prompt": "Which editor do I use?"}))
+                done = self.run_cli(args, {"prompt": "Which editor do I use?"})
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertEqual(context, no_data.HOOK_CONTEXT)
+                self.assertFalse((self.root / "gone").exists())
+                self.assertEqual(list(folder.iterdir()), [])
 
     def test_the_cause_is_recorded_without_argument_values(self):
         self.run_cli(["hook", "user-prompt", "--host", "grok", *self.hook_args()[4:]], {"prompt": "hi"})

@@ -46,7 +46,7 @@ from bio_ce.control_store import (
 )
 from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind
 from bio_ce.flags import in_force, item as flag_item, pick
-from bio_ce import space_list
+from bio_ce import no_data, space_list
 from bio_ce.memory_policy import POLICY_TEXT
 from bio_ce.spaces import REASON_AMBIGUOUS, RESOLVED_EXACT, Resolution, resolve_folder
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
@@ -174,7 +174,8 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
                 and not any(field in payload for field in CLAUDE_MARKER_FIELDS):
             note_hook_problem(request.database, "no-claude-marker", event=request.event,
                               fields=sorted(str(key) for key in payload)[:30])  # names only, never values
-        context = build_context(request, payload)
+        # D-159: without the data the AI is told why and what to do; nothing is opened or written (exit 0 still).
+        context = build_context(request, payload) if no_data.present(request.database) else no_data.HOOK_CONTEXT
     except Exception as exc:  # never break the host session because of BIO CE
         # D-111: a recall given up on a lock (another program held a file) is counted for the connection card.
         _note_missed(request, payload, "locked" if _is_lock_wait(exc) else "error")
@@ -353,6 +354,8 @@ def record_stop_timing(database: Path, asked: bool, milliseconds: float, *, conn
     up quietly and is counted as missed (returns False) instead of raising."""
     path = database.parent / "runtime" / "extract" / "timing.json"
     key = "asked" if asked else "passed"
+    if not database.parent.is_dir():
+        return False  # D-159: the data folder is gone; never made again by a hook
     try:
         with _extract_lock(path.parent, STOP_LOCK_WAIT):
             _write_timing(path, key, milliseconds)

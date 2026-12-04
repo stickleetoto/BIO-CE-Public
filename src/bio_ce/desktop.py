@@ -118,6 +118,13 @@ class AppDataPaths:
         return cls.under(Path(local_app_data) / "BIO-CE")
 
 
+def ensure_data_root(paths: AppDataPaths) -> None:
+    """D-159: the BIO CE app makes the top-level data folder at start (empty; data and settings come later). Setup
+    makes it too. The MCP server and the hooks never do: an AI app packaged with MSIX would keep a folder its
+    programs make in its own private storage."""
+    paths.root.mkdir(parents=True, exist_ok=True)
+
+
 class DesktopSettingsError(RuntimeError):
     """Local desktop settings exist but cannot be safely interpreted."""
 

@@ -254,7 +254,7 @@ def focus_existing_window() -> bool:
 
 
 def run(argv: list[str] | None = None) -> int:
-    from bio_ce.desktop import AppDataPaths, claim_single_instance, privacy_acknowledged
+    from bio_ce.desktop import AppDataPaths, claim_single_instance, ensure_data_root, privacy_acknowledged
 
     instance = claim_single_instance()
     if instance is None:
@@ -270,6 +270,7 @@ def run(argv: list[str] | None = None) -> int:
 
     try:
         paths = AppDataPaths.from_local_app_data()
+        ensure_data_root(paths)  # D-159
         acknowledged = privacy_acknowledged(paths.settings_file)
     except Exception as exc:  # noqa: BLE001
         _message_box("BIO CE cannot start", str(exc), 0x10)

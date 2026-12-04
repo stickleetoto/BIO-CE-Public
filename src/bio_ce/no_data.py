@@ -1,0 +1,28 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""D-159 (owner 2026-12-04): what the MCP server and the hooks say when the BIO CE data is not there.
+
+They never make the data folder or a database, also not while they run: an AI app packaged with MSIX (the Claude
+desktop app, the Codex app) moves a new top-level folder its programs make in LocalAppData into its own private
+storage, where BIO CE and the other AI apps never see it, and the memories would split. Setup and the BIO CE app make
+the folder. Small on purpose: the hooks import it and run before every prompt.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+CODE = "data_folder_missing"
+NEXT_STEP = ("Ask the user to do this: Open the BIO CE app once (BIO CE 앱을 한 번 열어 주세요), then start this AI "
+             "app again.")
+TOOL_MESSAGE = (f"{CODE}: BIO CE's data folder or memories file is not there (it was removed while this server ran). "
+                f"Nothing was read or written. Next step: {NEXT_STEP}")
+HOOK_CONTEXT = (f"BIO CE ({CODE}): the user's BIO CE data folder is not there, so no memories were added and nothing "
+                f"was saved. Next step: {NEXT_STEP}")
+
+
+def present(database: str | Path) -> bool:
+    """The data folder and its memories file are both there (what the server needs to start, v0.4.3 E)."""
+    path = Path(database)
+    return path.parent.is_dir() and path.is_file()

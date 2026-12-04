@@ -5,7 +5,8 @@
 ; packaging\build_windows.ps1, which defines the values checked below.
 ; Installs to %LOCALAPPDATA%\Programs\BIO-CE without administrator rights.
 ; Personal data under %LOCALAPPDATA%\BIO-CE is never installed, replaced, or
-; removed by Setup; uninstall removes it only after an explicit opt-in prompt.
+; removed by Setup (Setup only makes the empty folder when it is missing, D-159);
+; uninstall removes it only after an explicit opt-in prompt.
 
 #ifndef AppVersion
   #error Define AppVersion (for example 0.2.0-rc1).
@@ -121,6 +122,12 @@ Type: files; Name: "{app}\uninstall.ps1"; Check: IsBioCeInstallDir
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Dirs]
+; D-159: Setup (outside any AI app's MSIX package) makes the empty top-level data folder, so a program an AI app
+; starts never has to: a packaged AI app would keep a folder its programs make in its own private storage. An
+; existing folder is left as it is; uninstall never removes it (the data goes only after the opt-in prompt).
+Name: "{localappdata}\BIO-CE"; Flags: uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\BIO CE\BIO CE"; Filename: "{app}\BIO-CE.exe"; WorkingDir: "{app}"; Comment: "{cm:ShortcutComment}"
