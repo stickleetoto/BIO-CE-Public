@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.0.0 — Release Notes (release candidate 1.0.0-rc1, not released)
+# BIO CE v1.0.0 — Release Notes (release candidate 1.0.0-rc2, not released)
 
-**Status: release candidate 1.0.0-rc1, not released.** v1.0.0 is what was being prepared as v0.5.0: there is no final
+**Status: release candidate 1.0.0-rc2, not released.** v1.0.0 is what was being prepared as v0.5.0: there is no final
 v0.5.0 (owner 2026-12-04). The last published version is the pre-release v0.5.0-rc3; these notes cover everything
 since v0.4.4-rc4 (v0.4.5 was never released), and "Since v0.5.0-rc3" lists what changed after that pre-release. The candidate installer is the one the release-qualification workflow builds and tests;
 its run and SHA-256 go in the "Verified" table.
@@ -14,6 +14,14 @@ its run and SHA-256 go in the "Verified" table.
   kept the rest.
 - **Korean texts use the particle that fits the name** ("Codex가" instead of "Codex이(가)"), and the CLI-missing
   message names the tool ("Codex CLI").
+- **A button pressed right after the screens blocked a page from opening no longer fails** with an error notice: the
+  blocked page made the window load its app functions again, and a call made in that moment got no answer.
+- **An AI app's BIO CE connection never makes the data folder again** (1.0.0-rc2). If `%LOCALAPPDATA%\BIO-CE` was
+  removed while an AI app kept BIO CE running (for example by uninstalling with the data), the next memory call made an
+  empty data folder again. An AI app packaged for the Microsoft Store (the Claude app, the Codex app) keeps such a
+  folder in its own private storage, so its memories would have split from everyone else's. Now the connection
+  writes nothing and tells the AI tool to ask you to open the BIO CE app once. Setup and the BIO CE app make the
+  folder.
 - No new features, and the data files are the same as in v0.5.0-rc3: going back to it keeps working.
 
 ## Before you install

@@ -3,7 +3,7 @@
 
 ## Status
 
-v1.0.0-rc1 is a **release candidate** for Windows 11 x64. It has been built and exercised only on
+v1.0.0-rc2 is a **release candidate** for Windows 11 x64. It has been built and exercised only on
 Windows 11 x64 (build 26200). Windows 10 has **not** been tested, and installation on a clean Windows
 account or VM with no Python, Git, or developer tools is **not yet verified**. See the
 [v1.0.0 release notes](../RELEASE_NOTES_v1.0.0.md) for exactly what was and was not verified.
@@ -14,12 +14,12 @@ Microsoft Defender, or any other Windows security feature. If you are not sure t
 run it; compare its SHA-256 with the `SHA256SUMS.txt` published with the release first:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.0.0-rc1.exe
+Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.0.0-rc2.exe
 ```
 
 ## Install
 
-1. Double-click `BIO-CE-Setup-v1.0.0-rc1.exe`. No administrator rights are requested, and no Python, Git,
+1. Double-click `BIO-CE-Setup-v1.0.0-rc2.exe`. No administrator rights are requested, and no Python, Git,
    or other runtime is needed. The wizard is shown in Korean on Korean Windows and in English otherwise.
 2. Keep the default folder or choose another one. The default is:
 
@@ -129,7 +129,7 @@ backup.
 ## Developer build
 
 Requirements: Windows 11 x64, the official python.org CPython 3.12 x64 installer build, and
-[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). v1.0.0-rc1 is built
+[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). v1.0.0-rc2 is built
 with CPython 3.12.10 and Inno Setup 6.7.3; the screens' packages come from `requirements-webview.lock.txt`.
 
 ```powershell

@@ -22,9 +22,24 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
-## v1.0 (release candidate 1.0.0-rc1; the v0.5 changes)
+## v1.0 (release candidate 1.0.0-rc2; the v0.5 changes)
 
-- **1.0.0-rc1 is a pre-release for testing.** Development builds (0.5.0.devN) were built for the owner's own use and
+- **AI apps from the Microsoft Store keep their own copy of some folders (D-159).** The Claude app and the Codex app
+  are packaged (MSIX). Windows gives the programs they start — including BIO CE's MCP server and hooks — a private
+  copy of the `HKEY_CURRENT_USER` registry, and moves a *new* top-level folder they make under `%LOCALAPPDATA%` or
+  `%APPDATA%` into the app's own storage, where nothing else sees it. Folders that already exist are shared. So:
+  - **Setup and the BIO CE app make `%LOCALAPPDATA%\BIO-CE`**; the MCP server and the hooks never make it or a
+    database, also not while they run. Without it they write nothing: the MCP server answers every call with
+    `data_folder_missing` and the next step (open the BIO CE app once), and the hooks give the AI tool the same note
+    and still never block it. Open the BIO CE app once after installing, before connecting an AI tool.
+  - Before 1.0.0-rc2, a connection still running when the data folder was removed (uninstall with the data, or by
+    hand) made the folder again on its next call; under a packaged AI app that copy stayed in the app's storage.
+  - Start BIO CE itself from the Start menu, not from a terminal or tool inside a packaged app (see above).
+  - Settings of the AI tools: the Claude app reads `%LOCALAPPDATA%\Claude-Data\…\claude_desktop_config.json`, which
+    the package keeps shared, and Codex reads `%USERPROFILE%\.codex` (outside AppData). Checked on the developer's
+    PC with both apps already set up; a PC where the Claude app was never opened was not checked (BIO CE asks you to
+    open the Claude app once before connecting it).
+- **1.0.0-rc2 is a pre-release for testing.** Development builds (0.5.0.devN) were built for the owner's own use and
   are not published; the published candidate installer is the one built and tested by the release-qualification
   workflow.
 - The installer and the programs it installs are **not code-signed**, and memories are **not encrypted** (plain SQLite
