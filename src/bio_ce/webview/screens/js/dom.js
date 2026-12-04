@@ -9,8 +9,37 @@ BIO.t = function (key, values) {
   let text = Object.prototype.hasOwnProperty.call(BIO.texts, key) ? BIO.texts[key] : key;
   if (values) {
     for (const name of Object.keys(values)) text = text.split("{" + name + "}").join(String(values[name]));
+    text = BIO.particles(text);
   }
   return text;
+};
+
+// Korean particles after a name (1.0.0-rc1, the same rule as bio_ce.webview.texts.particles): the texts keep the
+// two-way form ("이(가)") and the one that fits the name's last sound is picked here: "Codex가", "Claude 앱이",
+// "일반으로". After anything else (a quote mark, a bracket) the two-way form stays.
+BIO.particles = function (text) {
+  const forms = { "이(가)": ["이", "가"], "을(를)": ["을", "를"], "은(는)": ["은", "는"], "과(와)": ["과", "와"],
+    "와(과)": ["과", "와"], "(으)로": ["으로", "로"] };
+  const digits = { "0": "other", "1": "rieul", "3": "other", "6": "other", "7": "rieul", "8": "rieul" };
+  const final = (before) => {
+    const ch = before.slice(-1);
+    const code = ch.charCodeAt(0);
+    if (code >= 0xac00 && code <= 0xd7a3) {
+      const jong = (code - 0xac00) % 28;
+      return jong === 0 ? "vowel" : (jong === 8 ? "rieul" : "other");
+    }
+    if (/[0-9]/.test(ch)) return digits[ch] || "vowel";
+    const word = (before.match(/[A-Za-z]+$/) || [""])[0].toLowerCase();
+    if (word.endsWith("ng") || /[mn]$/.test(word)) return "other";
+    return word.endsWith("l") ? "rieul" : "vowel";
+  };
+  return text.replace(/([0-9A-Za-z가-힣])(이\(가\)|을\(를\)|은\(는\)|과\(와\)|와\(과\)|\(으\)로)/g,
+    (whole, last, form, offset, all) => {
+      const sound = final(all.slice(0, offset + last.length));
+      const [consonant, vowel] = forms[form];
+      if (form === "(으)로") return last + (sound === "vowel" || sound === "rieul" ? vowel : consonant);
+      return last + (sound === "vowel" ? vowel : consonant);
+    });
 };
 
 // el("div", {cls: "row", text: "…", title: "…", attrs: {…}, on: {click: fn}}, child, "text", …)

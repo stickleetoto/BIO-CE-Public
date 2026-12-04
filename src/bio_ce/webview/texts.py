@@ -7,6 +7,8 @@ screens' own code (as text, never as markup)."""
 
 from __future__ import annotations
 
+import re
+
 KO: dict[str, str] = {
     "app.title": "BIO CE",
     "app.edition": "내 기억, 이 PC에만",
@@ -94,6 +96,9 @@ KO: dict[str, str] = {
     "drawer.move.by": "{who} · {when}",
     "drawer.move.undo": "이동 되돌리기",
     "drawer.move.undone": "되돌린 이동",
+    "move.undo.moved_since": "이 기억은 그 뒤 다시 옮겨졌거나 삭제되어 이 이동을 되돌릴 수 없습니다. 아무것도 바뀌지 않았습니다.",
+    "move.undo.already": "이미 되돌린 이동입니다.",
+    "move.undo.unknown": "이 이동 기록을 찾지 못했습니다. 아무것도 바뀌지 않았습니다.",
     "drawer.move.not_version": "버전이 아님",
     "drawer.flag": "틀림 표시",
     "drawer.flag.on": "틀림 표시됨: 모든 AI 도구의 회상에서 빠집니다. 다음 대화에서 AI가 한 번 묻습니다.",
@@ -165,6 +170,8 @@ KO: dict[str, str] = {
     "conn.disconnect.title": "{name} 연결을 해제할까요?",
     "conn.disconnect.message": "연결할 때 더한 것(MCP 등록, 훅, 스킬, 승인 목록)을 모두 빼고, 바뀌지 않은 설정 파일은 연결 전 그대로 돌려놓습니다. 기억은 그대로입니다.",
     "conn.disconnected": "{name} 연결을 해제했습니다.",
+    "conn.disconnect.changed.title": "다른 프로그램이 바꾼 파일이 있었습니다",
+    "conn.disconnect.changed.message": "{name} 연결을 해제했습니다. 아래 파일은 연결한 뒤 다른 프로그램도 바꾼 것이어서, 파일을 통째로 되돌리지 않고 BIO CE 항목만 뺐습니다. 다른 프로그램이 바꾼 내용은 그대로 있습니다.",
     "conn.row.hooks": "세션 훅",
     "conn.row.skill": "기억 스킬",
     "conn.row.spaces": "공간",
@@ -474,6 +481,9 @@ EN: dict[str, str] = {
     "drawer.move.by": "{who} · {when}",
     "drawer.move.undo": "Undo the move",
     "drawer.move.undone": "Undone",
+    "move.undo.moved_since": "This memory was moved again or deleted since, so this move can't be undone. Nothing was changed.",
+    "move.undo.already": "This move was already undone.",
+    "move.undo.unknown": "BIO CE can't find this move. Nothing was changed.",
     "drawer.move.not_version": "not a version",
     "drawer.flag": "Mark wrong",
     "drawer.flag.on": "Marked wrong: no AI tool recalls it. In the next conversation an AI asks you about it once.",
@@ -542,6 +552,8 @@ EN: dict[str, str] = {
     "conn.disconnect.title": "Disconnect {name}?",
     "conn.disconnect.message": "Removes everything connecting added (MCP entry, hooks, skill, approvals); an unchanged settings file is put back as it was. Your memories stay.",
     "conn.disconnected": "{name} is disconnected.",
+    "conn.disconnect.changed.title": "Another program changed some files",
+    "conn.disconnect.changed.message": "{name} is disconnected. Another program also changed the files below after it was connected, so BIO CE took out only its own items instead of putting the files back as they were. The other program's changes are kept.",
     "conn.row.hooks": "Session hooks",
     "conn.row.skill": "Memory skill",
     "conn.row.spaces": "Spaces",
@@ -775,4 +787,37 @@ def texts(language: str) -> dict[str, str]:
     return dict(LANGUAGES.get(language, EN))
 
 
-__all__ = ["EN", "KO", "LANGUAGES", "texts"]
+# Korean particles after a name (owner 2026-12-04, 1.0.0-rc1): the tables keep the two-way form ("이(가)"), and the
+# one that fits the name's last sound is picked when the text is shown — "Codex가", "Claude 앱이", "일반으로". The page
+# does the same in BIO.t (dom.js). After anything else (a quote mark, a bracket) the two-way form stays.
+_PARTICLE = re.compile(r"([0-9A-Za-z가-힣])(이\(가\)|을\(를\)|은\(는\)|과\(와\)|와\(과\)|\(으\)로)")
+_FORMS = {"이(가)": ("이", "가"), "을(를)": ("을", "를"), "은(는)": ("은", "는"), "과(와)": ("과", "와"),
+          "와(과)": ("과", "와"), "(으)로": ("으로", "로")}
+_DIGIT_FINAL = {"0": "other", "1": "rieul", "3": "other", "6": "other", "7": "rieul", "8": "rieul"}
+
+
+def _final(text: str, end: int) -> str:
+    """The last sound before ``end``: "vowel", "rieul" (ㄹ) or "other" (another final consonant)."""
+    ch = text[end - 1]
+    if "가" <= ch <= "힣":
+        jong = (ord(ch) - 0xAC00) % 28
+        return "vowel" if jong == 0 else ("rieul" if jong == 8 else "other")
+    if ch.isdigit():
+        return _DIGIT_FINAL.get(ch, "vowel")
+    word = re.search(r"[A-Za-z]+$", text[:end]).group(0).lower()
+    if word.endswith("ng") or word[-1] in "mn":
+        return "other"
+    return "rieul" if word[-1] == "l" else "vowel"  # an English name read in Korean: "Codex" 코덱스, "Code" 코드
+
+
+def particles(text: str) -> str:
+    def pick(match: re.Match) -> str:
+        consonant, vowel = _FORMS[match.group(2)]
+        final = _final(match.string, match.end(1))
+        if match.group(2) == "(으)로":
+            return match.group(1) + (vowel if final in ("vowel", "rieul") else consonant)
+        return match.group(1) + (vowel if final == "vowel" else consonant)
+    return _PARTICLE.sub(pick, text)
+
+
+__all__ = ["EN", "KO", "LANGUAGES", "particles", "texts"]

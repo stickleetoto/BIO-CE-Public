@@ -137,7 +137,13 @@ BIO.connections = {
 
   async disconnect(card) {
     const ok = await BIO.modal({ title: BIO.t("conn.disconnect.title", { name: card.name }), message: BIO.t("conn.disconnect.message", { name: card.name }), confirmText: BIO.t("conn.disconnect"), danger: true });
-    if (ok) await this.run(card, "common.loading", () => BIO.call("disconnect", card.host), BIO.t("conn.disconnected", { name: card.name }));
+    if (!ok) return;
+    const result = await this.run(card, "common.loading", () => BIO.call("disconnect", card.host), BIO.t("conn.disconnected", { name: card.name }));
+    // D-157: files another program changed meanwhile (BIO CE took out only its own items there).
+    if (result.ok && (result.changed || []).length) {
+      await BIO.modal({ title: BIO.t("conn.disconnect.changed.title"), message: BIO.t("conn.disconnect.changed.message", { name: card.name }),
+        points: result.changed, confirmText: BIO.t("common.ok"), cancel: false });
+    }
   },
 
   async setMode(card, mode) {

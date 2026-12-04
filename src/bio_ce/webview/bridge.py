@@ -141,7 +141,7 @@ class Bridge:
         before = i18n.language()  # a process-wide setting: put back after (found 2026-11-30 by the commit run)
         try:
             i18n.set_language(self._language())
-            return say(text) or text
+            return screen_texts.particles(say(text) or text)  # "Codex가", not "Codex이(가)" (1.0.0-rc1)
         except Exception:  # noqa: BLE001 - the message as it is
             return text
         finally:
@@ -149,7 +149,7 @@ class Bridge:
 
     def _t(self, key: str, **values) -> str:
         text = screen_texts.texts(self._language()).get(key, key)
-        return text.format(**values) if values else text
+        return screen_texts.particles(text.format(**values)) if values else text
 
     def _host_name(self, host: str) -> str:
         names = HOST_NAMES_KO if self._language() == "ko" else HOST_NAMES
@@ -551,7 +551,14 @@ class Bridge:
 
     @_call
     def undo_move(self, move_id: str) -> dict:
-        return {"result": self._service.undo_space_move(self._control, move_id)}
+        result = self._service.undo_space_move(self._control, move_id)
+        if result.get("status") == "undone":
+            return {"result": result}
+        # D-156 (owner 2026-12-04): say why it was refused (the page said only "That didn't work").
+        key = "move.undo.already" if result.get("status") == "already_undone" else {
+            "moved_since": "move.undo.moved_since", "unknown_move": "move.undo.unknown"}.get(result.get("code"),
+                                                                                              "common.failed")
+        return {"ok": False, "result": result, "error": self._t(key)}
 
     @_call
     def flag_wrong(self, space_id: str, memory_id: str) -> dict:
@@ -693,8 +700,10 @@ class Bridge:
 
     @_call
     def disconnect(self, host: str) -> dict:
-        self._manager().disconnect_all(host, approved=True)
-        return {}
+        result = self._manager().disconnect_all(host, approved=True)
+        # D-157 (owner 2026-12-04): the files another program changed meanwhile (only BIO CE's items were taken out
+        # of them, the rest kept) reach the screen.
+        return {"changed": [str(path) for path in (getattr(result, "changed_meanwhile", ()) or ())]}
 
     @_call
     def set_mode(self, host: str, mode: str) -> dict:

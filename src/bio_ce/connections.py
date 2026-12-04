@@ -224,7 +224,7 @@ class MCPConnectionManager:
             return self._desktop_connect()
         host = _validate_host(host)
         if self._find_cli(host) is None:
-            raise MCPConnectionError(f"{host} CLI is not installed.")
+            raise MCPConnectionError(f"{CLI_NAMES.get(host, host)} CLI is not installed.")
         try:
             validate_database(self.database)
         except Exception as exc:
@@ -418,7 +418,7 @@ class MCPConnectionManager:
             return self._desktop_disconnect()
         host = _validate_host(host)
         if self._find_cli(host) is None:
-            raise MCPConnectionError(f"{host} CLI is not installed.")
+            raise MCPConnectionError(f"{CLI_NAMES.get(host, host)} CLI is not installed.")
         existing = self._read_entry(host)
         if existing is None:
             self._revoke_host(host)
@@ -989,7 +989,7 @@ class MCPConnectionManager:
     def _run_cli(self, host: str, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
         executable = self._find_cli(host)
         if executable is None:
-            raise MCPConnectionError(f"{host} CLI is not installed or cannot be launched safely.")
+            raise MCPConnectionError(f"{CLI_NAMES.get(host, host)} CLI is not installed or cannot be launched safely.")
         if executable.suffix.lower() == ".ps1":
             powershell = shutil.which("powershell.exe", path=self.env.get("PATH"))
             if powershell is None:
