@@ -71,10 +71,25 @@ BIO.button = function (label, onClick, cls) {
 };
 
 // Calls a bridge method. A failure shows its message and returns the result (with ok: false).
+// D-158 (owner 2026-12-04): after a navigation the screens block, pywebview empties window.pywebview.api for a moment
+// and fills it again; a call then failed with "... is not a function". Wait for the function, up to five seconds;
+// if it never comes, the call fails as before.
+BIO.API_WAIT_MS = 5000;
+BIO.api = async function (name) {
+  const started = Date.now();
+  for (;;) {
+    const api = window.pywebview && window.pywebview.api;
+    if (api && typeof api[name] === "function") return api;
+    if (Date.now() - started >= BIO.API_WAIT_MS) return api || {};
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+};
+
 BIO.call = async function (name, ...args) {
   let result;
   try {
-    result = await window.pywebview.api[name](...args);
+    const api = await BIO.api(name);
+    result = await api[name](...args);
   } catch (error) {
     result = { ok: false, error: String(error && error.message ? error.message : error) };
   }

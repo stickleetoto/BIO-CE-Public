@@ -43,6 +43,37 @@ def allowed_navigation(uri: str) -> bool:
     return uri == base or uri.startswith(base + "#") or uri == "about:blank"
 
 
+def keep_page_after_blocked_navigation() -> None:
+    """D-158 (owner 2026-12-04): pywebview's WebView2 backend injects its script again after every navigation, also one
+    the guard below cancelled; that replaces window.pywebview, so its API is empty for a moment and a call already on
+    its way never gets its answer. When a navigation was cancelled and the page is still the screen file, keep the
+    page's pywebview; every other navigation goes to pywebview as before. Patched once, before any window is made
+    (pywebview binds the handler when it builds the window); pywebview is pinned (requirements-webview.lock.txt)."""
+    try:
+        from webview.platforms import edgechromium
+    except Exception:  # noqa: BLE001 - another platform or no pywebview: nothing to keep
+        return
+    original = edgechromium.EdgeChrome.on_navigation_completed
+    if getattr(original, "_bio_ce_keeps_page", False):
+        return
+
+    def on_navigation_completed(self, sender, args):
+        try:
+            cancelled = args is not None and not bool(args.IsSuccess)
+            here = str(sender.Source)
+        except Exception:  # noqa: BLE001 - whatever this is, pywebview handles it
+            cancelled, here = False, ""
+        if cancelled and allowed_navigation(here):
+            return
+        return original(self, sender, args)
+
+    on_navigation_completed._bio_ce_keeps_page = True
+    edgechromium.EdgeChrome.on_navigation_completed = on_navigation_completed
+
+
+keep_page_after_blocked_navigation()
+
+
 def _message_box(title: str, text: str, flags: int, hwnd: int | None = None) -> int:
     user32 = ctypes.windll.user32
     user32.MessageBoxW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)

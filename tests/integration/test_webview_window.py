@@ -90,11 +90,16 @@ class WebviewWindowTests(unittest.TestCase):
                 window.evaluate_js("window.location.href = 'https://example.com/'")
                 time.sleep(2)
                 results["url_after"] = window.evaluate_js("window.location.href")
-                # evaluate_js does not wait for a promise: the answer is kept in the page and read after.
+                # evaluate_js does not wait for a promise: the answer is kept in the page and read after. Through
+                # BIO.call, as the screens call (D-158: it waits while pywebview fills its API again after the
+                # navigations above; a direct pywebview.api call there failed 3 of 3 on 2026-12-04).
                 window.evaluate_js(
-                    f"pywebview.api.forget(BIO.memories.spaces.find(s => s.general).id, '{cls.memory_id}')"
+                    f"BIO.call('forget', BIO.memories.spaces.find(s => s.general).id, '{cls.memory_id}')"
                     ".then(r => { window.__forget = r; })")
-                time.sleep(2)
+                for _ in range(100):  # the answer, within 10 s (BIO.call waits at most 5 s for the API)
+                    time.sleep(0.1)
+                    if window.evaluate_js("window.__forget !== undefined"):
+                        break
                 results["forget"] = window.evaluate_js("window.__forget")
                 results["asked"] = dialogs.asked
                 results["ports"] = listening_ports(os.getpid())
