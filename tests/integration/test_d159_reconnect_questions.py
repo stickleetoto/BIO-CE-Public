@@ -309,7 +309,12 @@ class HookWithoutTheGrantTests(unittest.TestCase):
         out = io.StringIO()
         request = host_hooks.HookRequest("session-start", host, self.profile.paths.user_database, connection, token,
                                          None, None)
-        code = host_hooks.run_hook(request, io.StringIO(json.dumps({"session_id": "s1", "cwd": "C:\\"})), out)
+        # What Claude Code sends (permission_mode is one of its marker fields). Without any marker, and without
+        # CLAUDECODE in the environment (CI has none; a run inside a Claude Code session has it), the hook writes its
+        # names-only "no-claude-marker" diagnostic line (owner 2026-11-28) — not the notice's doing (release-
+        # qualification 47483389730 failed on that).
+        payload = {"session_id": "s1", "cwd": "C:\\", "permission_mode": "default"}
+        code = host_hooks.run_hook(request, io.StringIO(json.dumps(payload)), out)
         return code, out.getvalue()
 
     def files_in_data(self) -> dict[str, int]:
