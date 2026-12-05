@@ -26,6 +26,17 @@ HOOK_CONTEXT = (f"BIO CE ({CODE}): the user's BIO CE data folder is not there, s
                 f"was saved. Next step: {NEXT_STEP}")
 
 
+# Owner 2026-12-05 (question 3): the data is there but has no such connection (its grant went with a removed data
+# folder). The hook says so in one line; a connection the data knows (paused, disconnected, a wrong token) and
+# "Pause all AI access" stay quiet (host_hooks.unknown_here).
+UNKNOWN_CONNECTION_CODE = "connection_unknown"
+UNKNOWN_CONNECTION_CONTEXT = (
+    f"BIO CE ({UNKNOWN_CONNECTION_CODE}): the user's BIO CE does not know this AI app's connection (it was removed "
+    "with the data folder or replaced), so no memories were added and nothing was saved. Next step: Ask the user to "
+    "do this: connect this AI app again on BIO CE's Connections screen, then restart this AI app (BIO CE 연결 화면에서 "
+    "이 AI 앱을 다시 연결한 뒤 이 AI 앱을 다시 시작해 주세요).")
+
+
 def present(database: str | Path) -> bool:
     """The data folder and its memories file are both there (what the server needs to start, v0.4.3 E)."""
     path = Path(database)

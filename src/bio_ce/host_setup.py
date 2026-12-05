@@ -27,6 +27,7 @@ folder.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -168,6 +169,20 @@ class Journal:
                 pass
         return restored, changed
 
+    def keep_before_as_backups(self, backups: Path, host: str) -> None:
+        """D-159 (owner 2026-12-05): after a failed Connect again, each file as it was before the button was pressed
+        stays in the backups folder (the journal's copies are dropped next). Never raises: the setup already failed."""
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        for entry in self.entries:
+            if entry["before"] is None:
+                continue
+            try:
+                backups.mkdir(parents=True, exist_ok=True)
+                name = f"{host}-before-connect-again-{Path(entry['path']).name}-{stamp}-{uuid.uuid4().hex[:8]}.backup"
+                shutil.copy2(self.folder / entry["before"], backups / name)
+            except OSError:
+                pass
+
     def drop(self) -> None:
         shutil.rmtree(self.folder, ignore_errors=True)
 
@@ -267,6 +282,8 @@ def connect_all(manager, host: str, *, approved: bool = False) -> SetupResult:
                     manager.control.set_connection_settings(status.connection_id, save_mode=earlier[1])
             except Exception:  # noqa: BLE001 - reported as the failure below
                 pass
+        if status.stale:  # Connect again: the old entry, hooks and skill were taken out; their files stay backed up
+            journal.keep_before_as_backups(manager.local_data_root / "connections" / "backups", host)
         journal.drop()
         return SetupResult(host, False, tuple(steps), current, str(exc),
                            tuple(str(path) for path in changed), new)

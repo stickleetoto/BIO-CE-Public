@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.0.0 — Release Notes (release candidate 1.0.0-rc2, not released)
+# BIO CE v1.0.0 — Release Notes (release candidate 1.0.0-rc3, not released)
 
-**Status: release candidate 1.0.0-rc2, not released.** v1.0.0 is what was being prepared as v0.5.0: there is no final
+**Status: release candidate 1.0.0-rc3, not released.** v1.0.0 is what was being prepared as v0.5.0: there is no final
 v0.5.0 (owner 2026-12-04). The last published version is the pre-release v0.5.0-rc3; these notes cover everything
 since v0.4.4-rc4 (v0.4.5 was never released), and "Since v0.5.0-rc3" lists what changed after that pre-release. The candidate installer is the one the release-qualification workflow builds and tests;
 its run and SHA-256 go in the "Verified" table.
@@ -26,6 +26,11 @@ its run and SHA-256 go in the "Verified" table.
 - **An AI app whose connection was lost with the data folder can be connected again.** Its old BIO CE entry was shown
   as "Another bio-ce entry exists" with no button, and only editing the AI app's settings by hand fixed it. Now the
   Connections page shows it as disconnected, and **Connect again** replaces the entry after a backup.
+- **Until it is connected again, the session hooks tell the AI tool why** (1.0.0-rc3): one line, code
+  `connection_unknown`, with the next step. A connection you paused or disconnected, and "Pause all AI access", still
+  say nothing.
+- **A failed Connect again keeps backups of the AI tool's settings as they were** (1.0.0-rc3), in
+  `connections\backups`; the tool ends up "Not connected" with no BIO CE entry, and Connect works again.
 - No new features, and the data files are the same as in v0.5.0-rc3: going back to it keeps working.
 
 ## Before you install
@@ -46,6 +51,9 @@ its run and SHA-256 go in the "Verified" table.
   candidates). It writes all of it to a file first; see [Upgrading from v0.4](#upgrading-from-v04).
 - **The screens need the Microsoft Edge WebView2 Runtime**, which is part of Windows 11. Without it BIO CE says so and
   closes.
+- **Installing on a new PC:** follow the [new-PC install check](docs/new-pc-install-check.ko.md) (Korean, nine
+  steps). Connecting the Claude app from the Microsoft Store on a newly set-up PC is **not verified** (D-163, see
+  [known limitations](docs/known-limitations.md)); if its memories don't show in BIO CE, please open an issue.
 
 ## The model changed: memories only
 

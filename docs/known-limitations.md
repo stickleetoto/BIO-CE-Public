@@ -22,7 +22,7 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
-## v1.0 (release candidate 1.0.0-rc2; the v0.5 changes)
+## v1.0 (release candidate 1.0.0-rc3; the v0.5 changes)
 
 - **AI apps from the Microsoft Store keep their own copy of some folders (D-159).** The Claude app and the Codex app
   are packaged (MSIX). Windows gives the programs they start — including BIO CE's MCP server and hooks — a private
@@ -36,7 +36,21 @@
     Open the BIO CE app once after installing, before connecting an AI tool.
   - **If the data folder was removed while AI apps stayed connected**, their connections are gone with it: open the
     BIO CE app and accept the first-run notice; the Connections page shows those apps as disconnected, and
-    **Connect again** replaces their old BIO CE entry (after a backup). Then restart each AI app.
+    **Connect again** replaces their old BIO CE entry (after a backup). Then restart each AI app. Until then the
+    session hooks tell the AI tool in one line that its connection is unknown (code `connection_unknown`); a
+    connection you paused or disconnected, and "Pause all AI access", still say nothing.
+  - If connecting or **Connect again** fails, the AI tool ends up "Not connected" with no BIO CE entry: BIO CE takes
+    its own entry, hooks, tool approvals and skill out, and keeps the rest of that tool's settings. The files as they
+    were before you pressed the button are kept in `%LOCALAPPDATA%\BIO-CE\connections\backups`. BIO CE may write a
+    settings file back with different indentation or line endings. Press **Connect** to try again.
+  - **An entry left behind by an uninstall, after installing BIO CE in a different folder (D-162).** Uninstalling
+    takes BIO CE's entry out of every AI tool first; if it could not (you chose to uninstall anyway) and you then
+    install BIO CE into another folder, the AI tool's `bio-ce` entry still starts the removed program, and the
+    Connections page shows "Another bio-ce entry exists" without a button. Remove that entry by hand, then press
+    **Connect**: Claude Code `claude mcp remove --scope user bio-ce`; Codex `codex mcp remove bio-ce`; the Claude app:
+    quit it fully, open `%LOCALAPPDATA%\Claude-Data\…\claude_desktop_config.json` in a text editor, delete the
+    `"bio-ce": { … }` block inside `"mcpServers"`, save, and start the Claude app again. (Installing into the same
+    folder as before shows it as disconnected, and **Connect again** fixes it.)
   - **Run BIO CE's Setup and the BIO CE app yourself, from File Explorer or the Start menu — not by asking an AI app
     to run them.** A program an AI app starts runs inside that app's package, so Setup or the app could be installed
     into, or keep its data in, that app's private copy. BIO CE does not yet detect that it was started this way.
@@ -47,7 +61,19 @@
     the package keeps shared, and Codex reads `%USERPROFILE%\.codex` (outside AppData). Checked on the developer's
     PC with both apps already set up; a PC where the Claude app was never opened was not checked (BIO CE asks you to
     open the Claude app once before connecting it).
-- **1.0.0-rc2 is a pre-release for testing.** Development builds (0.5.0.devN) were built for the owner's own use and
+- **Connecting the Claude app (Microsoft Store) on a newly set-up PC is NOT VERIFIED (D-163).** It was not tried on a
+  PC or Windows account where the Claude app and BIO CE were installed for the first time. If the Connections card
+  says the Claude app is connected but BIO CE's tools do not show in the Claude app after restarting it, or a memory
+  the Claude app saved does not show in BIO CE, check where the files are (PowerShell, in a normal window opened from
+  the Start menu — not from inside an AI app):
+  1. `Get-ChildItem "$env:LOCALAPPDATA\Claude-Data" -Recurse -Filter claude_desktop_config.json | Select FullName` and
+     `Test-Path "$env:LOCALAPPDATA\BIO-CE\data\memories.sqlite3"` — both should be found.
+  2. `Get-ChildItem "$env:LOCALAPPDATA\Packages\Claude_*\LocalCache\Local" -Directory -ErrorAction SilentlyContinue |
+     Select Name` — `BIO-CE` and `Claude-Data` should **not** be listed (if they are, they are the app's private
+     copies).
+
+  If you see this, please open an issue on GitHub with what those commands showed (no file contents are needed).
+- **1.0.0-rc3 is a pre-release for testing.** Development builds (0.5.0.devN) were built for the owner's own use and
   are not published; the published candidate installer is the one built and tested by the release-qualification
   workflow.
 - The installer and the programs it installs are **not code-signed**, and memories are **not encrypted** (plain SQLite

@@ -43,6 +43,41 @@ CODEX_CONFIG = 'model = "example"\r\n\r\n[mcp_servers.other]\r\ncommand = "other
 DESKTOP_CONFIG = {"globalShortcut": "Ctrl+Space", "mcpServers": {"other": {"command": "other.exe", "args": []}}}
 
 
+_BIO_CE_TABLE = re.compile(r"^\[mcp_servers\.bio-ce(\]|\.)")
+
+
+def _codex_remove(text: str) -> str:
+    """What the real ``codex mcp remove bio-ce`` (0.166) leaves, observed 2026-12-05 in an isolated CODEX_HOME:
+    every ``[mcp_servers.bio-ce…]`` table goes, with the comment and blank lines
+    just before each of its headers (a value such as ``omit_tools_from = ["code_mode"]`` inside does not end it); the
+    rest is kept as it was. (Until 2026-12-05 a regular expression here stopped at the first ``[`` inside the table.)"""
+    out: list[str] = []
+    pending: list[str] = []  # comment and blank lines whose table is not known yet
+    skipping = False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            if _BIO_CE_TABLE.match(stripped):
+                pending, skipping = [], True
+                continue
+            out.extend(pending)
+            pending, skipping = [], False
+            out.append(line)
+        elif skipping:
+            continue
+        elif not stripped or stripped.startswith("#"):
+            pending.append(line)
+        else:
+            out.extend(pending)
+            pending = []
+            out.append(line)
+    if not skipping:
+        out.extend(pending)
+    result = "".join(out)
+    body = result.rstrip("\r\n")
+    return body + ("\r\n" if "\r\n" in result else "\n") if body else ""
+
+
 class FakeHosts(MCPConnectionManager):
     """Claude Code's and Codex's ``mcp add / remove / get`` and ``--version``, editing the sandbox files."""
 
@@ -81,9 +116,7 @@ class FakeHosts(MCPConnectionManager):
             if self.fail_cli == "remove":
                 return subprocess.CompletedProcess(args, 1, "", "refused")
             if host == "codex":
-                text = path.read_text(encoding="utf-8")
-                text = re.sub(r"\n*(#[^\n]*\n)?\[mcp_servers\.bio-ce[^\]]*\][^\[]*", "\n", text).rstrip() + "\n"
-                path.write_text(text, encoding="utf-8")
+                path.write_text(_codex_remove(path.read_text(encoding="utf-8")), encoding="utf-8")
             else:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 data["mcpServers"].pop("bio-ce", None)

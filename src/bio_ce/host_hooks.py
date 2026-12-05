@@ -17,8 +17,10 @@ anywhere. A hook that adds context keeps only counts: one line in
 and how many memories it added (``bio_ce.recalls``, design R2 §10.3).
 Hooks never write memories: saving is done by the host's model
 calling ``bio_memory_create``/``bio_memory_update`` under the server-side
-policy. A hook that cannot authenticate, or whose connection is paused or
-revoked, prints nothing, and errors never block the user's prompt.
+policy. A hook whose connection is paused or revoked prints nothing, and errors
+never block the user's prompt. A hook whose connection this data does not have
+at all tells the AI so in one line (owner 2026-12-05; not while every connection
+is paused); any other credential failure prints nothing.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
     DEFAULT_PROJECT,
     MODE_AUTO_MEMORY,
+    MODE_PAUSED,
     AccessDenied,
     ControlStore,
     control_database_for,
@@ -185,7 +188,8 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
             "hookSpecificOutput": {"hookEventName": HOOK_EVENTS[request.event], "additionalContext": context}
         }, ensure_ascii=False))
         stdout.flush()
-        _note_recall(request, payload, context)  # after the output: what the host gets never depends on it
+        if context not in (no_data.HOOK_CONTEXT, no_data.UNKNOWN_CONNECTION_CONTEXT):  # a notice writes nothing
+            _note_recall(request, payload, context)  # after the output: what the host gets never depends on it
     return 0
 
 
@@ -389,6 +393,20 @@ def _write_timing(path: Path, key: str, milliseconds: float) -> None:
     _write_runtime_json(path, data)
 
 
+def unknown_here(control: ControlStore, connection_id: str) -> bool:
+    """Owner 2026-12-05 (question 3): after this data refused the connection's credentials, whether the AI is told
+    so: only when this data has no such connection at all (its grant went with a removed data folder), and not while
+    every connection is paused ("Pause all AI access"). A connection this data knows stays quiet: disconnected
+    (revoked) by the user, a wrong token, or a grant released BIO CE must never use (a Core-bound one)."""
+    try:
+        control.grant(connection_id)
+        return False  # known here: the user's or the data's own reason, said nowhere
+    except AccessDenied:
+        pass
+    grants = control.grants()
+    return not (grants and all(grant.mode == MODE_PAUSED for grant in grants))
+
+
 def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
     control_path = control_database_for(request.database)
     if not control_path.is_file() or not request.database.is_file():
@@ -398,7 +416,7 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
         try:
             grant = control.authenticate(request.connection_id, request.token)
         except AccessDenied:
-            return ""
+            return no_data.UNKNOWN_CONNECTION_CONTEXT if unknown_here(control, request.connection_id) else ""
         if not grant.can_read:
             return ""
         if (request.project is not None and request.project != grant.project) or (
