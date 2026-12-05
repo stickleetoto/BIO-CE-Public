@@ -1,10 +1,10 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.0.0 — Release Notes (release candidate 1.0.0-rc3, not released)
+# BIO CE v1.0.0 — Release Notes
 
-**Status: release candidate 1.0.0-rc3, not released.** v1.0.0 is what was being prepared as v0.5.0: there is no final
-v0.5.0 (owner 2026-12-04). The last published version is the pre-release v0.5.0-rc3; these notes cover everything
-since v0.4.4-rc4 (v0.4.5 was never released), and "Since v0.5.0-rc3" lists what changed after that pre-release. The candidate installer is the one the release-qualification workflow builds and tests;
-its run and SHA-256 go in the "Verified" table.
+v1.0.0 is what was being prepared as v0.5.0: there is no final v0.5.0. The version before it was the pre-release
+v0.5.0-rc3; these notes cover everything since v0.4.4-rc4 (v0.4.5 was never released), and "Since v0.5.0-rc3" lists
+what changed after that pre-release. The installer is the one the release-qualification workflow built and tested;
+its run and SHA-256 are in the GitHub release.
 
 ## Since v0.5.0-rc3
 
@@ -16,7 +16,7 @@ its run and SHA-256 go in the "Verified" table.
   message names the tool ("Codex CLI").
 - **A button pressed right after the screens blocked a page from opening no longer fails** with an error notice: the
   blocked page made the window load its app functions again, and a call made in that moment got no answer.
-- **An AI app's BIO CE connection never makes the data folder again** (1.0.0-rc2). If `%LOCALAPPDATA%\BIO-CE` was
+- **An AI app's BIO CE connection never makes the data folder again**. If `%LOCALAPPDATA%\BIO-CE` was
   removed while an AI app kept BIO CE running (for example by uninstalling with the data), the next memory call made an
   empty data folder again. An AI app packaged for the Microsoft Store (the Claude app, the Codex app) keeps such a
   folder in its own private storage, so its memories would have split from everyone else's. Now the connection
@@ -26,17 +26,16 @@ its run and SHA-256 go in the "Verified" table.
 - **An AI app whose connection was lost with the data folder can be connected again.** Its old BIO CE entry was shown
   as "Another bio-ce entry exists" with no button, and only editing the AI app's settings by hand fixed it. Now the
   Connections page shows it as disconnected, and **Connect again** replaces the entry after a backup.
-- **Until it is connected again, the session hooks tell the AI tool why** (1.0.0-rc3): one line, code
+- **Until it is connected again, the session hooks tell the AI tool why**: one line, code
   `connection_unknown`, with the next step. A connection you paused or disconnected, and "Pause all AI access", still
   say nothing.
-- **A failed Connect again keeps backups of the AI tool's settings as they were** (1.0.0-rc3), in
+- **A failed Connect again keeps backups of the AI tool's settings as they were**, in
   `connections\backups`; the tool ends up "Not connected" with no BIO CE entry, and Connect works again.
 - No new features, and the data files are the same as in v0.5.0-rc3: going back to it keeps working.
 
 ## Before you install
 
-- **This is a pre-release for testing, not a finished product.** Keep a backup (Settings → Backup) and expect
-  changes.
+- **Keep a backup** (Settings → Backup) before you upgrade.
 - **The installer and the programs are not code-signed.** Windows SmartScreen may warn. Check the SHA-256 against
   `SHA256SUMS.txt`; BIO CE never asks you to turn any Windows protection off.
 - **Your memories are not encrypted.** They are plain SQLite files in your Windows user folder
@@ -152,18 +151,19 @@ its run and SHA-256 go in the "Verified" table.
 
 ## Verified
 
-To be filled in for the candidate. So far, on development builds:
+Checked for 1.0.0 (the release build's own run numbers and SHA-256 are in the GitHub release):
 
 | What | How | Result |
 |---|---|---|
 | Unit, integration and data-safety tests | the owner's PC, sandboxed, SQLite 3.54.1 and 3.49.1 | PASS (numbers in the candidate report) |
 | Migration and main screens on a copy of real v0.4 data | a fresh test copy of the owner's data copy, 0.5.0-dev4 code | PASS (44 memories kept, every one opens; move and undo; the real window) |
 | Installed programs start and show the screens | 0.5.0-dev4 build, sandboxed user folders | PASS |
-| Installer upgrade, rollback to v0.4.4-rc4 and forward, migration then rollback, uninstall, reinstall | release qualification on a GitHub-hosted runner | NOT RUN yet for v0.5 (a dry run without installers passed its data and migration steps) |
+| Clean install, upgrade from v0.4.4-rc4, rollback and forward, migration then rollback, uninstall, reinstall | release qualification on a GitHub-hosted runner, the release build | see the GitHub release |
 
 ## Not verified
 
 - A clean Windows PC without Python and Git.
+- Connecting the Claude app from the Microsoft Store on a newly set-up PC (D-163).
 - Use of the new screens over weeks: the owner used development builds 0.5.0-dev4 to dev7 from 2026-11-30 on.
 - 125% and 150% display scaling with the WebView2 screens.
 - Real AI models working with the v0.5 rules (spaces, refusals, moves) beyond the tests' synthetic calls.

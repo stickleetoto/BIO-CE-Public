@@ -17,6 +17,9 @@ started directly without the sandboxed runner:
    touched. In the main thread it ends the run with ``pytest.exit``; in another thread (the app's background tasks)
    it ends the process, because an exception there would only end that thread.
 3. ``verify()`` (also run by a session fixture) stops the run if BIO CE's data folder would resolve to a real one.
+4. The variables an AI app sets for the programs it starts, and that BIO CE reads to tell which app runs its hooks
+   (``AI_APP_MARKERS``), are taken out (owner 2026-12-05): a run inside a Claude Code session had ``CLAUDECODE=1``
+   and passed a test that failed in CI. A test that needs one sets it itself.
 
 ``BIO_CE_TEST_PROTECT`` adds more locations (separated by ``;``).
 """
@@ -34,6 +37,9 @@ import tempfile
 import threading
 
 REDIRECTED = ("LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME", "TEMP", "TMP", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
+# Kept equal to what the product reads: "CLAUDECODE" (host_hooks.run_hook) and host_hooks.FOREIGN_HOOK_MARKERS
+# (tests/unit/test_sandbox_markers.py checks it; this module can't import bio_ce: it runs before it is imported).
+AI_APP_MARKERS = ("CLAUDECODE", "GROK_HOOK_EVENT", "DEVIN_PROJECT_DIR")
 SANDBOX_PREFIX = "bt-"  # "BIO CE test"; kept short (see install)
 ORIGINAL_ENV: dict[str, str | None] = {}
 REAL: dict[str, Path] = {}
@@ -187,7 +193,9 @@ def install() -> Path:
     global ROOT, _protected
     if ROOT is not None:
         return ROOT
-    ORIGINAL_ENV.update({key: os.environ.get(key) for key in REDIRECTED + ("HOMEDRIVE", "HOMEPATH")})
+    ORIGINAL_ENV.update({key: os.environ.get(key) for key in REDIRECTED + ("HOMEDRIVE", "HOMEPATH") + AI_APP_MARKERS})
+    for key in AI_APP_MARKERS:
+        os.environ.pop(key, None)
     REAL.update(real_locations())
     # Short names: Windows paths stop at 260 characters, and the deepest test paths (a host's settings under
     # Claude-Data, SQLite files) sit inside this folder, which may itself sit inside the runner's sandbox.

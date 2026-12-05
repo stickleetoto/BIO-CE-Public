@@ -22,7 +22,7 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
-## v1.0 (release candidate 1.0.0-rc3; the v0.5 changes)
+## v1.0 (1.0.0; the v0.5 changes)
 
 - **AI apps from the Microsoft Store keep their own copy of some folders (D-159).** The Claude app and the Codex app
   are packaged (MSIX). Windows gives the programs they start — including BIO CE's MCP server and hooks — a private
@@ -54,7 +54,7 @@
   - **Run BIO CE's Setup and the BIO CE app yourself, from File Explorer or the Start menu — not by asking an AI app
     to run them.** A program an AI app starts runs inside that app's package, so Setup or the app could be installed
     into, or keep its data in, that app's private copy. BIO CE does not yet detect that it was started this way.
-  - Before 1.0.0-rc2, a connection still running when the data folder was removed (uninstall with the data, or by
+  - In v0.5.0-rc3 and earlier, a connection still running when the data folder was removed (uninstall with the data, or by
     hand) made the folder again on its next call; under a packaged AI app that copy stayed in the app's storage.
   - Start BIO CE itself from the Start menu, not from a terminal or tool inside a packaged app (see above).
   - Settings of the AI tools: the Claude app reads `%LOCALAPPDATA%\Claude-Data\…\claude_desktop_config.json`, which
@@ -73,9 +73,8 @@
      copies).
 
   If you see this, please open an issue on GitHub with what those commands showed (no file contents are needed).
-- **1.0.0-rc3 is a pre-release for testing.** Development builds (0.5.0.devN) were built for the owner's own use and
-  are not published; the published candidate installer is the one built and tested by the release-qualification
-  workflow.
+- Development builds (0.5.0.devN) and the release candidates of 1.0.0 were not published; the published installer is
+  the one built and tested by the release-qualification workflow.
 - The installer and the programs it installs are **not code-signed**, and memories are **not encrypted** (plain SQLite
   files in `%LOCALAPPDATA%\BIO-CE`, readable by any program running as your Windows user).
 - **v0.5 removed** conversation capture, sorting suggestions, the review queue, the inbox and the saving modes. The
