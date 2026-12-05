@@ -32,9 +32,11 @@ from typing import Any, Callable
 
 from bio_ce import brand, display_version
 from bio_ce.auto_memory import MAX_WRITES_PER_HOUR
-from bio_ce.authorship import author_of
+from bio_ce.authorship import shown_author
+from bio_ce.core.models import SnapshotChangedError
 from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.webview import texts as screen_texts
+from bio_ce.webview.rules import READ_METHODS
 
 ALL_SPACES = "all"
 DELETED = "deleted"
@@ -76,11 +78,22 @@ def _say(exc: BaseException) -> str:
 
 
 def _call(method):
+    # D-160 (owner 2026-12-05): a read that meets another program's write in the middle is read once more; a write is
+    # never run again. Either way the page then says to try again, not the storage's own words.
+    reads = method.__name__ in READ_METHODS
+
     @functools.wraps(method)
     def run(self, *args):
         with self._lock:
             try:
-                result = method(self, *args)
+                try:
+                    result = method(self, *args)
+                except SnapshotChangedError:
+                    if not reads:
+                        raise
+                    result = method(self, *args)
+            except SnapshotChangedError:
+                return {"ok": False, "error": self._t("error.retry")}
             except Exception as exc:  # noqa: BLE001 - every failure is reported to the page, never raised into it
                 return {"ok": False, "error": self._translated(exc)}
         if isinstance(result, dict) and "ok" not in result:
@@ -192,11 +205,15 @@ class Bridge:
         self._service.use_space(space.curated)
 
     def _author(self, revision) -> dict[str, Any]:
-        author = author_of(revision) or {}
+        # v1.1 N12 (owner 2026-12-05): the author the AI tools see (E-9), an AI worked out for an old revision marked
+        # as estimated; what is stored is unchanged.
+        author = shown_author(revision) or {}
         kind = author.get("kind") or "unknown"
         key = author.get("host") if kind == "ai" and author.get("host") in ("codex", "claude", "claude_desktop",
                                                                              "chatgpt") else kind
         name = self._t(f"author.{key}") if f"author.{key}" in screen_texts.KO else self._t("author.unknown")
+        if author.get("derived"):
+            name = self._t("author.estimated", name=name)
         return {"kind": kind, "name": name, "connection_id": author.get("connection_id"), "host": author.get("host")}
 
     def _flagged(self) -> set[str]:
