@@ -106,6 +106,7 @@ class SearchHit:
     recorded_at: str
     valid_from: str | None
     valid_until: str | None
+    truncated: bool = False  # v1.1 (owner 2026-12-05): the preview is the start of a longer text
 
 
 _PROJECT_ID = re.compile(r"mem_[A-Za-z0-9_-]{8,96}\Z")

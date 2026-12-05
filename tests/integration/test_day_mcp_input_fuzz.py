@@ -86,9 +86,9 @@ class MCPInputFuzzTests(unittest.TestCase):
             ("bio_memory_search", {"query": "tea", "limit": 10 ** 30}, (SCHEMA,)),
             ("bio_memory_search", {"query": "tea", "limit": "ten"}, (SCHEMA,)),
             ("bio_memory_search", {"query": "tea", "limit": 2.5}, (SCHEMA,)),
-            # Rule change, v0.5 V4 (§9.4): include_inbox is gone, so it is an argument the tool does not have
-            # (ignored, like any other).
-            ("bio_memory_search", {"query": "tea", "include_inbox": "maybe"}, ("ok:",)),
+            # Rule change, v0.5 V4 (§9.4): include_inbox is gone, so it is an argument the tool does not have.
+            # Rule change, v1.1 E-12 (owner 2026-12-05): such an argument is refused and named (it was ignored).
+            ("bio_memory_search", {"query": "tea", "include_inbox": "maybe"}, (INVALID,)),
             ("bio_memory_search", {"query": "x" * 8193}, (INVALID,)),
             ("bio_memory_search", {"query": "tea", "project": "someone-else"}, (INVALID, "denied")),
             ("bio_memory_search", {"query": "tea", "space": 7}, (SCHEMA,)),
@@ -222,9 +222,10 @@ class MCPInputFuzzTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(self.data(), before)
 
-    def test_an_argument_the_tool_does_not_have_is_ignored(self):
-        # The SDK drops arguments a tool doesn't declare: a valid create with one extra argument is stored once,
-        # like the same create without it (positive control for the "nothing changed" checks above).
+    def test_an_argument_the_tool_does_not_have_is_refused(self):
+        # Rule change, v1.1 E-12 (owner 2026-12-05): the SDK drops arguments a tool doesn't declare, so a misspelled
+        # argument (``spcae``) used to run as if it were not given. Now the call is refused, names the argument and
+        # stores nothing; the same create without it is stored (positive control).
         args = ["-m", "bio_ce", "mcp-stdio", "--db", str(self.database), "--project", SCOPE.project,
                 "--namespace", SCOPE.namespace, "--connection", self.grant.connection_id]
         params = StdioServerParameters(command=sys.executable, args=args,
@@ -238,10 +239,13 @@ class MCPInputFuzzTests(unittest.TestCase):
                 second = await client.call_tool("bio_memory_create", _create())
                 return first, second
 
+        before = self.data()
         first, second = asyncio.run(asyncio.wait_for(scenario(), timeout=60))
-        self.assertEqual(first.structured_content["status"], "created", first)
-        self.assertEqual(second.structured_content["status"], "already_exists", second)  # V4b rule change (§10)
-        self.assertEqual(len(self.data()["memories"]), 2)
+        self.assertTrue(first.is_error, first)
+        self.assertEqual(self.kind(first)[0], INVALID, first)
+        self.assertIn("'unexpected'", self.kind(first)[1])
+        self.assertEqual(second.structured_content["status"], "created", second)
+        self.assertEqual(len(self.data()["memories"]), len(before["memories"]) + 1)
 
 
 if __name__ == "__main__":

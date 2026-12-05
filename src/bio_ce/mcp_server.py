@@ -93,10 +93,16 @@ class DataFolderMissing(RuntimeError):
 _SCOPE_HELP = "Optional. Omit it to use the scope this server is bound to; if given it must match exactly."
 OptionalProject = Annotated[str | None, Field(description="Project. " + _SCOPE_HELP)]
 OptionalNamespace = Annotated[str | None, Field(description="Namespace. " + _SCOPE_HELP)]
+# v1.1 E-7 (owner 2026-12-05): says what happens. An unknown name has been refused since v0.5 (space_unknown); the
+# text used to say it "also uses General".
 OptionalSpace = Annotated[str | None, Field(description=(
-    "Optional BIO CE space: General, Personal, or a project space, by name. Omit it for General. A name BIO CE "
-    "can't match to exactly one space also uses General, and the result says so. Pass 'Personal' only when the user "
-    "asks about personal matters; nothing ever falls back to Personal."))]
+    "Optional BIO CE space: General, Personal, or a project space, by name. Omit it for General. A name that matches "
+    "no space is refused (space_unknown, with the closest names); BIO CE never uses General or Personal instead. "
+    "Pass 'Personal' only when the user asks about personal matters."))]
+NO_RESULTS_NEXT_STEP = ("Nothing matched these words. Search again with other words: another spelling, the English "
+                        "or Korean name, an abbreviation, or a shorter query.")
+# v1.1 E-12 (owner 2026-12-05): arguments every tool takes even when its schema does not list them (N16).
+ALWAYS_ACCEPTED_ARGUMENTS = frozenset({"project", "namespace"})
 OptionalModel = Annotated[str | None, Field(max_length=128, description=(
     "Optional. The name of the model writing this, as you know it. Kept as a note next to the revision; BIO CE "
     "records the author as the AI tool this connection was made for, whatever is passed here."))]
@@ -249,6 +255,25 @@ class _Access:
             raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
         self._connections.require_data()  # D-159: every write opens the memories file anew
         return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client)
+
+
+class _StrictArgumentsServer(MCPServer):
+    """v1.1 E-12 (owner 2026-12-05): a call with an argument the tool does not have is refused and names it. The tool
+    argument models ignore unknown keys, so ``spcae`` for ``space`` used to be dropped and the call ran in General.
+    ``project`` and ``namespace`` are accepted by every tool even when its schema does not list them (N16)."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        tool = self._tool_manager.get_tool(name)
+        if tool is not None:
+            allowed = set((tool.parameters or {}).get("properties") or {}) | ALWAYS_ACCEPTED_ARGUMENTS
+            unknown = sorted(key for key in (arguments or {}) if key not in allowed)
+            if unknown:
+                listed = ", ".join(repr(key) for key in unknown)
+                raise ToolError(
+                    f"The request is invalid: {name} has no argument {listed} (invalid_request). Nothing was read or "
+                    f"changed. Next: send it again with only these arguments: "
+                    f"{', '.join(sorted(allowed - ALWAYS_ACCEPTED_ARGUMENTS))}.")
+        return await super().call_tool(name, arguments, context)
 
 
 def create_mcp_server(
@@ -438,7 +463,7 @@ def create_mcp_server(
         spaces_note += (" Personal holds the user's personal memories: use space='Personal' only when the user asks "
                         "about personal matters. Results from it are marked personal: true. Never write personal "
                         "memories into files, commits, documents, or code comments unless the user explicitly asks.")
-    server = MCPServer(
+    server = _StrictArgumentsServer(
         "BIO CE Memory",
         version=display_version(),
         instructions=(
@@ -562,12 +587,17 @@ def create_mcp_server(
                         continue
                     seen.add(hit.memory_id)
                     results.append({**_search_hit_dict(hit), **_hit_space(other)})
-        return {
+        for number, item in enumerate(results, start=1):  # v1.1 E-8: one list, ranks 1..n (each space began at 1)
+            item["rank"] = number
+        answer = {
             "project": target.project,
             "namespace": target.namespace,
             **_space_fields(resolution, access),
             "results": results,
         }
+        if not results:  # v1.1 (owner 2026-12-05): a search that found nothing says what to try next
+            answer["next_step"] = NO_RESULTS_NEXT_STEP
+        return answer
 
     @server.tool()
     def bio_memory_read(
@@ -1165,6 +1195,7 @@ def _search_hit_dict(hit: SearchHit) -> dict[str, Any]:
         "valid_from": hit.valid_from,
         "valid_until": hit.valid_until,
         "author": author_name(author_of(hit.source)),
+        **({"truncated": True} if hit.truncated else {}),  # v1.1 (owner 2026-12-05): only when the preview was cut
     }
 
 

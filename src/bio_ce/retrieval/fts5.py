@@ -236,6 +236,7 @@ def _hits(rows, raw_scores: list[float], *, limit: int, valid_at: str) -> tuple[
             recorded_at=str(row["recorded_at"]),
             valid_from=None if row["valid_from"] is None else str(row["valid_from"]),
             valid_until=None if row["valid_until"] is None else str(row["valid_until"]),
+            truncated=len(content) > 240,
         ))
     return tuple(hits)
 
