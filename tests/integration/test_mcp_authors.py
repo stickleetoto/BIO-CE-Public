@@ -151,7 +151,8 @@ class McpAuthorTests(unittest.TestCase):
         # Rule change, v1.1 D (N8): no source, revision_id, score, valid_from/until or recorded_at (read has them).
         self.assertEqual(set(hit), (EARLIER_SEARCH_FIELDS - {"stage", "source", "revision_id", "score", "recorded_at",
                                                          "valid_from", "valid_until"})
-                         | {"author", "space", "first_saved", "last_changed", "days_ago"})
+                         | {"author", "space", "first_saved", "last_changed", "days_ago",
+                            "category"})  # rule change, N17 (b) (owner 2026-12-05): a trusted category
         self.assertEqual(hit["author"], "codex")
         self.assertNotIn("gpt-5.5-codex", json.dumps(found))
         self.assertNotIn("codex-mcp-client", json.dumps(found))

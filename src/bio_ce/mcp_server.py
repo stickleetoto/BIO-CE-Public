@@ -45,7 +45,7 @@ from pydantic import Field
 from bio_ce import dates, display_version, no_data
 from bio_ce.authorship import author_name, shown_author
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
-from bio_ce.auto_memory import AutoMemoryWriter, refusal
+from bio_ce.auto_memory import AutoMemoryWriter, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration, running as running_servers
 from bio_ce.control_store import AccessDenied, ControlStore, ControlStoreError, control_database_for
@@ -486,6 +486,9 @@ def create_mcp_server(
             revisions = found.get(item["memory_id"])
             if revisions:
                 item.update(dates.fields(list(revisions), moment))
+                category = trusted_category(revisions[-1])  # N17 (b): only when it can be trusted
+                if category:
+                    item["category"] = category
 
     def wrong_space(found: Any, current: Any) -> ToolError:
         return ToolError(f"This memory is in the space {found.display_name!r}, not {current.display_name!r}. Nothing "
@@ -826,14 +829,19 @@ def create_mcp_server(
         if after is not None:
             rows = [row for row in rows if (row[0], row[1]) < after]
         page, more = rows[:limit], len(rows) > limit
-        titles = {memory_id: revisions[-1].title
-                  for memory_id, revisions in store.revisions_of([row[1] for row in page]).items()}
+        current = {memory_id: revisions[-1]
+                   for memory_id, revisions in store.revisions_of([row[1] for row in page]).items()}
         items = []
         for _, memory_id, saved, changed, where_space in page:
             changed_day = dates.day_of(changed)
-            items.append({"memory_id": memory_id, "title": titles.get(memory_id, ""),
-                          "space": where_space.display_name, "first_saved": dates.day_of(saved).isoformat(),
-                          "last_changed": changed_day.isoformat(), "days_ago": dates.days_ago(changed_day, moment)})
+            revision = current.get(memory_id)
+            item = {"memory_id": memory_id, "title": revision.title if revision else "",
+                    "space": where_space.display_name, "first_saved": dates.day_of(saved).isoformat(),
+                    "last_changed": changed_day.isoformat(), "days_ago": dates.days_ago(changed_day, moment)}
+            category = trusted_category(revision) if revision else ""
+            if category:  # N17 (b)
+                item["category"] = category
+            items.append(item)
         answer = {**(_space_fields(resolution, access) if resolution is not None else {}),
                   "today": dates.today(moment), "total": total, "items": items}
         if more:

@@ -76,7 +76,7 @@ class SearchShapeTests(_Data):
         _result, answer, _text = self.call(self.spaces_server(), "bio_memory_search", query="coffee")
         self.assertEqual(len(answer["results"]), 2)
         for item in answer["results"]:
-            self.assertEqual(set(item) - {"truncated"}, RESULT_FIELDS, item)
+            self.assertEqual(set(item) - {"truncated", "category"}, RESULT_FIELDS, item)  # N17: category when trusted
             self.assertEqual(item["space"], "General", "the space's name only")
             self.assertEqual(item["author"], "claude_desktop")
         cut = next(item for item in answer["results"] if item["memory_id"] == self.long.memory_id)
@@ -91,7 +91,7 @@ class SearchShapeTests(_Data):
         _result, answer, _text = self.call(server, "bio_memory_search", query="coffee")
         self.assertEqual((answer["project"], answer["namespace"]), (GENERAL.project, GENERAL.namespace))
         for item in answer["results"]:
-            self.assertEqual(set(item) - {"truncated"}, RESULT_FIELDS - {"space"}, item)
+            self.assertEqual(set(item) - {"truncated", "category"}, RESULT_FIELDS - {"space"}, item)
 
     def test_read_and_history_keep_the_details_but_not_client_matches(self):
         server = self.spaces_server()

@@ -88,6 +88,16 @@ def _category_of(revision: Any) -> str:
     return kind if isinstance(kind, str) and kind in CATEGORIES else ""
 
 
+def trusted_category(revision: Any) -> str:
+    """N17 (b) (owner 2026-12-05): the category to show an AI tool, only when the revision can be trusted to hold one:
+    revision 1, or a revision written since v1.1 E-11 (it keeps the change type in ``change_type``). Before E-11 an
+    update wrote its change type over ``kind``, and "correction" is also a category name. "" otherwise."""
+    metadata = getattr(getattr(revision, "source", None), "metadata", None) or {}
+    if getattr(revision, "revision_number", None) != 1 and "change_type" not in metadata:
+        return ""
+    return _category_of(revision)
+
+
 class AutoMemoryWriter:
     """Write path for one authenticated host connection."""
 
@@ -136,32 +146,37 @@ class AutoMemoryWriter:
         title, content = prepared.title, prepared.content
         store = SQLiteMemoryStore(self.database)
         try:
-            existing, where = self._similar_everywhere(store, f"{title}\n{content}")
-            decision = decide_create(
-                title=title, content=content, category=category, confidence=confidence,
-                evidence=evidence, existing=existing,
-            )
-            detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
-                                  decision=decision.summary, paths_redacted=prepared.paths_redacted)
-            if decision.action == REJECT:
-                return self._rejected(host, "create", decision, title, detail)
-            if decision.action == DUPLICATE:
-                space = where[decision.duplicate_of]
-                self.control.record(host=host, connection_id=self.connection_id, action="create",
-                                    outcome="duplicate", memory_id=decision.duplicate_of, title=title,
-                                    detail={**detail, "existing_space": space.space_id})
-                current = store.read(space.curated, decision.duplicate_of)
-                result = {"status": "already_exists", "memory_id": current.memory_id,
-                          "revision_id": current.revision_id, "existing_space": space.display_name,
-                          "reasons": list(decision.reasons)}
-                if space.curated != self.scope:  # M16: the same text in another space the connection can read
-                    result["next_step"] = (f"It is in the space {space.display_name!r}. If this memory belongs in the "
-                                           "space you asked for, move it with bio_memory_move; otherwise leave it.")
-                return result
-            refused = self._rate_refusal(host, "create")
-            if refused is not None:
-                return refused
-            with self.control.held_write():  # a locked control file fails here, before the memory is stored
+            # D-164 (owner 2026-12-05): the check for the same text and the insert are one write transaction on the
+            # memories file, so a second writer (another AI app's server) waits and then finds this one's memory.
+            # The control write lock is taken first, as before (a locked control file fails before anything is
+            # stored, and every writer takes the two locks in the same order).
+            with self.control.held_write(), store.together():
+                existing, where = self._similar_everywhere(store, f"{title}\n{content}")
+                decision = decide_create(
+                    title=title, content=content, category=category, confidence=confidence,
+                    evidence=evidence, existing=existing,
+                )
+                detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
+                                      decision=decision.summary, paths_redacted=prepared.paths_redacted)
+                if decision.action == REJECT:
+                    return self._rejected(host, "create", decision, title, detail)
+                if decision.action == DUPLICATE:
+                    space = where[decision.duplicate_of]
+                    self.control.record(host=host, connection_id=self.connection_id, action="create",
+                                        outcome="duplicate", memory_id=decision.duplicate_of, title=title,
+                                        detail={**detail, "existing_space": space.space_id})
+                    current = store.read(space.curated, decision.duplicate_of)
+                    result = {"status": "already_exists", "memory_id": current.memory_id,
+                              "revision_id": current.revision_id, "existing_space": space.display_name,
+                              "reasons": list(decision.reasons)}
+                    if space.curated != self.scope:  # M16: the same text in another space the connection can read
+                        result["next_step"] = (f"It is in the space {space.display_name!r}. If this memory belongs "
+                                               "in the space you asked for, move it with bio_memory_move; otherwise "
+                                               "leave it.")
+                    return result
+                refused = self._rate_refusal(host, "create")
+                if refused is not None:
+                    return refused
                 revision = store.add(self.scope, title=title, content=content,
                                      source=self._source(category, confidence, evidence, reason))
                 self.control.record(host=host, connection_id=self.connection_id, action="create",

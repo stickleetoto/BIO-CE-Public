@@ -599,7 +599,7 @@ def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapp
             days = _days(store, general.values())
             lines.extend(_memory_line(revision, days) for revision in general.values())
         _always_lines(store, lines, always, 10 - len(mine) - len(general), skip)
-        return _limit("\n".join(lines), SESSION_CONTEXT_LIMIT)
+        return _fit(lines, SESSION_CONTEXT_LIMIT)
     groups = always_choice(store, scope, always, payload, limit=10, skip=skip)
     for space, chosen in groups:
         if not chosen:
@@ -608,7 +608,7 @@ def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapp
                      else f"Memories in {space.display_name!r} (always recalled):")
         days = _days(store, chosen.values())
         lines.extend(_memory_line(revision, days) for revision in chosen.values())
-    return _limit("\n".join(lines), SESSION_CONTEXT_LIMIT)
+    return _fit(lines, SESSION_CONTEXT_LIMIT)
 
 
 def always_choice(store: SQLiteMemoryStore, scope: MemoryScope, always, payload: Mapping[str, Any], *, limit: int,
@@ -690,7 +690,7 @@ def _prompt_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mappi
                      "the memory under the BIO CE policy. Otherwise store nothing.")
     if lines:  # v1.1 C: today first; a prompt with nothing to add still gets nothing
         lines.insert(0, _today_line())
-    return _limit("\n".join(lines), PROMPT_CONTEXT_LIMIT)
+    return _fit(lines, PROMPT_CONTEXT_LIMIT)
 
 
 def _memory_line(revision: MemoryRevision, days: Mapping[str, int] | None = None) -> str:
@@ -738,6 +738,48 @@ def _terms(text: str, *, limit: int) -> list[str]:
 
 def _limit(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def more_line(count: int) -> str:
+    """Owner 2026-12-05 (item 7): what stands for the memories a hook's length cap left out."""
+    return (f"{count} more BIO CE memor{'y' if count == 1 else 'ies'} did not fit here: use bio_memory_list (or "
+            "bio_memory_search) to see them.")
+
+
+def _fit(lines: list[str], limit: int) -> str:
+    """The context within ``limit`` characters without a memory line cut in the middle (owner 2026-12-05, item 7).
+
+    Every other line is kept. Memory lines are kept in order while they fit whole; the first that does not, and every
+    memory line after it, are left out, with one line in their place saying how many. A heading whose memories were
+    all left out goes too. When the other lines alone are longer than the limit, the text is cut as before."""
+    memory = [bool(_RECALLED.fullmatch(line)) for line in lines]
+    if len("\n".join(lines)) <= limit or not any(memory):
+        return _limit("\n".join(lines), limit)
+    reserve = len(more_line(sum(memory))) + 1  # room for the "N more" line, whatever N is
+    used = sum(len(line) + 1 for line, is_memory in zip(lines, memory) if not is_memory) - 1 + reserve
+    kept: list[str] = []
+    left_out = 0
+    at = None  # where the "N more" line goes: right after the last memory line kept
+    for index, line in enumerate(lines):
+        if memory[index]:
+            if not left_out and used + len(line) + 1 <= limit:
+                kept.append(line)
+                used += len(line) + 1
+            else:
+                if not left_out:
+                    at = len(kept)
+                left_out += 1
+            continue
+        heading = line.endswith(":") and index + 1 < len(lines) and memory[index + 1]
+        if heading and left_out:
+            continue  # every memory under this heading is left out
+        kept.append(line)
+    if left_out:
+        if at is not None and at > 0 and kept[at - 1].endswith(":"):
+            kept.pop(at - 1)  # a heading with none of its memories kept
+            at -= 1
+        kept.insert(at if at is not None else len(kept), more_line(left_out))
+    return _limit("\n".join(kept), limit)
 
 
 def _read_payload(stdin: TextIO) -> Mapping[str, Any]:
