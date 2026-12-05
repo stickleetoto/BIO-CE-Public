@@ -27,6 +27,7 @@ from unittest import mock
 
 from mcp.server.mcpserver.exceptions import ToolError
 
+from bio_ce import no_data
 from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.host_hooks import SESSION_START, STOP, STOP_EXTRACT_ENV, USER_PROMPT, HookRequest, run_hook
@@ -188,6 +189,17 @@ class HookTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse(self.data.top.exists())
 
+    def test_the_notice_is_one_line_and_other_tools_get_nothing(self):
+        # Owner 2026-12-05 D2: an exception to the 11-28 "a data problem prints nothing" rule, with conditions: one
+        # line, exit code 0, and under another tool that runs Claude Code's hooks (Grok, Devin) nothing at all.
+        self.assertNotIn("\n", no_data.HOOK_CONTEXT)
+        self.assertLess(len(no_data.HOOK_CONTEXT), 500)
+        for marker in ("GROK_HOOK_EVENT", "DEVIN_PROJECT_DIR"):
+            with self.subTest(marker=marker), mock.patch.dict(os.environ, {marker: "1"}):
+                code, out = self.run_hook(USER_PROMPT)
+                self.assertEqual((code, out), (0, ""))
+                self.assertFalse(self.data.top.exists())
+
     def test_the_context_hooks_say_why_and_make_nothing(self):
         for event in (SESSION_START, USER_PROMPT):
             with self.subTest(event=event):
@@ -199,18 +211,29 @@ class HookTests(unittest.TestCase):
 
 
 class AppAndSetupTests(unittest.TestCase):
-    def test_the_app_makes_the_top_level_folder_at_start(self):
-        from bio_ce.desktop import AppDataPaths, ensure_data_root
+    def test_the_app_makes_the_folder_only_when_the_notice_is_accepted(self):
+        # Owner 2026-12-05 D1 option B: the app does not make the folder at start, so closing the first-run notice
+        # still creates nothing (README; release_e2e first-run-notice-closed-creates-nothing). Setup makes the empty
+        # folder; accepting the notice (open_data) makes it too when it is gone.
+        from bio_ce.webview.app import Context, open_data
+        from bio_ce.desktop import AppDataPaths
 
         with tempfile.TemporaryDirectory(prefix="bio-ce-d159-app-") as temp:
             paths = AppDataPaths.under(Path(temp) / "BIO-CE")
-            ensure_data_root(paths)
-            self.assertTrue(paths.root.is_dir())
-            self.assertEqual(list(paths.root.iterdir()), [])  # only the folder: no data, no settings
-            ensure_data_root(paths)  # already there: fine
+            context = Context(paths=paths, dialogs=None, clipboard=lambda _text: None, open_file=lambda _path: None)
+            self.assertFalse(paths.root.exists())
+            open_data(context)
+            try:
+                self.assertEqual(context.state, "ready")
+                self.assertTrue(paths.user_database.is_file())
+                self.assertTrue(paths.settings_file.is_file())
+            finally:
+                context.service.close()
+                context.connections.close()
         source = (REPOSITORY / "src" / "bio_ce" / "webview" / "app.py").read_text(encoding="utf-8")
-        start = source.index("def run(")
-        self.assertLess(source.index("ensure_data_root(paths)", start), source.index("privacy_acknowledged(", start))
+        start = source[source.index("def run("):source.index("    if acknowledged:", source.index("def run("))]
+        self.assertNotIn("mkdir", start)
+        self.assertNotIn("ensure_data_root", source)
 
     def test_setup_makes_the_top_level_folder_and_never_removes_it(self):
         script = (REPOSITORY / "packaging" / "BIO-CE.iss").read_text(encoding="utf-8-sig")

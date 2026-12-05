@@ -73,6 +73,10 @@ class HostStatus:
     agents_block: str | None = None
     # v0.5 V4 (BIO_CE_V05_MODEL.md §7.3): tool approvals made before the space tools; the card offers the update.
     approvals_outdated: bool = False
+    # D-159 (owner 2026-12-05): the host's entry runs BIO CE's own server for a connection this data does not know
+    # (the data folder was removed while the AI app stayed connected). Shown as disconnected; connecting again
+    # replaces the entry after a backup. Not a configuration conflict (that is another program's ``bio-ce`` entry).
+    stale: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +219,8 @@ class MCPConnectionManager:
                                   host, host_hooks.tool_approval_path(host, self.env)))
         if self._matches_legacy_server(entry):
             return HostStatus(host, True, True, legacy=True, mode=MODE_READ_ONLY)
+        if self._is_stale(host, entry):
+            return HostStatus(host, True, False, stale=True)
         return HostStatus(host, True, False, True)
 
     def connect(self, host: str, *, approved: bool = False) -> ConnectionResult:
@@ -236,14 +242,16 @@ class MCPConnectionManager:
             if grant is not None:
                 self._verify_or_raise(grant.connection_id, self._entry_token(existing))
                 return ConnectionResult(host, True, True, None)
-            if not self._matches_legacy_server(existing):
+            if not self._matches_legacy_server(existing) and not self._is_stale(host, existing):
                 raise MCPConnectionConflict(
                     "The server name bio-ce is already used by a different MCP configuration."
                 )
-            # A v0.2 read-only entry: replace it with a managed connection.
+            # A v0.2 read-only entry, or one whose connection this data no longer knows (D-159): replace it with a
+            # managed connection.
             self._backup_config(host, self._config_path(host))
             self._run_cli(host, self._remove_arguments(host))
             if self._read_entry(host) is not None:
+                # The sentence is translated as it is (ui/service_text.py), so it keeps "read-only".
                 raise MCPConnectionError("BIO CE could not replace its earlier read-only host entry.")
 
         config_path = self._config_path(host)
@@ -423,7 +431,8 @@ class MCPConnectionManager:
         if existing is None:
             self._revoke_host(host)
             return ConnectionResult(host, False, False, None)
-        if self._grant_for_entry(host, existing) is None and not self._matches_legacy_server(existing):
+        if self._grant_for_entry(host, existing) is None and not self._matches_legacy_server(existing) \
+                and not self._is_stale(host, existing):
             raise MCPConnectionConflict(
                 "The configured bio-ce entry does not match BIO CE; it was left untouched."
             )
@@ -474,7 +483,8 @@ class MCPConnectionManager:
             return HostStatus(DESKTOP, True, False)
         grant = self._grant_for_entry(DESKTOP, found)
         if grant is None:
-            return HostStatus(DESKTOP, True, False, True)
+            stale = self._is_stale(DESKTOP, found)
+            return HostStatus(DESKTOP, True, False, not stale, stale=stale)
         return HostStatus(DESKTOP, True, True, mode=grant.mode, connection_id=grant.connection_id,
                           skill=memory_skill.ABSENT)
 
@@ -496,10 +506,12 @@ class MCPConnectionManager:
         existing = claude_desktop.entry(data)
         if existing is not None:
             grant = self._grant_for_entry(DESKTOP, existing)
-            if grant is None:
+            if grant is not None:
+                self._verify_or_raise(grant.connection_id, self._entry_token(existing))
+                return ConnectionResult(DESKTOP, True, True, None)
+            if not self._is_stale(DESKTOP, existing):
                 raise MCPConnectionConflict("The server name bio-ce is already used by a different MCP configuration.")
-            self._verify_or_raise(grant.connection_id, self._entry_token(existing))
-            return ConnectionResult(DESKTOP, True, True, None)
+            # D-159: an entry whose connection this data no longer knows is replaced below (after the backup).
         backup_file = self._backup_config(DESKTOP, path)
         grant, token = self.control.create_grant(
             DESKTOP, project=_PERSONAL_SCOPE.project, namespace=_PERSONAL_SCOPE.namespace)
@@ -1084,6 +1096,13 @@ class MCPConnectionManager:
             and isinstance(actual_args, list)
             and tuple(str(value) for value in actual_args) == tuple(args)
         )
+
+    def _is_stale(self, host: str, entry: Mapping[str, object]) -> bool:
+        """D-159 (owner 2026-12-05): the entry runs BIO CE's own server (this program, this data) for a connection
+        that does not authenticate here, as after the data folder was removed while the AI app stayed connected."""
+        connection_id = self._entry_connection(entry)
+        return connection_id is not None and self._entry_matches(entry, connection_id) \
+            and self._grant_for_entry(host, entry) is None
 
     def _matches_legacy_server(self, entry: Mapping[str, object]) -> bool:
         """A v0.2 entry: same server and database, but no connection or token."""

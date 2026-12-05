@@ -188,8 +188,8 @@ class NoNewDataFolderTests(unittest.TestCase):
         database = self.root / "BIO-CE" / "data" / "memories.sqlite3"
         done = self.start(database)
         self.assertEqual(done.returncode, EXIT_NO_DATA)
-        self.assertIn("Open the BIO CE app first", done.stderr)
-        self.assertIn("BIO CE 앱을 먼저 실행하세요", done.stderr)
+        self.assertIn("Open the BIO CE app and accept its first-run notice", done.stderr)
+        self.assertIn("BIO CE 앱을 열어 첫 안내를 확인하고", done.stderr)  # D-159 D1 (owner 2026-12-05)
         self.assertFalse((self.root / "BIO-CE").exists())
 
     def test_a_folder_without_a_database_gets_no_new_database(self):

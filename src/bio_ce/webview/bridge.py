@@ -392,6 +392,7 @@ class Bridge:
             card: dict[str, Any] = {
                 "host": host, "name": self._host_name(host), "installed": status.installed,
                 "connected": status.connected, "conflict": status.configuration_conflict, "legacy": status.legacy,
+                "stale": status.stale,
                 "mode": status.mode, "hooks": None if host == "claude_desktop" else status.hooks_installed,
                 "skill": status.skill, "approvals_outdated": bool(status.approvals_outdated),
                 "code_mode": status.code_mode if host == "codex" else None, "connection_id": status.connection_id}

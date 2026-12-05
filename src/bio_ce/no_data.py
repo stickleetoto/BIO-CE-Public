@@ -5,8 +5,11 @@
 
 They never make the data folder or a database, also not while they run: an AI app packaged with MSIX (the Claude
 desktop app, the Codex app) moves a new top-level folder its programs make in LocalAppData into its own private
-storage, where BIO CE and the other AI apps never see it, and the memories would split. Setup and the BIO CE app make
-the folder. Small on purpose: the hooks import it and run before every prompt.
+storage, where BIO CE and the other AI apps never see it, and the memories would split. Setup makes the empty folder;
+the BIO CE app makes the data when its first-run notice is accepted (closing the notice creates nothing, owner
+2026-12-05 D1). The connections' grants were in the removed folder too, so the AI app is connected again on BIO CE's
+Connections screen (the card says it was disconnected). Small on purpose: the hooks import it and run before every
+prompt.
 """
 
 from __future__ import annotations
@@ -14,8 +17,9 @@ from __future__ import annotations
 from pathlib import Path
 
 CODE = "data_folder_missing"
-NEXT_STEP = ("Ask the user to do this: Open the BIO CE app once (BIO CE 앱을 한 번 열어 주세요), then start this AI "
-             "app again.")
+NEXT_STEP = ("Ask the user to do this: Open the BIO CE app and accept its first-run notice, connect this AI app again "
+             "on BIO CE's Connections screen, then restart this AI app (BIO CE 앱을 열어 첫 안내를 확인하고, 연결 "
+             "화면에서 이 AI 앱을 다시 연결한 뒤 이 AI 앱을 다시 시작해 주세요).")
 TOOL_MESSAGE = (f"{CODE}: BIO CE's data folder or memories file is not there (it was removed while this server ran). "
                 f"Nothing was read or written. Next step: {NEXT_STEP}")
 HOOK_CONTEXT = (f"BIO CE ({CODE}): the user's BIO CE data folder is not there, so no memories were added and nothing "

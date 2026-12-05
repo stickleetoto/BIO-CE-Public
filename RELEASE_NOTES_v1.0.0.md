@@ -20,8 +20,12 @@ its run and SHA-256 go in the "Verified" table.
   removed while an AI app kept BIO CE running (for example by uninstalling with the data), the next memory call made an
   empty data folder again. An AI app packaged for the Microsoft Store (the Claude app, the Codex app) keeps such a
   folder in its own private storage, so its memories would have split from everyone else's. Now the connection
-  writes nothing and tells the AI tool to ask you to open the BIO CE app once. Setup and the BIO CE app make the
-  folder.
+  writes nothing and tells the AI tool what to ask you: open the BIO CE app and accept its first-run notice, connect
+  that AI app again, and restart it. Setup makes the empty folder; the app makes your data when you accept the notice
+  (closing it still creates nothing).
+- **An AI app whose connection was lost with the data folder can be connected again.** Its old BIO CE entry was shown
+  as "Another bio-ce entry exists" with no button, and only editing the AI app's settings by hand fixed it. Now the
+  Connections page shows it as disconnected, and **Connect again** replaces the entry after a backup.
 - No new features, and the data files are the same as in v0.5.0-rc3: going back to it keeps working.
 
 ## Before you install

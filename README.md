@@ -74,7 +74,8 @@ outside the data folder, so updating or removing the app does not remove your me
    `%LOCALAPPDATA%\Programs\BIO-CE`; you may pick another one (spaces and Korean characters work).
 3. Start **BIO CE** from the Start menu. The screens need the Microsoft Edge WebView2 Runtime, which is part of
    Windows 11.
-4. Read the first-run data notice. Accepting it creates your data folder; closing the window creates nothing.
+4. Read the first-run data notice. Setup makes the empty data folder (`%LOCALAPPDATA%\BIO-CE`); accepting the
+   notice creates your settings and memories in it; closing the window creates nothing.
 5. Upgrading from v0.4: the first start lists what v0.4 left (waiting reviews, inbox items, suggestions,
    conversation candidates) and asks once what to do with it, after writing all of it to a file.
 

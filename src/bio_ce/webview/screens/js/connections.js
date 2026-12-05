@@ -48,6 +48,7 @@ BIO.connections = {
   stateText(card) {
     if (!card.installed && !card.connected) return BIO.t("conn.state.not_installed");
     if (card.conflict) return BIO.t("conn.state.conflict");
+    if (card.stale) return BIO.t("conn.state.stale");
     if (card.legacy) return BIO.t("conn.state.legacy");
     return BIO.t(card.connected ? "conn.state.connected" : "conn.state.not_connected");
   },
@@ -59,7 +60,7 @@ BIO.connections = {
       BIO.el("span", { cls: "chip " + (card.connected ? "ok" : ""), text: this.stateText(card) })));
     if (this.busy[card.host]) { node.appendChild(BIO.el("p", { cls: "muted", text: this.busy[card.host] })); return node; }
     if (!card.connected) {
-      if (card.installed && !card.conflict) node.appendChild(BIO.button(BIO.t("conn.connect"), () => this.connect(card), "primary"));
+      if (card.installed && !card.conflict) node.appendChild(BIO.button(BIO.t(card.stale ? "conn.reconnect" : "conn.connect"), () => this.connect(card), "primary"));
       return node;
     }
     const modes = BIO.el("div", { cls: "segmented", attrs: { role: "radiogroup" } }, ["read_only", "auto_memory", "paused"].map((mode) =>

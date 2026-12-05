@@ -76,8 +76,10 @@ from bio_ce.storage.sqlite_store import INBOX_SUFFIX, SQLiteMemoryStore
 
 
 TOKEN_ENVIRONMENT_VARIABLE = "BIO_CE_CONNECTION_TOKEN"
-NO_DATA_MESSAGE = ("BIO CE has no data here yet. Open the BIO CE app first (BIO CE 앱을 먼저 실행하세요), then start this "
-                   "AI app again.")
+# D-159 D1 (owner 2026-12-05): the same steps the running server and the hooks give (no_data.NEXT_STEP).
+NO_DATA_MESSAGE = ("BIO CE has no data here yet. Open the BIO CE app and accept its first-run notice, connect this AI "
+                   "app again on BIO CE's Connections screen, then restart this AI app (BIO CE 앱을 열어 첫 안내를 "
+                   "확인하고, 연결 화면에서 이 AI 앱을 다시 연결한 뒤 이 AI 앱을 다시 시작해 주세요).")
 EXIT_NO_DATA = 4
 
 

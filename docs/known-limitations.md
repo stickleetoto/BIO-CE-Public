@@ -28,10 +28,18 @@
   are packaged (MSIX). Windows gives the programs they start — including BIO CE's MCP server and hooks — a private
   copy of the `HKEY_CURRENT_USER` registry, and moves a *new* top-level folder they make under `%LOCALAPPDATA%` or
   `%APPDATA%` into the app's own storage, where nothing else sees it. Folders that already exist are shared. So:
-  - **Setup and the BIO CE app make `%LOCALAPPDATA%\BIO-CE`**; the MCP server and the hooks never make it or a
-    database, also not while they run. Without it they write nothing: the MCP server answers every call with
-    `data_folder_missing` and the next step (open the BIO CE app once), and the hooks give the AI tool the same note
-    and still never block it. Open the BIO CE app once after installing, before connecting an AI tool.
+  - **Setup makes the empty `%LOCALAPPDATA%\BIO-CE` folder, and the BIO CE app makes your data in it when you accept
+    the first-run notice** (closing the notice still creates nothing). The MCP server and the hooks never make the
+    folder or a database, also not while they run. Without it they write nothing: the MCP server answers every call
+    with `data_folder_missing` and the next step, and the hooks give the AI tool the same one-line note and still
+    never block it (under another tool that runs Claude Code's hooks, such as Grok or Devin, they still do nothing).
+    Open the BIO CE app once after installing, before connecting an AI tool.
+  - **If the data folder was removed while AI apps stayed connected**, their connections are gone with it: open the
+    BIO CE app and accept the first-run notice; the Connections page shows those apps as disconnected, and
+    **Connect again** replaces their old BIO CE entry (after a backup). Then restart each AI app.
+  - **Run BIO CE's Setup and the BIO CE app yourself, from File Explorer or the Start menu — not by asking an AI app
+    to run them.** A program an AI app starts runs inside that app's package, so Setup or the app could be installed
+    into, or keep its data in, that app's private copy. BIO CE does not yet detect that it was started this way.
   - Before 1.0.0-rc2, a connection still running when the data folder was removed (uninstall with the data, or by
     hand) made the folder again on its next call; under a packaged AI app that copy stayed in the app's storage.
   - Start BIO CE itself from the Start menu, not from a terminal or tool inside a packaged app (see above).
