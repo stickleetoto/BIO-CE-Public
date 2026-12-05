@@ -96,7 +96,7 @@ class MCPStdioIntegrationTests(unittest.TestCase):
                     self.assertEqual(len(search_data["results"]), 1)
                     hit = search_data["results"][0]
                     self.assertEqual(hit["memory_id"], active.memory_id)
-                    self.assertEqual(hit["revision_id"], active.revision_id)
+                    self.assertNotIn("revision_id", hit)  # rule change, v1.1 D (N8): read gives it
 
                     read = await client.call_tool(
                         "bio_memory_read",
@@ -109,7 +109,7 @@ class MCPStdioIntegrationTests(unittest.TestCase):
                     self.assertFalse(read.is_error)
                     read_data = read.structured_content
                     self.assertEqual(read_data["memory_id"], hit["memory_id"])
-                    self.assertEqual(read_data["revision_id"], hit["revision_id"])
+                    self.assertEqual(read_data["revision_id"], active.revision_id)
                     self.assertEqual(read_data["content"], active.content)
 
                     wrong_scope = await client.call_tool(

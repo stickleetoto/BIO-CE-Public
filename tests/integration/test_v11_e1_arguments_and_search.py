@@ -114,7 +114,7 @@ class ResultListTests(_Server):
                       category="preference", confidence="high", evidence="user_stated", space="Garden")
         status, answer = self.call("bio_memory_search", query="tea", limit=10)
         self.assertEqual(status, "ok", answer)
-        spaces = {item["space"]["name"] for item in answer["results"]}
+        spaces = {item["space"] for item in answer["results"]}  # v1.1 D: a hit names its space
         self.assertEqual(spaces, {"General", "Garden"}, "positive control: hits from two spaces")
         self.assertEqual([item["rank"] for item in answer["results"]], list(range(1, len(answer["results"]) + 1)))
 

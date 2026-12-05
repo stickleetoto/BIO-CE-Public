@@ -73,7 +73,7 @@ class PackagedMCPExecutableTests(unittest.TestCase):
                     self.assertFalse(search.is_error)
                     hit = search.structured_content["results"][0]
                     self.assertEqual(hit["memory_id"], first.memory_id)
-                    self.assertEqual(hit["revision_id"], first.revision_id)
+                    self.assertNotIn("revision_id", hit)  # v1.1 D (N8): read gives it
                     read = await client.call_tool(
                         "bio_memory_read",
                         {
@@ -83,7 +83,7 @@ class PackagedMCPExecutableTests(unittest.TestCase):
                         },
                     )
                     self.assertFalse(read.is_error)
-                    self.assertEqual(read.structured_content["revision_id"], hit["revision_id"])
+                    self.assertEqual(read.structured_content["revision_id"], first.revision_id)
 
                 update_store = SQLiteMemoryStore(database)
                 update_store.retract(

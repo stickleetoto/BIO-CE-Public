@@ -97,7 +97,7 @@ class PersonalSpaceTests(_SpaceFixture):
         self.assertTrue(personal.structured_content["personal"])
         self.assertEqual(personal.structured_content["space"], {"id": "personal", "name": "Personal"})
         for hit in personal.structured_content["results"]:
-            self.assertEqual(bool(hit.get("personal")), hit["space"]["name"] == "Personal", hit["title"])
+            self.assertEqual(bool(hit.get("personal")), hit["space"] == "Personal", hit["title"])
         self.assertEqual(titles(default), ["Cycling"])
         self.assertNotIn("personal", default.structured_content)
         # Rule change, v0.5 V4 (BIO_CE_V05_MODEL.md §9.4): include_inbox is gone; only memories are searched (the

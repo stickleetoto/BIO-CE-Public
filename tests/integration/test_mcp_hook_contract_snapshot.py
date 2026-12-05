@@ -29,12 +29,13 @@ SCOPE = MemoryScope("bio-ce-personal", "default")
 REVISION_FIELDS = {"memory_id", "revision_id", "revision_number", "kind", "project", "namespace", "title", "content",
                    "source", "recorded_at", "valid_from", "valid_until", "previous_revision_id"}
 # v0.4.5 (owner 2026-11-22, a contract change): search results add "author", the author's name only.
-SEARCH_FIELDS = {"memory_id", "revision_id", "rank", "score", "title", "preview", "source", "recorded_at",
-                 "valid_from", "valid_until", "author"}
+# v1.1 D (owner 2026-12-05, N8, a contract change): no revision_id, score, source, recorded_at, valid_from/until
+# (read and history keep them); "truncated" only when the preview was cut.
+SEARCH_FIELDS = {"memory_id", "rank", "title", "preview", "author"}
 SOURCE_FIELDS = {"source_type", "source_ref", "metadata"}
 # MCP fields the engine-neutral views do not carry yet (the routing step must add them or map around them).
 REVISION_GAPS = {"project", "namespace", "previous_revision_id", "source.metadata"}
-SEARCH_GAPS = {"valid_from", "valid_until", "source.source_ref", "source.metadata", "author"}
+SEARCH_GAPS = {"author"}  # v1.1 D: the other gaps left with the fields
 
 
 def view_fields(view_type) -> set[str]:
@@ -83,13 +84,12 @@ class ContractSnapshotTests(unittest.TestCase):
     def test_search_fields_are_pinned(self):
         hit = self.store.search(SCOPE, "snapshot helix", limit=5)[0]
         payload = _search_hit_dict(hit)
-        self.assertEqual(set(payload), SEARCH_FIELDS)
-        self.assertEqual(set(payload["source"]), SOURCE_FIELDS)
+        self.assertEqual(set(payload) - {"truncated"}, SEARCH_FIELDS)
 
     def test_the_view_gaps_are_exactly_the_listed_ones(self):
         revision_view = flatten(REVISION_FIELDS, SOURCE_FIELDS) - view_fields(MemoryView)
         self.assertEqual(revision_view, REVISION_GAPS)
-        search_view_gaps = flatten(SEARCH_FIELDS, SOURCE_FIELDS) - view_fields(SearchResultView)
+        search_view_gaps = SEARCH_FIELDS - view_fields(SearchResultView)
         self.assertEqual(search_view_gaps, SEARCH_GAPS)
         # Fields both sides carry hold the same values for the Community Engine.
         view = memory_view(self.revision)
@@ -97,8 +97,7 @@ class ContractSnapshotTests(unittest.TestCase):
         for name in ("memory_id", "revision_id", "revision_number", "kind", "title", "content", "recorded_at"):
             self.assertEqual(getattr(view, name), payload[name], name)
         hit = self.store.search(SCOPE, "snapshot helix", limit=5)[0]
-        self.assertEqual((search_view(hit).score, search_view(hit).preview),
-                         (_search_hit_dict(hit)["score"], _search_hit_dict(hit)["preview"]))
+        self.assertEqual(search_view(hit).preview, _search_hit_dict(hit)["preview"])
 
     def test_hook_output_shape_is_pinned(self):
         control = ControlStore(control_database_for(self.database))

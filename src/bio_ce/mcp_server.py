@@ -43,7 +43,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from bio_ce import dates, display_version, no_data
-from bio_ce.authorship import author_name, shown_author, without_authorship
+from bio_ce.authorship import author_name, shown_author
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
@@ -99,11 +99,11 @@ _SCOPE_HELP = "Optional. Omit it to use the scope this server is bound to; if gi
 OptionalProject = Annotated[str | None, Field(description="Project. " + _SCOPE_HELP)]
 OptionalNamespace = Annotated[str | None, Field(description="Namespace. " + _SCOPE_HELP)]
 # v1.1 E-7 (owner 2026-12-05): says what happens. An unknown name has been refused since v0.5 (space_unknown); the
-# text used to say it "also uses General".
+# text used to say it "also uses General". v1.1 D (N16 (c)): short, said on every tool; the long rule is said once,
+# in the server instructions and bio_memory_start.
 OptionalSpace = Annotated[str | None, Field(description=(
-    "Optional BIO CE space: General, Personal, or a project space, by name. Omit it for General. A name that matches "
-    "no space is refused (space_unknown, with the closest names); BIO CE never uses General or Personal instead. "
-    "Pass 'Personal' only when the user asks about personal matters."))]
+    "Optional space name (bio_space_list); omit it for General. An unknown name is refused, never replaced. "
+    "'Personal' only for personal matters."))]
 NO_RESULTS_NEXT_STEP = ("Nothing matched these words. Search again with other words: another spelling, the English "
                         "or Korean name, an abbreviation, or a shorter query.")
 # v1.1 E-12 (owner 2026-12-05): arguments every tool takes even when its schema does not list them (N16).
@@ -295,7 +295,22 @@ class _StrictArgumentsServer(MCPServer):
                     f"The request is invalid: {name} has no argument {listed} (invalid_request). Nothing was read or "
                     f"changed. Next: send it again with only these arguments: "
                     f"{', '.join(sorted(allowed - ALWAYS_ACCEPTED_ARGUMENTS))}.")
-        return await super().call_tool(name, arguments, context)
+        result = await super().call_tool(name, arguments, context)
+        return _compact(result)
+
+
+def _compact(result: Any) -> Any:
+    """v1.1 D (owner 2026-12-05): the text block is the answer as compact JSON (it was indented: about a quarter more
+    bytes), and no answer to an AI tool has ``client_matches`` (N13). Anything else is left as it is."""
+    structured = getattr(result, "structured_content", None)
+    content = getattr(result, "content", None)
+    if not isinstance(structured, dict) or not content or len(content) != 1 \
+            or getattr(content[0], "type", "") != "text":
+        return result
+    cleaned = _for_ai(structured)
+    text = json.dumps(cleaned, ensure_ascii=False, separators=(",", ":"))
+    return result.model_copy(update={"structured_content": cleaned,
+                                     "content": [content[0].model_copy(update={"text": text})]})
 
 
 def create_mcp_server(
@@ -361,6 +376,8 @@ def create_mcp_server(
     except ToolError:
         pass  # D-127: a -wal BIO CE did not write for the file: every call says so (a tool error), nothing opened
     legacy_space = Space("bound", "general", scope.project, f"{scope.project}/{scope.namespace}")
+    # v1.1 D: a connection with spaces (the General grant of a managed connection) never needs project/namespace.
+    has_spaces = control is not None and (scope.project, scope.namespace) == (GENERAL_PROJECT, CURATED_NAMESPACE)
 
     def resolve(space: str | None, project: str | None, namespace: str | None, *, write: bool) -> Resolution:
         """Pick the space for one call. Unknown or ambiguous names use General; a denial is never redirected."""
@@ -677,13 +694,9 @@ def create_mcp_server(
         for number, item in enumerate(results, start=1):  # v1.1 E-8: one list, ranks 1..n (each space began at 1)
             item["rank"] = number
         with_dates(results)
-        answer = {
-            "project": target.project,
-            "namespace": target.namespace,
-            **_space_fields(resolution, access),
-            "today": dates.today(),
-            "results": results,
-        }
+        # v1.1 D (N9): a connection with spaces gets no project/namespace (it never needs them); a fixed scope does.
+        head = {} if has_spaces else {"project": target.project, "namespace": target.namespace}
+        answer = {**head, **_space_fields(resolution, access), "today": dates.today(), "results": results}
         if not results:  # v1.1 (owner 2026-12-05): a search that found nothing says what to try next
             answer["next_step"] = NO_RESULTS_NEXT_STEP
         return answer
@@ -741,9 +754,8 @@ def create_mcp_server(
     @server.tool()
     def bio_memory_list(
         space: Annotated[str | None, Field(description=(
-            "Optional BIO CE space by name. Omit it for every space this connection can read except Personal; "
-            "'Personal' only when the user asks about personal matters. A name that matches no space is refused."))]
-        = None,
+            "Optional space name; omit it for every space but Personal. An unknown name is refused, never "
+            "replaced."))] = None,
         days: Annotated[int | None, Field(ge=1, le=36500, description=(
             "Optional. Only memories whose text changed in the last N days (today and the N days before it). "
             "Not together with since."))] = None,
@@ -1261,6 +1273,13 @@ def create_mcp_server(
         # server still using a file keeps it (SQLite removes the -wal only at its last connection).
         connections.release()
 
+    if has_spaces:
+        # v1.1 D (owner 2026-12-05, N16 (b) narrowed): not listed, still accepted and checked (an old skill passes
+        # them; ALWAYS_ACCEPTED_ARGUMENTS). The tools' own argument models keep them.
+        for tool in server._tool_manager.list_tools():
+            properties = (tool.parameters or {}).get("properties") or {}
+            for key in ALWAYS_ACCEPTED_ARGUMENTS:
+                properties.pop(key, None)
     return server, close
 
 
@@ -1480,10 +1499,10 @@ def _curated(resolution: Resolution, bound: MemoryScope) -> MemoryScope:
 
 
 def _hit_space(space: Space) -> dict[str, Any]:
-    """The space a search hit comes from (v0.5 V2); nothing for a fixed-scope (v0.2) connection."""
+    """The space a search hit comes from (v0.5 V2), by name (v1.1 D); nothing for a fixed-scope (v0.2) connection."""
     if space.space_id == "bound":
         return {}
-    return {"space": {"id": space.space_id, "name": space.display_name}}
+    return {"space": space.display_name}
 
 
 def _space_fields(resolution: Resolution, access: "_Access") -> dict[str, Any]:
@@ -1503,24 +1522,25 @@ def _source_dict(source) -> dict[str, Any]:
 
 def _search_hit_dict(hit: SearchHit) -> dict[str, Any]:
     # Owner 2026-11-22 item 2: a search result names its author ("codex", "user_app", "unknown", …) and nothing
-    # more; the client's clientInfo, the model's name, who moved or approved it, and its origin are in read and
-    # history only.
-    source = _source_dict(hit.source)
-    source["metadata"] = without_authorship(source["metadata"])
+    # more. v1.1 D (owner 2026-12-05, N8): no source, revision_id, score, valid_from/until or recorded_at either
+    # (the three dates say when); bio_memory_read and bio_memory_history give them.
     return {
         "memory_id": hit.memory_id,
-        "revision_id": hit.revision_id,
         "rank": hit.rank,
-        "score": hit.score,
         "title": hit.title,
         "preview": hit.preview,
-        "source": source,
-        "recorded_at": hit.recorded_at,
-        "valid_from": hit.valid_from,
-        "valid_until": hit.valid_until,
         "author": author_name(shown_author(hit.source)),
         **({"truncated": True} if hit.truncated else {}),  # v1.1 (owner 2026-12-05): only when the preview was cut
     }
+
+
+def _for_ai(value: Any) -> Any:
+    """v1.1 D (N13): ``client_matches`` is for the app and the records, never in an answer to an AI tool."""
+    if isinstance(value, dict):
+        return {key: _for_ai(item) for key, item in value.items() if key != "client_matches"}
+    if isinstance(value, list):
+        return [_for_ai(item) for item in value]
+    return value
 
 
 def _revision_dict(revision: MemoryRevision) -> dict[str, Any]:

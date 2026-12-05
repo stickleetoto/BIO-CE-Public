@@ -22,6 +22,8 @@ import uuid
 
 from bio_ce import claude_desktop, codex_options, host_hooks, memory_skill
 from bio_ce.control_store import (
+    DEFAULT_NAMESPACE,
+    DEFAULT_PROJECT,
     AccessDenied,
     ControlStore,
     Grant,
@@ -1217,7 +1219,13 @@ class MCPConnectionManager:
                 data = search.structured_content
                 if search.is_error or not isinstance(data, dict):
                     raise MCPConnectionError("The MCP search probe failed.")
-                if data.get("project") != scope.project or data.get("namespace") != scope.namespace:
+                # v1.1 D (N9): a connection with spaces answers without project/namespace and names its space; a
+                # connection bound to one scope still gives both.
+                if "project" in data or "namespace" in data:
+                    if data.get("project") != scope.project or data.get("namespace") != scope.namespace:
+                        raise MCPConnectionError("The MCP search probe returned an unexpected scope.")
+                elif (scope.project, scope.namespace) != (DEFAULT_PROJECT, DEFAULT_NAMESPACE) \
+                        or not isinstance(data.get("space"), dict):
                     raise MCPConnectionError("The MCP search probe returned an unexpected scope.")
                 if sample:
                     record = sample[0]

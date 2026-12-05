@@ -25,7 +25,7 @@ import unittest
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from bio_ce.authorship import user_author, with_author
+from bio_ce.authorship import shown_author, user_author, with_author
 from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.mcp_server import create_mcp_server
@@ -162,8 +162,15 @@ class AuthorTests(_Server):
         stored = {"kind": "ai", "host": "claude_desktop", "connection_id": "conn_x",
                   "client": {"name": "local-agent-mode-bio-ce", "version": "1"}, "client_matches": False}
         memory_id = self.add_raw({"host": "claude_desktop", "author": stored})
+        store = SQLiteMemoryStore(self.database)
+        try:
+            revision = store.read(GENERAL, memory_id)
+        finally:
+            store.close()
+        self.assertIs(shown_author(revision)["client_matches"], True, "worked out again when read (the app shows it)")
+        # Rule change, v1.1 D (owner 2026-12-05, N13): not in an answer to an AI tool.
         status, answer = self.call("bio_memory_read", memory_id=memory_id)
-        self.assertIs(answer["author"]["client_matches"], True)
+        self.assertNotIn("client_matches", json.dumps(answer))
 
 
 class ChangeKeepsTheCategoryTests(_Server):

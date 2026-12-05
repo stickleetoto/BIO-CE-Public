@@ -101,8 +101,10 @@ class MCPScopeBindingTests(unittest.TestCase):
         for name, tool in tools.items():
             with self.subTest(tool=name):
                 schema = tool.input_schema
-                self.assertIn("project", schema["properties"])
-                self.assertIn("namespace", schema["properties"])
+                # Rule change, v1.1 D (owner 2026-12-05, N16 (b) narrowed): a connection with spaces (this one is
+                # General's) does not list them; passing them still works and is checked (the next test).
+                self.assertNotIn("project", schema["properties"])
+                self.assertNotIn("namespace", schema["properties"])
                 self.assertNotIn("project", schema.get("required", []))
                 self.assertNotIn("namespace", schema.get("required", []))
 
@@ -138,7 +140,9 @@ class MCPScopeBindingTests(unittest.TestCase):
             with self.subTest(label=label):
                 result = outcomes[label]
                 self.assertFalse(result.is_error, result)
-                self.assertEqual(result.structured_content["project"], PERSONAL.project)
+                # Rule change, v1.1 D (N9): a connection with spaces answers with its space, not project/namespace.
+                self.assertNotIn("project", result.structured_content)
+                self.assertEqual(result.structured_content["space"]["name"], "General")
                 self.assertEqual([hit["memory_id"] for hit in result.structured_content["results"]],
                                  [self.mine.memory_id])
         for label in ("other_project", "other_namespace", "guessed_default", "create_other"):

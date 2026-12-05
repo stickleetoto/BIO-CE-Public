@@ -77,7 +77,7 @@ class SearchOrderTests(unittest.TestCase):
         self.assertEqual(set(titles[1:3]), {"General tea", "Prefs tea"}, "the always spaces come next")
         self.assertEqual(titles[3:], ["Beta tea"])
         self.assertNotIn("Personal tea", titles)
-        spaces = {hit["title"]: hit["space"]["name"] for hit in result["results"]}
+        spaces = {hit["title"]: hit["space"] for hit in result["results"]}  # rule change, v1.1 D: its name
         self.assertEqual(spaces["Beta tea"], "Beta")
         self.assertEqual(spaces["Alpha tea"], "Alpha")
 

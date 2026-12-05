@@ -78,9 +78,11 @@ class McpAuthorTests(unittest.TestCase):
         made, read = self.call(steps)
         self.assertEqual(made["status"], "created")
         self.assertTrue(EARLIER_READ_FIELDS <= set(read), "every earlier field stays")
+        # Rule change, v1.1 D (owner 2026-12-05, N13): client_matches is kept for the app and the records, not in
+        # an answer to an AI tool.
         self.assertEqual(read["author"], {"kind": "ai", "host": "codex", "connection_id": self.grant.connection_id,
                                           "client": {"name": "codex-mcp-client", "version": "0.170.0"},
-                                          "client_matches": True, "model_reported": "gpt-5.5-codex"})
+                                          "model_reported": "gpt-5.5-codex"})
         self.assertEqual(read["created_by"], read["author"])
 
     def test_a_model_or_client_that_names_another_tool_never_changes_the_author_and_is_not_refused(self):
@@ -90,7 +92,7 @@ class McpAuthorTests(unittest.TestCase):
         read = self.call(steps, name="Claude Code", version="2.1")
         self.assertEqual(read["author"]["host"], "codex")
         self.assertEqual(read["author"]["client"], {"name": "Claude Code", "version": "2.1"})
-        self.assertIs(read["author"]["client_matches"], False)
+        self.assertNotIn("client_matches", read["author"])  # rule change, v1.1 D (N13): the activity says it
         self.assertEqual(read["author"]["model_reported"], "Claude Code")
         with ControlStore(control_database_for(self.database)) as control:
             created = [entry for entry in control.recent_activity(limit=20) if entry.action == "create"]
@@ -146,10 +148,11 @@ class McpAuthorTests(unittest.TestCase):
         # Rule change, v0.5 V2 (owner 2026-11-24): every hit also names its space. V4 (BIO_CE_V05_MODEL.md §9.4): no
         # "stage" (only memories are searched).
         # Rule change, v1.1 C (owner 2026-12-05): each hit also gives its memory's dates.
-        self.assertEqual(set(hit), (EARLIER_SEARCH_FIELDS - {"stage"}) | {"author", "space", "first_saved",
-                                                                         "last_changed", "days_ago"})
+        # Rule change, v1.1 D (N8): no source, revision_id, score, valid_from/until or recorded_at (read has them).
+        self.assertEqual(set(hit), (EARLIER_SEARCH_FIELDS - {"stage", "source", "revision_id", "score", "recorded_at",
+                                                         "valid_from", "valid_until"})
+                         | {"author", "space", "first_saved", "last_changed", "days_ago"})
         self.assertEqual(hit["author"], "codex")
-        self.assertFalse({"author", "handled_by", "origin"} & set(hit["source"]["metadata"]), hit["source"])
         self.assertNotIn("gpt-5.5-codex", json.dumps(found))
         self.assertNotIn("codex-mcp-client", json.dumps(found))
         self.assertEqual(read["author"]["model_reported"], "gpt-5.5-codex")
