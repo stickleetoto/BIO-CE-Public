@@ -470,6 +470,29 @@ class SQLiteMemoryStore:
         self._verify_active_snapshot(scope, ((memory_id, current_revision_id),))
         return history
 
+    def revisions_of(self, memory_ids: Sequence[str]) -> dict[str, tuple[MemoryRevision, ...]]:
+        """v1.1 C (owner 2026-12-05): every revision of these memories, oldest first, in ONE query (for their dates,
+        bio_ce.dates); memories that are not there are left out. The scope on each revision is where the memory is
+        now. Reads only; no access check (callers pass ids they already read or found)."""
+        wanted = [validate_memory_id(memory_id) for memory_id in dict.fromkeys(memory_ids)]
+        if not wanted:
+            return {}
+        found: dict[str, list[MemoryRevision]] = {}
+        with self._read_transaction():
+            for start in range(0, len(wanted), 500):
+                chunk = wanted[start:start + 500]
+                rows = self._connection.execute(
+                    "SELECT r.*, m.project AS memory_project, m.namespace AS memory_namespace FROM revisions AS r "
+                    "JOIN memories AS m ON m.memory_id = r.memory_id "
+                    f"WHERE r.memory_id IN ({', '.join('?' for _ in chunk)}) "
+                    "ORDER BY r.memory_id, r.revision_number",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    scope = MemoryScope(str(row["memory_project"]), str(row["memory_namespace"]))
+                    found.setdefault(str(row["memory_id"]), []).append(_row_to_revision(row, scope))
+        return {memory_id: tuple(items) for memory_id, items in found.items()}
+
     def memories_by_author(self, connection_id: str, *, start: str, end: str) -> list[str]:
         """Ids of memories (any space, current or retracted) with a revision an AI connection wrote, recorded in
         ``start`` <= recorded_at < ``end`` (LLM-only stage 2). Only the recorded author counts: revisions from before

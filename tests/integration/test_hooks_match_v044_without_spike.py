@@ -14,6 +14,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -148,7 +149,29 @@ class HookContractSnapshotTests(unittest.TestCase):
                 text = text.replace(before, after)
             return text
 
-        expected = {key: [code, swapped(text)] for key, (code, text) in old["outputs"].items()}
+        def dated(key: str, text: str) -> str:
+            # Rule change, v1.1 C (owner 2026-12-05): the context starts with "Today is …" and each memory line ends
+            # with how long ago its text changed. Which number is not this test's subject (test_v11_c_dates checks the
+            # days); the ending is taken from this version's line for the same memory and must have the one form.
+            if not text:
+                return text
+            document = json.loads(text)
+            context = document["hookSpecificOutput"]["additionalContext"]
+            now_text = json.loads(new[key][1])["hookSpecificOutput"]["additionalContext"] if new.get(key, [0, ""])[1] \
+                else ""
+            endings = {}
+            for line in now_text.split("\n"):
+                found = re.fullmatch(r"(- .+ \[mem_[^\[\]\s]+\])( \((?:today|\d+ days? ago)\))", line)
+                if found:
+                    endings[found.group(1)] = found.group(2)
+            lines = [line + endings.get(line, " (missing days)")
+                     if re.fullmatch(r"- .+ \[mem_[^\[\]\s]+\]", line) else line for line in context.split("\n")]
+            limit = host_hooks.SESSION_CONTEXT_LIMIT if key.endswith("session-start") else host_hooks.PROMPT_CONTEXT_LIMIT
+            document["hookSpecificOutput"]["additionalContext"] = host_hooks._limit(
+                "\n".join([host_hooks._today_line(), *lines]), limit)
+            return json.dumps(document, ensure_ascii=False)
+
+        expected = {key: [code, dated(key, swapped(text))] for key, (code, text) in old["outputs"].items()}
         self.assertEqual(new, expected)
         self.assertTrue(all(text for _code, text in new.values()), "positive control: every event printed context")
 

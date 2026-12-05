@@ -37,7 +37,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from bio_ce import display_version, no_data
+from bio_ce import dates, display_version, no_data
 from bio_ce.authorship import author_name, shown_author, without_authorship
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal
@@ -434,6 +434,20 @@ def create_mcp_server(
         return Resolution(found, RESOLVED_EXACT), {
             "note": f"Found in the space {name!r} (no space was given). To change it, pass space={name!r}."}
 
+    def with_dates(items: list[dict[str, Any]]) -> None:
+        """v1.1 C: each search result gets its memory's dates (all their revisions in one query)."""
+        if not items:
+            return
+        try:
+            found = store.revisions_of([item["memory_id"] for item in items])
+        except (ValidationError, sqlite3.Error):
+            return  # the results still go out, without dates
+        moment = dates.now()
+        for item in items:
+            revisions = found.get(item["memory_id"])
+            if revisions:
+                item.update(dates.fields(list(revisions), moment))
+
     def wrong_space(found: Any, current: Any) -> ToolError:
         return ToolError(f"This memory is in the space {found.display_name!r}, not {current.display_name!r}. Nothing "
                          f"was changed. Next: send it again with space={found.display_name!r}.")
@@ -638,10 +652,12 @@ def create_mcp_server(
                     results.append({**_search_hit_dict(hit), **_hit_space(other)})
         for number, item in enumerate(results, start=1):  # v1.1 E-8: one list, ranks 1..n (each space began at 1)
             item["rank"] = number
+        with_dates(results)
         answer = {
             "project": target.project,
             "namespace": target.namespace,
             **_space_fields(resolution, access),
+            "today": dates.today(),
             "results": results,
         }
         if not results:  # v1.1 (owner 2026-12-05): a search that found nothing says what to try next
@@ -667,13 +683,13 @@ def create_mcp_server(
         resolution, note = found_without_space(resolution, memory_id, space, project, namespace)
         target = _curated(resolution, scope)
         revision = guarded_read("bio_memory_read", lambda: store.read(target, memory_id, revision_id=revision_id))
-        first = revision
-        if revision.revision_number > 1:
-            history = guarded_read("bio_memory_read", lambda: store.history(target, memory_id))
-            first = history[0] if history else revision
+        # v1.1 C: the memory's dates need its revisions (one read, also for a memory with one revision).
+        history = guarded_read("bio_memory_read", lambda: store.history(target, memory_id))
+        first = history[0] if history else revision
         flag = _flag_in_force(access.control, store, memory_id) if revision_id is None else None
         flagged = {"flags": ["wrong"]} if flag else {"flags": []}
-        return {**_revision_dict(revision), **_space_fields(resolution, access),
+        return {**_revision_dict(revision), **_space_fields(resolution, access), "today": dates.today(),
+                **dates.fields(list(history)),
                 "author": shown_author(revision), "created_by": shown_author(first), **flagged, **note}
 
     @server.tool()
@@ -689,7 +705,8 @@ def create_mcp_server(
         resolution, note = found_without_space(resolution, memory_id, space, project, namespace)
         target = _curated(resolution, scope)
         revisions = guarded_read("bio_memory_history", lambda: store.history(target, memory_id))
-        result = {"memory_id": memory_id, **_space_fields(resolution, access), **note,
+        result = {"memory_id": memory_id, **_space_fields(resolution, access), **note, "today": dates.today(),
+                  **dates.fields(list(revisions)),  # v1.1 C: the memory's dates
                   "revisions": [{**_revision_dict(revision), "author": shown_author(revision)} for revision in revisions]}
         moves = _moves_of(memory_id)
         if moves:  # v0.5 V2 (M13): moves between spaces are not revisions; listed beside them

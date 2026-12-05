@@ -145,7 +145,9 @@ class McpAuthorTests(unittest.TestCase):
         hit = found["results"][0]
         # Rule change, v0.5 V2 (owner 2026-11-24): every hit also names its space. V4 (BIO_CE_V05_MODEL.md §9.4): no
         # "stage" (only memories are searched).
-        self.assertEqual(set(hit), (EARLIER_SEARCH_FIELDS - {"stage"}) | {"author", "space"})
+        # Rule change, v1.1 C (owner 2026-12-05): each hit also gives its memory's dates.
+        self.assertEqual(set(hit), (EARLIER_SEARCH_FIELDS - {"stage"}) | {"author", "space", "first_saved",
+                                                                         "last_changed", "days_ago"})
         self.assertEqual(hit["author"], "codex")
         self.assertFalse({"author", "handled_by", "origin"} & set(hit["source"]["metadata"]), hit["source"])
         self.assertNotIn("gpt-5.5-codex", json.dumps(found))

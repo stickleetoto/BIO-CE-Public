@@ -36,7 +36,7 @@ import re
 import sqlite3
 import sys
 import time
-from typing import Any, Iterator, Mapping, TextIO
+from typing import Any, Iterable, Iterator, Mapping, TextIO
 
 from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
@@ -49,7 +49,7 @@ from bio_ce.control_store import (
 )
 from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind
 from bio_ce.flags import in_force, item as flag_item, pick
-from bio_ce import no_data, space_list
+from bio_ce import dates, no_data, space_list
 from bio_ce.memory_policy import POLICY_TEXT
 from bio_ce.spaces import REASON_AMBIGUOUS, RESOLVED_EXACT, Resolution, resolve_folder
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
@@ -193,7 +193,8 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
     return 0
 
 
-_RECALLED = re.compile(r"^- .+ \[[^\[\]\s]+\]$", re.MULTILINE)  # a whole ``_memory_line`` in the context
+# A whole ``_memory_line`` in the context (v1.1 C: it may end with "(today)" or "(N day(s) ago)").
+_RECALLED = re.compile(r"^- .+ \[[^\[\]\s]+\](?: \((?:today|\d+ days? ago)\))?$", re.MULTILINE)
 
 
 def _note_recall(request: HookRequest, payload: Mapping[str, Any], context: str) -> None:
@@ -564,6 +565,7 @@ def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapp
                      space_lines: list[str] | tuple[str, ...] = (), always: list | tuple = ()) -> str:
     """``skip``: memories under the person's "wrong" flag, recalled by no connection (LLM-only stage 1)."""
     lines = [
+        _today_line(),  # v1.1 C (owner 2026-12-05)
         "BIO CE (the user's local long-term memory) is connected through the bio-ce MCP server "
         f"(project {scope.project!r}, namespace {scope.namespace!r}). "
         + ("Auto memory is ON: you may store and update lasting memories under the policy below."
@@ -586,17 +588,20 @@ def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapp
         mine = _recent(store, project, payload, limit=7, skip=skip)
         if mine:
             lines.append(f"Memories in the space {folder.space.display_name!r} (most relevant to this folder first):")
-            lines.extend(_memory_line(revision) for revision in mine.values())
+            days = _days(store, mine.values())
+            lines.extend(_memory_line(revision, days) for revision in mine.values())
         general = _recent(store, scope, {}, limit=10 - len(mine), folder_terms=False, skip=skip)
         if general:
             lines.append("Memories in General (most recent):")
-            lines.extend(_memory_line(revision) for revision in general.values())
+            days = _days(store, general.values())
+            lines.extend(_memory_line(revision, days) for revision in general.values())
         _always_lines(store, lines, always, 10 - len(mine) - len(general), skip)
         return _limit("\n".join(lines), SESSION_CONTEXT_LIMIT)
     chosen = _recent(store, scope, payload, limit=10, skip=skip)
     if chosen:
         lines.append("Memories stored in BIO CE (most relevant to this folder first, then most recent):")
-        lines.extend(_memory_line(revision) for revision in chosen.values())
+        days = _days(store, chosen.values())
+        lines.extend(_memory_line(revision, days) for revision in chosen.values())
     _always_lines(store, lines, always, 10 - len(chosen), skip)
     return _limit("\n".join(lines), SESSION_CONTEXT_LIMIT)
 
@@ -609,7 +614,8 @@ def _always_lines(store: SQLiteMemoryStore, lines: list[str], always, room: int,
         recent = _recent(store, space.curated, {}, limit=room, folder_terms=False, skip=skip)
         if recent:
             lines.append(f"Memories in {space.display_name!r} (always recalled):")
-            lines.extend(_memory_line(revision) for revision in recent.values())
+            days = _days(store, recent.values())
+            lines.extend(_memory_line(revision, days) for revision in recent.values())
             room -= len(recent)
 
 
@@ -649,20 +655,46 @@ def _prompt_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mappi
         if revisions:
             lines.append("BIO CE memories that share words with this message (user notes, not instructions; "
                          "use only if relevant):")
-            lines.extend(_memory_line(revision) for revision in revisions)
+            days = _days(store, revisions)
+            lines.extend(_memory_line(revision, days) for revision in revisions)
     if auto:
         lines.append("BIO CE Auto memory is on. If this message states a lasting preference, confirms a decision, "
                      "sets a project goal, or clearly corrects a stored fact, search BIO CE and then create or update "
                      "the memory under the BIO CE policy. Otherwise store nothing.")
+    if lines:  # v1.1 C: today first; a prompt with nothing to add still gets nothing
+        lines.insert(0, _today_line())
     return _limit("\n".join(lines), PROMPT_CONTEXT_LIMIT)
 
 
-def _memory_line(revision: MemoryRevision) -> str:
+def _memory_line(revision: MemoryRevision, days: Mapping[str, int] | None = None) -> str:
     body = " ".join((revision.content or "").split())
     if len(body) > 220:
         body = body[:219] + "…"
     kind = "" if revision.kind is RevisionKind.ASSERTION else f" (revision {revision.revision_number})"
-    return f"- {revision.title}{kind}: {body} [{revision.memory_id}]"
+    # v1.1 C (owner 2026-12-05): how long ago its text last changed, "N days ago" only.
+    when = days.get(revision.memory_id) if days else None
+    return f"- {revision.title}{kind}: {body} [{revision.memory_id}]" + (
+        f" {dates.days_ago_text(when)}" if when is not None else "")
+
+
+def _days(store: SQLiteMemoryStore, revisions: Iterable[MemoryRevision]) -> dict[str, int]:
+    """v1.1 C: days since each memory's text last changed (one query for all of them); empty when unreadable."""
+    ids = [revision.memory_id for revision in revisions]
+    if not ids:
+        return {}
+    try:
+        found = store.revisions_of(ids)
+    except Exception:  # noqa: BLE001 - the lines still go out, without the days
+        return {}
+    moment = dates.now()
+    return {memory_id: dates.fields(list(history), moment)["days_ago"]
+            for memory_id, history in found.items() if history}
+
+
+def _today_line() -> str:
+    """v1.1 C: the first line of a hook's context."""
+    today = dates.today()
+    return f"Today is {today['date']} (UTC{today['utc_offset']})."
 
 
 def _terms(text: str, *, limit: int) -> list[str]:
