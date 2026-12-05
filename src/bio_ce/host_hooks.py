@@ -889,8 +889,9 @@ BIO_TOOLS = (
     "bio_space_list",
     "bio_space_create",
     "bio_memory_move",
+    "bio_memory_list",  # v1.1 B: an approval made before it is outdated too, offered the same way
 )
-V05_TOOLS = BIO_TOOLS[-3:]
+V05_TOOLS = BIO_TOOLS[6:]  # every tool after the first six: missing ones make an approval outdated
 _CODEX_MARKER = "# Added by BIO CE: Auto memory lets Codex call this BIO CE tool without asking."
 # One approval table of one of BIO CE's own tools that holds only ``approval_mode = "approve"``, with or without the
 # comment above it: Codex saves config.toml again from what it read and drops comments (owner's PC, 2026-11-30), so the

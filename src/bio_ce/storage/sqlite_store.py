@@ -60,6 +60,28 @@ class RetractedMemory:
     retracted_at: str
 
 
+@dataclass(frozen=True, slots=True)
+class MetaSource:
+    """The part of a revision's source that RevisionMeta carries."""
+    source_type: str
+    metadata: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class RevisionMeta:
+    """A revision without its title and text (v1.1 B): what bio_ce.dates needs, and where the memory is now.
+    ``source`` holds only ``source_type`` and the author's kind and ``reverted_to``."""
+    memory_id: str
+    revision_id: str
+    kind: RevisionKind
+    recorded_at: str
+    source: MetaSource
+    scope: MemoryScope
+    current: bool
+    title: str | None = None
+    content: str | None = None
+
+
 class SQLiteMemoryStore:
     """An exact-scope, append-only revision store backed by SQLite FTS5.
 
@@ -492,6 +514,48 @@ class SQLiteMemoryStore:
                     scope = MemoryScope(str(row["memory_project"]), str(row["memory_namespace"]))
                     found.setdefault(str(row["memory_id"]), []).append(_row_to_revision(row, scope))
         return {memory_id: tuple(items) for memory_id, items in found.items()}
+
+    def revision_meta(self, scopes: Sequence[MemoryScope]) -> dict[str, list["RevisionMeta"]]:
+        """v1.1 B (owner 2026-12-05, N5): the revisions of every memory in these scopes WITHOUT their text, oldest
+        first, in one read transaction: enough for the memory's dates (bio_ce.dates) and its order in a list.
+        Retracted memories are included (their current revision is a retraction); callers leave them out. Reads
+        only; no access check; existing indexes only."""
+        wanted = list(dict.fromkeys((scope.project, scope.namespace) for scope in scopes))
+        if not wanted:
+            return {}
+        found: dict[str, list[RevisionMeta]] = {}
+        scopes_by_key = {pair: MemoryScope(*pair) for pair in wanted}
+        kinds = {kind.value: kind for kind in RevisionKind}
+        empty: dict[str, object] = {}
+        rows: list = []
+        with self._read_transaction():
+            # One query per space in one read transaction: with the spaces joined by OR, SQLite left the scope index
+            # and took 3 s for 100,000 memories. Only the author of a revision that put an earlier text back matters
+            # for the dates: the JSON is read only for rows that name reverted_to.
+            for project, namespace in wanted:
+                rows.extend(self._connection.execute(
+                    "SELECT r.memory_id, r.revision_id, r.kind, r.recorded_at, r.source_type, "
+                    "CASE WHEN instr(r.source_metadata_json, 'reverted_to') > 0 "
+                    "THEN json_extract(r.source_metadata_json, '$.author.kind') END, "
+                    "CASE WHEN instr(r.source_metadata_json, 'reverted_to') > 0 "
+                    "THEN json_extract(r.source_metadata_json, '$.author.reverted_to') END, "
+                    "m.project, m.namespace, r.revision_id = m.current_revision_id "
+                    "FROM memories AS m JOIN revisions AS r ON r.memory_id = m.memory_id "
+                    "WHERE m.project = ? AND m.namespace = ? ORDER BY r.memory_id, r.revision_number",
+                    (project, namespace)).fetchall())
+        for memory_id, revision_id, kind, recorded_at, source_type, author_kind, reverted_to, project, namespace, \
+                current in rows:
+            metadata = empty
+            if author_kind is not None:
+                author = {"kind": author_kind}
+                if reverted_to is not None:
+                    author["reverted_to"] = reverted_to
+                metadata = {"author": author}
+            found.setdefault(memory_id, []).append(RevisionMeta(
+                memory_id=memory_id, revision_id=revision_id, kind=kinds[kind], recorded_at=recorded_at,
+                source=MetaSource(source_type=source_type, metadata=metadata),
+                scope=scopes_by_key[(project, namespace)], current=bool(current)))
+        return found
 
     def memories_by_author(self, connection_id: str, *, start: str, end: str) -> list[str]:
         """Ids of memories (any space, current or retracted) with a revision an AI connection wrote, recorded in
@@ -1178,4 +1242,5 @@ def _row_to_revision(row: sqlite3.Row, scope: MemoryScope) -> MemoryRevision:
     )
 
 
-__all__ = ["INBOX_SUFFIX", "KEPT_SUFFIX", "PurgeResult", "RetractedMemory", "SQLiteMemoryStore", "is_inbox_namespace"]
+__all__ = ["INBOX_SUFFIX", "KEPT_SUFFIX", "PurgeResult", "RetractedMemory", "RevisionMeta", "SQLiteMemoryStore",
+           "is_inbox_namespace"]

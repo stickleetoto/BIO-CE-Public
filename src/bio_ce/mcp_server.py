@@ -23,8 +23,13 @@ the bound scope exactly. A scope string never grants access by itself.
 
 from __future__ import annotations
 
+import base64
+import binascii
+from datetime import date, datetime, timedelta, timezone
+import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 import sqlite3
@@ -118,6 +123,7 @@ TOOL_NAMES = (
     "bio_space_list",  # v0.5 V2 (owner 2026-11-24): the spaces with description, kind and count
     "bio_space_create",  # v0.5 V2: a project space, refused for the same normalized name (no daily cap since 11-30)
     "bio_memory_move",  # v0.5 V2: between spaces, recorded and undoable (no hourly brake since 11-30)
+    "bio_memory_list",  # v1.1 B (owner 2026-12-05): a space's memories without a search word, newest change first
 )
 _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
@@ -707,11 +713,101 @@ def create_mcp_server(
         revisions = guarded_read("bio_memory_history", lambda: store.history(target, memory_id))
         result = {"memory_id": memory_id, **_space_fields(resolution, access), **note, "today": dates.today(),
                   **dates.fields(list(revisions)),  # v1.1 C: the memory's dates
-                  "revisions": [{**_revision_dict(revision), "author": shown_author(revision)} for revision in revisions]}
+                  "revisions": [{**_revision_dict(revision), "author": shown_author(revision)}
+                                for revision in revisions]}
         moves = _moves_of(memory_id)
         if moves:  # v0.5 V2 (M13): moves between spaces are not revisions; listed beside them
             result["moves"] = moves
         return result
+
+    @server.tool()
+    def bio_memory_list(
+        space: Annotated[str | None, Field(description=(
+            "Optional BIO CE space by name. Omit it for every space this connection can read except Personal; "
+            "'Personal' only when the user asks about personal matters. A name that matches no space is refused."))]
+        = None,
+        days: Annotated[int | None, Field(ge=1, le=36500, description=(
+            "Optional. Only memories whose text changed in the last N days (today and the N days before it). "
+            "Not together with since."))] = None,
+        since: Annotated[str | None, Field(description=(
+            "Optional day YYYY-MM-DD (the PC's time zone): only memories whose text changed on or after it."))] = None,
+        until: Annotated[str | None, Field(description=(
+            "Optional day YYYY-MM-DD: only memories whose text changed on or before it."))] = None,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        cursor: Annotated[str | None, Field(description="next_cursor from the previous page.")] = None,
+        project: OptionalProject = None,
+        namespace: OptionalNamespace = None,
+    ) -> dict[str, Any]:
+        """List memories without a search word, the most recently changed text first: titles and dates, no text
+        (bio_memory_read gives it). Use it to look through a space, to find what changed recently, or when a search
+        found nothing. A memory moved between spaces keeps the day its text last changed."""
+        return guarded_read("bio_memory_list", lambda: listing(space, days, since, until, limit, cursor, project,
+                                                               namespace))
+
+    def listing(space: str | None, days: int | None, since: str | None, until: str | None, limit: int,
+                cursor: str | None, project: str | None, namespace: str | None) -> dict[str, Any]:
+        if days is not None and since is not None:
+            raise ToolError("The request is invalid: pass days or since, not both (invalid_request). Nothing was read. "
+                            "Next: send it again with one of them.")
+        first = _list_day(since, "since")
+        last = _list_day(until, "until")
+        after = _list_cursor(cursor)
+        moment = dates.now()
+        if days is not None:
+            first = _local_today(moment) - timedelta(days=days)
+        # The day bounds as stored-time text (UTC), so 100,000 memories are compared without a date each.
+        low = _day_start_key(first) if first is not None else None
+        high = _day_start_key(last + timedelta(days=1)) if last is not None else None
+        control_store = access.control
+        resolution = None
+        if space is None and project is None and namespace is None and control_store is not None \
+                and (scope.project, scope.namespace) == (GENERAL_PROJECT, CURATED_NAMESPACE):
+            chosen = [item for item in control_store.spaces()
+                      if not item.is_personal and control_store.space_access(connection_id, item)[0]]
+        else:
+            resolution = resolve(space, project, namespace, write=False)
+            chosen = [resolution.space]
+        where = {}
+        for item in chosen:
+            target = _curated(Resolution(item, RESOLVED_EXACT), scope)
+            where[(target.project, target.namespace)] = item
+        meta = store.revision_meta([MemoryScope(*key) for key in where])
+        flagged = flagged_ids(control_store, store)
+        texts = store.revisions_of([memory_id for memory_id, revisions in meta.items()
+                                    if dates.needs_texts(revisions)])
+        rows = []  # (sort key, memory id, first saved (stored time), last changed (stored time), space)
+        for memory_id, revisions in meta.items():
+            current = revisions[-1]
+            if memory_id in flagged or not current.current or current.kind is RevisionKind.RETRACTION:
+                continue
+            if len(revisions) == 1:
+                changed = current.recorded_at
+            else:
+                full = texts.get(memory_id) or revisions
+                changed = dates.content_days(full)[full[-1].revision_id]
+            key = _sort_key(changed)
+            if (low is not None and key < low) or (high is not None and key >= high):
+                continue
+            rows.append((key, memory_id, revisions[0].recorded_at, changed,
+                         where[(current.scope.project, current.scope.namespace)]))
+        rows.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        total = len(rows)
+        if after is not None:
+            rows = [row for row in rows if (row[0], row[1]) < after]
+        page, more = rows[:limit], len(rows) > limit
+        titles = {memory_id: revisions[-1].title
+                  for memory_id, revisions in store.revisions_of([row[1] for row in page]).items()}
+        items = []
+        for _, memory_id, saved, changed, where_space in page:
+            changed_day = dates.day_of(changed)
+            items.append({"memory_id": memory_id, "title": titles.get(memory_id, ""),
+                          "space": where_space.display_name, "first_saved": dates.day_of(saved).isoformat(),
+                          "last_changed": changed_day.isoformat(), "days_ago": dates.days_ago(changed_day, moment)})
+        answer = {**(_space_fields(resolution, access) if resolution is not None else {}),
+                  "today": dates.today(moment), "total": total, "items": items}
+        if more:
+            answer["next_cursor"] = _cursor_text(page[-1][0], page[-1][1])
+        return answer
 
     @server.tool()
     def bio_memory_create(
@@ -1180,6 +1276,66 @@ def _end_process(close: Callable[[], None]) -> None:
         close()
     finally:
         os._exit(0)
+
+
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _list_day(value: str | None, name: str) -> date | None:
+    """A ``since``/``until`` day of bio_memory_list (v1.1 B), or refused."""
+    if value is None:
+        return None
+    try:
+        if _DAY.fullmatch(value.strip()):
+            return date.fromisoformat(value.strip())
+    except ValueError:
+        pass
+    raise ToolError(f"The request is invalid: {name} must be a day written YYYY-MM-DD, for example 2026-12-01 "
+                    "(invalid_request). Nothing was read. Next: send it again with such a day, or use days.")
+
+
+def _local_today(moment: datetime) -> date:
+    return moment.astimezone().date()
+
+
+_STORED_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z")
+
+
+def _day_start_key(day: date) -> str:
+    """The first moment of a local calendar day, as a sort key."""
+    return datetime.combine(day, datetime.min.time()).astimezone().astimezone(timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _sort_key(recorded_at: str) -> str:
+    """A stored timestamp as fixed-width UTC text, so the list order and the cursor compare as text."""
+    text = str(recorded_at).strip()
+    if _STORED_TIME.fullmatch(text):  # how BIO CE stores every time (utc_now, normalize_timestamp)
+        return text[:-1]
+    moment = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
+
+
+def _cursor_text(key: str, memory_id: str) -> str:
+    raw = json.dumps([key, memory_id], separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _list_cursor(value: str | None) -> tuple[str, str] | None:
+    """The place a page of bio_memory_list ended (``next_cursor``), or refused."""
+    if value is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+        key, memory_id = json.loads(raw.decode("utf-8"))
+        if isinstance(key, str) and isinstance(memory_id, str):
+            return key, memory_id
+    except (binascii.Error, UnicodeDecodeError, ValueError, TypeError):
+        pass
+    raise ToolError("The request is invalid: cursor is not a next_cursor BIO CE gave (invalid_request). Nothing was "
+                    "read. Next: send it again with the next_cursor of the previous page, or without cursor.")
 
 
 def _require_exact_scope(configured: MemoryScope, project: str | None, namespace: str | None) -> None:

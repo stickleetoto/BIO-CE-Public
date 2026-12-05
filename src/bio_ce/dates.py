@@ -70,9 +70,24 @@ def _author(metadata: Mapping[str, Any]) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _is_retraction(revision: Any) -> bool:
+    kind = getattr(revision, "kind", None)
+    if kind is not None:
+        return str(getattr(kind, "value", kind)) == "retraction"
+    return getattr(revision, "content", None) is None
+
+
+def needs_texts(revisions: Iterable[Any]) -> bool:
+    """True when the dates need the revisions' titles and texts: an undo from before authors were recorded is dated
+    by the earlier revision with the same text (v1.1 B reads the texts only for such memories)."""
+    return any(revision.source.source_type == OLD_UNDO_SOURCE
+               and not _author(revision.source.metadata).get("reverted_to") for revision in revisions)
+
+
 def content_days(revisions: Iterable[Any]) -> dict[str, str]:
     """``recorded_at`` of the text each revision shows, by revision id (revisions oldest first). Each item needs
-    ``revision_id``, ``recorded_at``, ``title``, ``content`` and ``source`` (``source_type``, ``metadata``)."""
+    ``revision_id``, ``recorded_at``, ``kind``, ``title``, ``content`` and ``source`` (``source_type``, ``metadata``);
+    ``title`` and ``content`` are used only when ``needs_texts`` says so."""
     shown: dict[str, str] = {}
     texts: list[tuple[str, Any, str]] = []  # (title, content, day) of the revisions seen
     previous: str | None = None
@@ -88,7 +103,7 @@ def content_days(revisions: Iterable[Any]) -> dict[str, str]:
             same = [when for title, content, when in texts
                     if title == revision.title and content == revision.content]
             day = same[-1] if same else revision.recorded_at
-        elif getattr(revision, "content", None) is None and previous is not None:
+        elif _is_retraction(revision) and previous is not None:
             day = previous  # a retraction changes no text
         else:
             day = revision.recorded_at
@@ -119,4 +134,4 @@ def fields(revisions: list[Any], moment: datetime | None = None) -> dict[str, An
     return result
 
 
-__all__ = ["content_days", "day_of", "days_ago", "days_ago_text", "fields", "now", "today"]
+__all__ = ["content_days", "day_of", "days_ago", "days_ago_text", "fields", "needs_texts", "now", "today"]
