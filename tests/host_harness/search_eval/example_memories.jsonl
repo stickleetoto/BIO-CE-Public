@@ -1,0 +1,21 @@
+# Synthetic memories for the 20 example questions (made-up projects and people; no real data).
+{"key": "m01", "space": "Games", "title": "NOVAFORGE art direction", "content": "NOVAFORGE uses a soft pastel palette and rounded UI corners."}
+{"key": "m02", "space": "Games", "title": "NOVAFORGE save system", "content": "NOVAFORGE saves the game every 5 minutes and on quit."}
+{"key": "m03", "space": "Games", "title": "노바포지 출시 목표", "content": "노바포지는 내년 봄에 데모를 낸다."}
+{"key": "m04", "space": "General", "title": "Editor theme", "content": "The user prefers a dark theme in every editor."}
+{"key": "m05", "space": "General", "title": "Coffee", "content": "The user drinks coffee with oat milk, no sugar."}
+{"key": "m06", "space": "General", "title": "회의 시간", "content": "사용자는 오전 회의를 피하고 오후 2시 이후를 선호한다."}
+{"key": "m07", "space": "General", "title": "Commit messages", "content": "Commit messages are short, in English, imperative mood."}
+{"key": "m08", "space": "Research", "title": "Paper reading", "content": "The user reads papers on the tablet and keeps notes in Markdown."}
+{"key": "m09", "space": "Research", "title": "참고 문헌 관리", "content": "참고 문헌은 Zotero로 관리한다."}
+{"key": "m10", "space": "General", "title": "Python indentation", "content": "The user uses tabs, not spaces, in Python."}
+{"key": "m11", "space": "Games", "title": "KITE RUN frame rate", "content": "KITE RUN targets 60 frames per second on handheld devices."}
+{"key": "m12", "space": "Games", "title": "카이트런 조작 방식", "content": "카이트런은 한 손 터치로만 조작한다."}
+{"key": "m13", "space": "General", "title": "Running", "content": "The user runs 5 km three times a week in the morning."}
+{"key": "m14", "space": "General", "title": "알레르기", "content": "사용자는 땅콩 알레르기가 있다."}
+{"key": "m15", "space": "General", "title": "Backup habit", "content": "The user backs up the laptop every Sunday to an external disk."}
+{"key": "m16", "space": "Research", "title": "Experiment naming", "content": "Experiments are named date-topic-version, for example 2026-12-01-cache-v2."}
+{"key": "m17", "space": "General", "title": "Language", "content": "The user wants answers in Spanish, with short paragraphs."}
+{"key": "m18", "space": "General", "title": "Keyboard", "content": "The user types on a split ergonomic keyboard."}
+{"key": "m19", "space": "Games", "title": "NOVAFORGE audio", "content": "NOVAFORGE music is lo-fi with a slow tempo."}
+{"key": "m20", "space": "General", "title": "Travel", "content": "The user prefers trains over planes for trips under four hours."}

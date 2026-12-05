@@ -1,0 +1,23 @@
+# 20 example questions for the synthetic memories (example_memories.jsonl). "expected" holds example keys here; in a
+# real file it holds memory ids. kinds: exact (same words), spelling (English/Korean spelling of a name), wording
+# (same meaning, other words), question (a natural question).
+{"id": "q01", "kind": "exact", "question": "NOVAFORGE art direction", "expected": ["m01"]}
+{"id": "q02", "kind": "spelling", "question": "노바포지 아트 방향", "expected": ["m01"], "other_words": ["NOVAFORGE art"]}
+{"id": "q03", "kind": "spelling", "question": "NOVAFORGE release goal", "expected": ["m03"], "other_words": ["노바포지 출시"]}
+{"id": "q04", "kind": "wording", "question": "Which color scheme does the user like for code editors?", "expected": ["m04"], "other_words": ["editor theme"]}
+{"id": "q05", "kind": "exact", "question": "coffee", "expected": ["m05"]}
+{"id": "q06", "kind": "wording", "question": "What does the user put in their latte?", "expected": ["m05"], "other_words": ["coffee milk"]}
+{"id": "q07", "kind": "question", "question": "미팅은 언제가 좋아?", "expected": ["m06"], "other_words": ["회의"]}
+{"id": "q08", "kind": "exact", "question": "commit messages", "expected": ["m07"]}
+{"id": "q09", "kind": "wording", "question": "How do I read research articles?", "expected": ["m08"], "other_words": ["papers"]}
+{"id": "q10", "kind": "spelling", "question": "reference manager", "expected": ["m09"], "other_words": ["참고 문헌"]}
+{"id": "q11", "kind": "wording", "question": "tabs or spaces", "expected": ["m10"]}
+{"id": "q12", "kind": "spelling", "question": "카이트런 프레임", "expected": ["m11"], "other_words": ["KITE RUN frame rate"]}
+{"id": "q13", "kind": "spelling", "question": "KITE RUN controls", "expected": ["m12"], "other_words": ["카이트런 조작"]}
+{"id": "q14", "kind": "wording", "question": "jogging routine", "expected": ["m13"], "other_words": ["running"]}
+{"id": "q15", "kind": "question", "question": "Is there any food the user can't eat?", "expected": ["m14"], "other_words": ["알레르기"]}
+{"id": "q16", "kind": "exact", "question": "backup", "expected": ["m15"]}
+{"id": "q17", "kind": "question", "question": "How should I name a new experiment?", "expected": ["m16"], "other_words": ["experiment naming"]}
+{"id": "q18", "kind": "wording", "question": "what language should replies be in", "expected": ["m17"], "other_words": ["Spanish answers"]}
+{"id": "q19", "kind": "exact", "question": "keyboard", "expected": ["m18"]}
+{"id": "q20", "kind": "wording", "question": "Does the user like to fly?", "expected": ["m20"], "other_words": ["planes trains"]}
