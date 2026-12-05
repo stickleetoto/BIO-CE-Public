@@ -38,7 +38,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from bio_ce import display_version, no_data
-from bio_ce.authorship import author_name, author_of, without_authorship
+from bio_ce.authorship import author_name, shown_author, without_authorship
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
@@ -396,6 +396,48 @@ def create_mcp_server(
                             "General instead.")
         return _check_access(Resolution(PERSONAL_SPACE, RESOLVED_EXACT), write, PERSONAL_SPACE.display_name)
 
+    def elsewhere(memory_id: str, current: Any) -> Any:
+        """v1.1 E-6 (owner 2026-12-05): the readable space a memory is in when it is not in ``current``. Never
+        Personal or an inbox: a memory there stays hidden, exactly like one that does not exist."""
+        control_store = access.control
+        if control_store is None or getattr(current, "space_id", None) == "bound":
+            return None
+        try:
+            location = store.location(memory_id)
+            if location is None:
+                return None
+            for item in control_store.spaces():
+                if (item.curated.project, item.curated.namespace) == tuple(location) \
+                        and item.space_id != current.space_id and not item.is_personal \
+                        and control_store.space_access(connection_id, item)[0]:
+                    return item
+        except (ValidationError, ControlStoreError, sqlite3.Error):
+            return None
+        return None
+
+    def found_without_space(resolution: Resolution, memory_id: str, space: str | None, project: str | None,
+                            namespace: str | None) -> tuple[Resolution, dict[str, str]]:
+        """v1.1 E-6: reading (or listing the history of) a memory without naming a space looks in General first; when
+        it is not there but in another readable space, that space is used and the answer says so. Only for reads."""
+        if space is not None or project is not None or namespace is not None:
+            return resolution, {}
+        try:
+            if store.location(memory_id) == (_curated(resolution, scope).project,
+                                             _curated(resolution, scope).namespace):
+                return resolution, {}
+        except (ValidationError, sqlite3.Error):
+            return resolution, {}
+        found = elsewhere(memory_id, resolution.space)
+        if found is None:
+            return resolution, {}
+        name = found.display_name
+        return Resolution(found, RESOLVED_EXACT), {
+            "note": f"Found in the space {name!r} (no space was given). To change it, pass space={name!r}."}
+
+    def wrong_space(found: Any, current: Any) -> ToolError:
+        return ToolError(f"This memory is in the space {found.display_name!r}, not {current.display_name!r}. Nothing "
+                         f"was changed. Next: send it again with space={found.display_name!r}.")
+
     def _check_access(resolution: Resolution, write: bool, space: str | None) -> Resolution:
         control_store = access.control
         can_read, can_write = control_store.space_access(connection_id, resolution.space)
@@ -517,13 +559,15 @@ def create_mcp_server(
                        "descriptions), or space='General' when no space fits.", suggested_spaces=names)
 
     def guarded_write(name: str, action: Callable[[AutoMemoryWriter], dict[str, Any]], *, space: str | None,
-                      project: str | None, namespace: str | None, ctx: Context | None = None) -> dict[str, Any]:
+                      project: str | None, namespace: str | None, ctx: Context | None = None,
+                      memory_id: str | None = None) -> dict[str, Any]:
         with request_activity():
-            return _guarded_write(name, action, space, project, namespace, _client_info(ctx))
+            return _guarded_write(name, action, space, project, namespace, _client_info(ctx), memory_id)
 
     def _guarded_write(name: str, action: Callable[[AutoMemoryWriter], dict[str, Any]], space: str | None,
                        project: str | None, namespace: str | None,
-                       client: dict[str, Any] | None = None) -> dict[str, Any]:
+                       client: dict[str, Any] | None = None, memory_id: str | None = None) -> dict[str, Any]:
+        resolution = None
         try:
             resolution = resolve(space, project, namespace, write=True)
             writer = access.writer(database_path, _curated(resolution, scope), client)
@@ -532,6 +576,11 @@ def create_mcp_server(
         except AccessDenied as exc:
             raise ToolError(str(exc)) from None
         except MemoryNotFoundError:
+            # v1.1 E-6: a change given the wrong space is not done; it says which space (never Personal: a memory
+            # there gets exactly the error a memory that does not exist gets).
+            found = elsewhere(memory_id, resolution.space) if memory_id and resolution is not None else None
+            if found is not None:
+                raise wrong_space(found, resolution.space) from None
             raise ToolError("Memory is unavailable in the requested scope.") from None
         except SnapshotChangedError:
             # Another writer changed a memory while this one read (2026-12-03). As the read tools say it; mcp 2.x
@@ -615,6 +664,7 @@ def create_mcp_server(
         """
         called("bio_memory_read")
         resolution = guarded_read("bio_memory_read", lambda: resolve(space, project, namespace, write=False))
+        resolution, note = found_without_space(resolution, memory_id, space, project, namespace)
         target = _curated(resolution, scope)
         revision = guarded_read("bio_memory_read", lambda: store.read(target, memory_id, revision_id=revision_id))
         first = revision
@@ -624,7 +674,7 @@ def create_mcp_server(
         flag = _flag_in_force(access.control, store, memory_id) if revision_id is None else None
         flagged = {"flags": ["wrong"]} if flag else {"flags": []}
         return {**_revision_dict(revision), **_space_fields(resolution, access),
-                "author": author_of(revision), "created_by": author_of(first), **flagged}
+                "author": shown_author(revision), "created_by": shown_author(first), **flagged, **note}
 
     @server.tool()
     def bio_memory_history(
@@ -636,10 +686,11 @@ def create_mcp_server(
         """List every revision of a current memory, oldest first, with its source and its author (as in
         bio_memory_read)."""
         resolution = guarded_read("bio_memory_history", lambda: resolve(space, project, namespace, write=False))
+        resolution, note = found_without_space(resolution, memory_id, space, project, namespace)
         target = _curated(resolution, scope)
         revisions = guarded_read("bio_memory_history", lambda: store.history(target, memory_id))
-        result = {"memory_id": memory_id, **_space_fields(resolution, access),
-                  "revisions": [{**_revision_dict(revision), "author": author_of(revision)} for revision in revisions]}
+        result = {"memory_id": memory_id, **_space_fields(resolution, access), **note,
+                  "revisions": [{**_revision_dict(revision), "author": shown_author(revision)} for revision in revisions]}
         moves = _moves_of(memory_id)
         if moves:  # v0.5 V2 (M13): moves between spaces are not revisions; listed beside them
             result["moves"] = moves
@@ -710,7 +761,7 @@ def create_mcp_server(
         return guarded_write("bio_memory_update", lambda writer: writer.update(
             memory_id=memory_id, expected_revision_id=expected_revision_id, title=title, content=content,
             change_type=change_type, confidence=confidence, evidence=evidence, reason=reason, model=model,
-        ), space=space, project=project, namespace=namespace, ctx=ctx)
+        ), space=space, project=project, namespace=namespace, ctx=ctx, memory_id=memory_id)
 
     @server.tool()
     def bio_memory_retract(
@@ -730,7 +781,7 @@ def create_mcp_server(
         """
         return guarded_write("bio_memory_retract", lambda writer: writer.request_retract(
             memory_id=memory_id, expected_revision_id=expected_revision_id, reason=reason,
-        ), space=space, project=project, namespace=namespace)
+        ), space=space, project=project, namespace=namespace, memory_id=memory_id)
 
     @server.tool()
     def bio_space_create(
@@ -831,6 +882,16 @@ def create_mcp_server(
                 return refused("personal_out", "Only the user moves memories out of Personal.",
                                "Leave it in Personal; the user can move it in BIO CE.")
             # Owner 2026-11-30: no move brake any more (it was 30 per connection per hour, M3).
+            # v1.1 E-6 (owner 2026-12-05): a memory given the wrong source space is not moved, nor is any other in
+            # this call; the answer says where it is. (A memory in Personal stays hidden, as one that does not exist.)
+            astray = [(memory_id, found) for memory_id in memory_ids
+                      for found in [elsewhere(memory_id, source)] if found is not None]
+            if astray:
+                where = ", ".join(f"{memory_id} is in {found.display_name!r}" for memory_id, found in astray)
+                raise ToolError(f"Not every memory is in the space {source.display_name!r}: {where}. Nothing was "
+                                "moved. Next: send them again with space="
+                                + " / space=".join(sorted({repr(found.display_name) for _id, found in astray}))
+                                + " (one call per space).")
             if source.space_id == target.space_id:
                 return {"status": "done", "moved": [], "already_in_target": [], "refused": [],
                         "not_found": [], "note": "The memories are already in that space."}
@@ -1194,7 +1255,7 @@ def _search_hit_dict(hit: SearchHit) -> dict[str, Any]:
         "recorded_at": hit.recorded_at,
         "valid_from": hit.valid_from,
         "valid_until": hit.valid_until,
-        "author": author_name(author_of(hit.source)),
+        "author": author_name(shown_author(hit.source)),
         **({"truncated": True} if hit.truncated else {}),  # v1.1 (owner 2026-12-05): only when the preview was cut
     }
 

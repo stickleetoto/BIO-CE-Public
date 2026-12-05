@@ -43,6 +43,7 @@ from bio_ce.core.models import (
     validate_revision_id,
 )
 from bio_ce.memory_policy import (
+    CATEGORIES,
     DUPLICATE,
     INVALID_REQUEST,
     REFUSAL_NEXT_STEPS,
@@ -78,6 +79,13 @@ AUTO_SOURCE_TYPE = "ai-auto-memory"
 APPROVED_SOURCE_TYPE = "ai-suggested-user-approved"
 MAX_WRITES_PER_HOUR = 30
 SIMILAR_READ_TRIES = 3  # the read before a save, again when another writer changed a memory meanwhile
+
+
+def _category_of(revision: Any) -> str:
+    """The memory's category as its current revision records it ("" when that revision has none, or when an update
+    before v1.1 overwrote it with a change type that is not also a category)."""
+    kind = (getattr(getattr(revision, "source", None), "metadata", None) or {}).get("kind")
+    return kind if isinstance(kind, str) and kind in CATEGORIES else ""
 
 
 class AutoMemoryWriter:
@@ -284,7 +292,10 @@ class AutoMemoryWriter:
                 with self.control.held_write():  # a locked control file fails here, before the memory changes
                     revision = store.revise(
                         self.scope, memory_id, expected_revision_id=expected_revision_id, title=title,
-                        content=content, source=self._source(change_type, confidence, evidence, reason),
+                        # v1.1 E-11 (owner 2026-12-05): "kind" keeps the memory's category (it used to be overwritten
+                        # by the change type); the change type gets its own key.
+                        content=content, source=self._source(_category_of(current), confidence, evidence, reason,
+                                                             change_type=change_type),
                     )
                     self.control.record(host=host, connection_id=self.connection_id, action="update",
                                         outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
@@ -433,10 +444,14 @@ class AutoMemoryWriter:
         return tuple(result)
 
     def _source(self, kind: str, confidence: str, evidence: str, reason: str, *, stage: str | None = None,
-                guess: bool = False) -> SourceProvenance:
+                guess: bool = False, change_type: str | None = None) -> SourceProvenance:
         grant = self.control.grant(self.connection_id)
-        metadata = {"host": grant.host, "connection_id": self.connection_id, "kind": kind, "confidence": confidence,
+        metadata = {"host": grant.host, "connection_id": self.connection_id, "confidence": confidence,
                     "evidence": evidence, "reason": (reason or "")[:500]}
+        if kind:
+            metadata["kind"] = kind
+        if change_type:
+            metadata["change_type"] = change_type
         if stage:
             metadata["stage"] = stage
         if guess:

@@ -57,7 +57,8 @@ AI_HOSTS = ("claude", "codex", "claude_desktop", "chatgpt")
 CLIENT_WORDS = {
     "claude": ("claudecode",),
     "codex": ("codex",),
-    "claude_desktop": ("claudeai", "claudedesktop"),
+    # v1.1 E-10 (owner 2026-12-05): the Claude app sends "local-agent-mode-bio-ce" in its local agent mode.
+    "claude_desktop": ("claudeai", "claudedesktop", "localagentmode"),
     "chatgpt": ("chatgpt", "openai"),
 }
 
@@ -277,6 +278,27 @@ def normalized_client_name(name: Any) -> str:
     return re.sub(r"[\W_]+", "", str(name or "").casefold())
 
 
+def shown_author(record: Any) -> dict[str, Any]:
+    """The author as BIO CE shows it (v1.1 E-9, E-10; owner 2026-12-05); what is stored is never changed.
+
+    - A revision an AI connection wrote before BIO CE recorded authors (source ``ai-auto-memory`` with the host in its
+      metadata, no author) shows that AI, marked ``derived``. Bulk revert keeps using only recorded authors.
+    - ``client_matches`` is worked out again from the stored client name, so a word added later counts.
+    """
+    author = dict(author_of(record))
+    if author.get("kind") == UNKNOWN:
+        source = record if isinstance(record, SourceProvenance) else getattr(record, "source", None)
+        host = _metadata(record).get("host")
+        if isinstance(source, SourceProvenance) and source.source_type == "ai-auto-memory" \
+                and isinstance(host, str) and host in AI_HOSTS:
+            return {"kind": AI, "host": host, "derived": True}
+        return author
+    client = author.get("client")
+    if author.get("kind") == AI and isinstance(client, Mapping) and "client_matches" in author:
+        author["client_matches"] = client_matches(str(author.get("host") or ""), client.get("name"))
+    return author
+
+
 def client_matches(host: str, name: Any) -> bool:
     words = CLIENT_WORDS.get(host, (normalized_client_name(host),))
     normalized = normalized_client_name(name)
@@ -305,5 +327,6 @@ __all__ = [
     "VIA_SUGGESTION", "ai_author", "author_name", "author_of", "capture_author", "carried", "client_matches",
     "curation_author", "handled",
     "handled_by_of", "import_author", "multiple_author", "normalized_client_name", "origin_list", "origin_of",
-    "revert_author", "same_text", "unknown_author", "user_author", "with_author", "without_authorship",
+    "revert_author", "same_text", "shown_author", "unknown_author", "user_author", "with_author",
+    "without_authorship",
 ]

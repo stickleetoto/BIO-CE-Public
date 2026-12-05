@@ -505,11 +505,15 @@ class AutoMemoryScenarioTests(unittest.TestCase):
             store.close()
         self.assertEqual(seed.source.source_type, "user-entered")
         first, second = revisions
-        for revision, kind, reason in ((first, "preference", "said in chat"), (second, "correction", "user added -rs")):
+        # Rule change, v1.1 E-11 (owner 2026-12-05): a change keeps the memory's category in "kind" and records the
+        # change type under "change_type" (the change type used to overwrite "kind").
+        for revision, kind, change, reason in ((first, "preference", None, "said in chat"),
+                                               (second, "preference", "correction", "user added -rs")):
             with self.subTest(revision.revision_number):
                 self.assertEqual(revision.source.source_type, "ai-auto-memory")
                 self.assertEqual(revision.source.source_ref, f"codex:{self.grant.connection_id}")
                 self.assertEqual(revision.source.metadata["kind"], kind)
+                self.assertEqual(revision.source.metadata.get("change_type"), change)
                 self.assertEqual(revision.source.metadata["reason"], reason)
                 self.assertEqual(revision.source.metadata["evidence"], "user_stated")
         self.assertEqual(second.revision_id, fixed["revision_id"])
