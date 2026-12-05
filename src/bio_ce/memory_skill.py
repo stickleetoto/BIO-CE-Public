@@ -20,7 +20,7 @@ import re
 from bio_ce import display_version
 
 SKILL_NAME = "bio-ce-memory"
-SKILL_VERSION = 6
+SKILL_VERSION = 7
 CURATED = "curated"
 COLLECT = "collect"
 VERSION_PLACEHOLDER = "{BIO_CE_VERSION}"
@@ -285,8 +285,40 @@ def _v6(text: str) -> str:
             .replace(_SPACE_CREATE_V5, _SPACE_CREATE_V6, 1))
 
 
-# v6: the text BIO CE installs now, for every connection.
-SKILL_TEMPLATE = _v6(_SKILL_V5)
+# v6 (v0.5 dev4 to v1.0). Shipped; never change it.
+_SKILL_V6 = _v6(_SKILL_V5)
+
+# v7 (v1.1 A, owner 2026-12-05): the start and list tools; what to do when a search finds nothing; check an old memory
+# about something that changes before using it.
+_TOOLS_V6 = _TOOLS_V5
+_TOOLS_V7 = """Tools: `bio_memory_start`, `bio_memory_search`, `bio_memory_list`, `bio_memory_read`, `bio_memory_history`,
+`bio_memory_create`, `bio_memory_update`, `bio_memory_retract`, `bio_memory_pending`, `bio_memory_resolve_flag`,
+`bio_space_list`, `bio_space_create`, `bio_memory_move`."""
+_WHEN_TO_SEARCH = "## When to search\n"
+_START_SECTION_V7 = """## At the start, and when a search finds nothing
+
+At the start of a conversation, call `bio_memory_start` once, unless BIO CE's start context (today's date, the
+always-recalled memories, the spaces) is already in the conversation, for example from a session-start hook.
+
+If a search finds nothing, search again with other words (another spelling, the English or Korean name, a shorter
+query), or look through a space with `bio_memory_list`.
+
+Each memory has `last_changed` and `days_ago`. When you use a memory about something that changes, like progress or
+plans, and its `days_ago` is large, check with the user that it is still right.
+
+## When to search
+"""
+
+
+def _v7(text: str) -> str:
+    for old in (_TOOLS_V6, _WHEN_TO_SEARCH):
+        assert text.count(old) == 1, old[:40]
+    return (text.replace("<!-- BIO CE memory skill v6 ·", "<!-- BIO CE memory skill v7 ·", 1)
+            .replace(_TOOLS_V6, _TOOLS_V7, 1).replace(_WHEN_TO_SEARCH, _START_SECTION_V7, 1))
+
+
+# v7: the text BIO CE installs now, for every connection.
+SKILL_TEMPLATE = _v7(_SKILL_V6)
 SKILL_COLLECT_TEMPLATE = SKILL_TEMPLATE  # v0.5: no collect mode; an old collect-mode file updates to this text
 
 _HEADER_COMMENT = re.compile(r"<!-- BIO CE memory skill v(\d+) · for BIO CE ([^ ]+) · ")
@@ -341,7 +373,8 @@ SHIPPED_DIGESTS: dict[int, str] = {
     3: _normalized_digest(_SKILL_V3),
     4: _normalized_digest(_SKILL_V4),
     5: _normalized_digest(_SKILL_V5),
-    6: _normalized_digest(SKILL_TEMPLATE),
+    6: _normalized_digest(_SKILL_V6),
+    7: _normalized_digest(SKILL_TEMPLATE),
 }
 # Collect-mode texts, by skill version (collect mode starts at v2 and ends at v4; v5 is the one text). v2–v4 are
 # pinned values: their texts left the product in v0.5 V5 (tests/legacy_v04.py rebuilds them and checks these).
@@ -350,7 +383,8 @@ SHIPPED_COLLECT_DIGESTS: dict[int, str] = {
     3: "373e9ca90d5ae3014f67df327a32d15783c1a25d52a95c480eb2c255ad42e5e0",
     4: "e10f63a10c561d524e27a6d11619ba7d70021ea177d4c66458ffbab495880f06",
     5: _normalized_digest(_SKILL_V5),
-    6: _normalized_digest(SKILL_COLLECT_TEMPLATE),
+    6: _normalized_digest(_SKILL_V6),
+    7: _normalized_digest(SKILL_COLLECT_TEMPLATE),
 }
 
 

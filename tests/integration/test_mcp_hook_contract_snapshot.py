@@ -70,7 +70,9 @@ class ContractSnapshotTests(unittest.TestCase):
                                       # v0.5 V2 (owner 2026-11-24, a contract change): the space list
                                       "bio_space_list", "bio_space_create", "bio_memory_move",
                                       # v1.1 B (owner 2026-12-05, a contract change): the list tool
-                                      "bio_memory_list"))
+                                      "bio_memory_list",
+                                      # v1.1 A (owner 2026-12-05, a contract change): the start tool
+                                      "bio_memory_start"))
 
     def test_read_and_history_fields_are_pinned(self):
         payload = _revision_dict(self.revision)

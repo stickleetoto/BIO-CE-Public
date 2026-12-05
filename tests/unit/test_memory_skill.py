@@ -37,6 +37,8 @@ V4_COLLECT_DIGEST = "e10f63a10c561d524e27a6d11619ba7d70021ea177d4c66458ffbab4958
 V5_DIGEST = "90a011a1bd9a8d24b8f34aedf420d68c5a595856de58f2b73504a33179140577"
 # v6 (owner 2026-11-30): create a space when none fits and a new project or large topic is clear; else General.
 V6_DIGEST = "306260026d2a1c74165b0158d31602ff3dc0439c484768f38fb53d7082d21230"
+# v1.1 A (owner 2026-12-05): the start and list tools, what to do when a search finds nothing, check an old memory.
+V7_DIGEST = "978957e28d164900ba54a3aa0fb07ca4633d93b927409c4f2fa35b5dce6622d7"
 WAS_LINE = re.compile(r"\nWas: (?P<previous>[^\n]+)\Z")
 
 
@@ -52,7 +54,7 @@ class SkillV2Tests(unittest.TestCase):
     def test_both_modes_explain_spaces_and_keep_the_shared_rules(self):
         for text in (self.curated, self.collect):
             with self.subTest(mode="collect" if text is self.collect else "curated"):
-                self.assertIn("<!-- BIO CE memory skill v6 ·", text)  # owner 2026-11-30: was v5 (V4: v4; D22-7: v3)
+                self.assertIn("<!-- BIO CE memory skill v7 ·", text)  # v1.1 A: was v6 (11-30: v5; V4: v4; D22-7: v3)
                 self.assertIn("## Spaces", text)
                 # Rule change, v0.5 V4 (M10): space is named on every create (an unmatched name used General).
                 self.assertIn("Pass `space` on every `bio_memory_create`", text)
@@ -95,10 +97,12 @@ class SkillTextTests(unittest.TestCase):
     text = memory_skill.render()
 
     def test_the_shipped_text_is_pinned(self):
-        self.assertEqual(memory_skill.SKILL_VERSION, 6)  # owner 2026-11-30 (was 5; V4: 4; D22-7: 3)
-        self.assertEqual(memory_skill.SHIPPED_DIGESTS[6], V6_DIGEST,
+        self.assertEqual(memory_skill.SKILL_VERSION, 7)  # v1.1 A (was 6, owner 2026-11-30; 5; V4: 4; D22-7: 3)
+        self.assertEqual(memory_skill.SHIPPED_DIGESTS[7], V7_DIGEST,
                          "the skill text changed: bump SKILL_VERSION and add a SHIPPED_DIGESTS entry")
-        self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[6], V6_DIGEST, "v6 is one text for every connection")
+        self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[7], V7_DIGEST, "v7 is one text for every connection")
+        self.assertEqual(memory_skill.SHIPPED_DIGESTS[6], V6_DIGEST, "the shipped v6 text must never change")
+        self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[6], V6_DIGEST, "the shipped v6 text must never change")
         self.assertEqual(memory_skill.SHIPPED_DIGESTS[5], V5_DIGEST, "the shipped v5 text must never change")
         self.assertEqual(memory_skill.SHIPPED_COLLECT_DIGESTS[5], V5_DIGEST, "the shipped v5 text must never change")
         self.assertEqual(memory_skill.SHIPPED_DIGESTS[4], V4_CURATED_DIGEST, "the shipped v4 text must never change")
@@ -147,8 +151,8 @@ class SkillTextTests(unittest.TestCase):
                         "이어서", "규칙", "컨벤션", "before recommending or making", "Once per session"):
             self.assertIn(trigger, description)
         # v0.5 V4: v5 (was v4; D22-7 owner 2026-11-21: was v3)
-        self.assertIn(f"<!-- BIO CE memory skill v6 · for BIO CE {display_version()} · ", self.text)
-        self.assertEqual(memory_skill.installed_version(self.text), f"v6 · {display_version()}")
+        self.assertIn(f"<!-- BIO CE memory skill v7 · for BIO CE {display_version()} · ", self.text)  # v1.1 A
+        self.assertEqual(memory_skill.installed_version(self.text), f"v7 · {display_version()}")
 
     def test_names_match_the_server(self):
         for name in re.findall(r"`(bio_memory_\w+)`", self.text):

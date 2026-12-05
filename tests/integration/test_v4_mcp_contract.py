@@ -35,7 +35,8 @@ GENERAL = MemoryScope("bio-ce-personal", "default")
 USER = SourceProvenance("user-entered", "t")
 TOOLS = {"bio_memory_search", "bio_memory_read", "bio_memory_history", "bio_memory_create", "bio_memory_update",
          "bio_memory_retract", "bio_memory_pending", "bio_memory_resolve_flag", "bio_space_list", "bio_space_create",
-         "bio_memory_move", "bio_memory_list"}  # v1.1 B (owner 2026-12-05): the list tool
+         "bio_memory_move", "bio_memory_list",  # v1.1 B (owner 2026-12-05): the list tool
+         "bio_memory_start"}  # v1.1 A: the start tool
 
 
 def payload(result) -> dict:

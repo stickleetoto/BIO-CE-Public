@@ -124,6 +124,22 @@ TOOL_NAMES = (
     "bio_space_create",  # v0.5 V2: a project space, refused for the same normalized name (no daily cap since 11-30)
     "bio_memory_move",  # v0.5 V2: between spaces, recorded and undoable (no hourly brake since 11-30)
     "bio_memory_list",  # v1.1 B (owner 2026-12-05): a space's memories without a search word, newest change first
+    "bio_memory_start",  # v1.1 A: today, the "always" memories, the spaces, one question, a guide
+)
+START_LIMIT = 20  # v1.1 A (N3): memories, at most
+START_PER_SPACE = 3  # N4: for each other "always" space, at least (when it has them)
+START_CHARACTERS = 8000  # N3: the "always" list, about
+PREVIEW_CHARACTERS = 220
+START_GUIDE = (
+    "Search with bio_memory_search before answering anything that may depend on the user's earlier preferences, "
+    "decisions, or project context; read a whole memory with bio_memory_read.",
+    "If a search finds nothing, search again with other words (another spelling, the English or Korean name, a "
+    "shorter query), or look through a space with bio_memory_list.",
+    "Search before you save, and update a memory that is already there instead of creating another.",
+    "Save what the user stated or confirmed: a decision, a preference, or a fact (evidence user_stated or "
+    "user_confirmed).",
+    "Each memory has last_changed and days_ago. When you use a memory about something that changes, like progress or "
+    "plans, and its days_ago is large, check with the user that it is still right.",
 )
 _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
@@ -534,8 +550,10 @@ def create_mcp_server(
             f"this host. This server is bound to project {scope.project!r}, namespace {scope.namespace!r}. You can "
             "omit project and namespace on every call; if you pass them they must match exactly."
             f"{spaces_note}"
-            " At the start of a conversation, call bio_memory_pending once: it may give one memory the user marked "
-            "wrong, to ask the user about once."
+            # v1.1 A (owner 2026-12-05): the start tool, which also has the one question bio_memory_pending gives.
+            " At the start of a conversation, call bio_memory_start once, unless BIO CE's start context is already in "
+            "this conversation: today's date, the always-recalled memories, the spaces, and one question waiting for "
+            "the user."
             f"\n\n{POLICY_TEXT}"
         ),
     )
@@ -630,7 +648,7 @@ def create_mcp_server(
 
         Each result names its author ("codex", "claude", "claude_desktop", "user_app", "import", "capture", "revert",
         "curation" for a text BIO CE put together, or "unknown"); bio_memory_read and bio_memory_history give the
-        details."""
+        details. If BIO CE's start context is not in this conversation yet, call bio_memory_start first."""
         called("bio_memory_search")
         resolution = guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
@@ -740,7 +758,8 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """List memories without a search word, the most recently changed text first: titles and dates, no text
         (bio_memory_read gives it). Use it to look through a space, to find what changed recently, or when a search
-        found nothing. A memory moved between spaces keeps the day its text last changed."""
+        found nothing. A memory moved between spaces keeps the day its text last changed. If BIO CE's start context
+        is not in this conversation yet, call bio_memory_start first."""
         return guarded_read("bio_memory_list", lambda: listing(space, days, since, until, limit, cursor, project,
                                                                namespace))
 
@@ -1074,29 +1093,100 @@ def create_mcp_server(
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
-        """Something BIO CE needs the user's answer to (LLM-only stage 1): for now, a memory the user marked wrong.
+        """The waiting question is already in bio_memory_start; you don't need to call this separately (kept for older
+        skills).
 
-        Call once at the start of a conversation. At most one item comes back per conversation; ask the user about
-        it once, when it fits the conversation, then fix the memory with bio_memory_update or, if the user says it is
+        At most one item comes back per conversation (the same one bio_memory_start gives): a memory the user marked
+        wrong. Ask the user about it once, when it fits, then fix it with bio_memory_update or, if the user says it is
         right after all, call bio_memory_resolve_flag with outcome 'kept'. A flagged memory is left out of search.
         """
         def find() -> dict[str, Any]:
             access.require_read()
             _require_exact_scope(scope, project, namespace)  # the bound scope only, as every tool
-            control_store = access.control
-            if asked or control_store is None:
+            if asked or access.control is None:
                 return {"items": [], "asked_already": bool(asked)}
-            found = in_force(control_store, store)
-            chosen = pick(found, topic or "")
-            if chosen is None:
+            question = one_question(in_force(access.control, store), topic or "")
+            if question is None:
                 return {"items": []}
-            asked.append(int(chosen["flag_id"]))
-            try:
-                control_store.mark_flag_asked(int(chosen["flag_id"]), connection_id)
-            except (ControlStoreError, sqlite3.Error):
-                pass  # the question still goes out; only the note of it is missing
-            return {"items": [flag_item(chosen)], "rule": "Ask at most one BIO CE question per conversation."}
+            return {"items": [question], "rule": "Ask at most one BIO CE question per conversation."}
         return guarded_read("bio_memory_pending", find)
+
+    def one_question(found: dict[str, Any], topic: str) -> dict[str, Any] | None:
+        """This server's one question (§3.5: one per server process), for bio_memory_pending and bio_memory_start."""
+        chosen = pick(found, topic)
+        if chosen is None:
+            return None
+        asked.append(int(chosen["flag_id"]))
+        try:
+            access.control.mark_flag_asked(int(chosen["flag_id"]), connection_id)
+        except (ControlStoreError, sqlite3.Error):
+            pass  # the question still goes out; only the note of it is missing
+        return flag_item(chosen)
+
+    @server.tool()
+    def bio_memory_start(project: OptionalProject = None, namespace: OptionalNamespace = None) -> dict[str, Any]:
+        """Call once at the start of a conversation, before answering: today's date, the always-recalled memories, the
+        spaces, and one question waiting for the user. Skip it when BIO CE's start context is already in this
+        conversation (a session-start hook gives the same). Every call returns all of it; read only."""
+        return guarded_read("bio_memory_start", lambda: starting(project, namespace))
+
+    def starting(project: str | None, namespace: str | None) -> dict[str, Any]:
+        from bio_ce.host_hooks import always_choice  # the hook's own choice (v1.1 A); no import cycle at load
+
+        _require_exact_scope(scope, project, namespace)
+        control_store = access.control
+        moment = dates.now()
+        flagged = in_force(control_store, store) if control_store is not None else {}
+        general_grant = control_store is not None and (scope.project, scope.namespace) == (
+            GENERAL_PROJECT, CURATED_NAMESPACE)
+        always: list[Space] = []
+        spaces: list[dict[str, Any]] = []
+        general_name = legacy_space.display_name
+        if general_grant:
+            rows = space_list.readable(control_store, connection_id)
+            always = [space for space, _read, _write in rows
+                      if space.recall_kind == "always" and not space.is_general and not space.is_personal]
+            general_name = next((space.display_name for space, _read, _write in rows if space.is_general), "General")
+            spaces = [entry.as_dict() for entry in space_list.ordered(space_entries())]
+        groups = always_choice(store, scope, always, {}, limit=START_LIMIT, skip=set(flagged),
+                               per_space=START_PER_SPACE)
+        chosen = [(general_name if space is None else space.display_name, revision)
+                  for space, revisions in groups for revision in revisions.values()]
+        history = store.revisions_of([revision.memory_id for _, revision in chosen])
+        items = []
+        for name, revision in chosen:
+            body = " ".join((revision.content or "").split())
+            item = {"memory_id": revision.memory_id, "title": revision.title,
+                    "preview": body if len(body) <= PREVIEW_CHARACTERS else body[:PREVIEW_CHARACTERS - 1] + "…",
+                    "space": name}
+            if len(body) > PREVIEW_CHARACTERS:
+                item["truncated"] = True
+            fields = dates.fields(list(history.get(revision.memory_id) or (revision,)), moment)
+            item.update({key: fields[key] for key in ("first_saved", "last_changed", "days_ago")})
+            items.append(item)
+        while len(json.dumps(items, ensure_ascii=False)) > START_CHARACTERS:  # N3: drop the oldest beyond 3 a space
+            counts: dict[str, int] = {}
+            for item in items:
+                counts[item["space"]] = counts.get(item["space"], 0) + 1
+            spare = [index for index, item in enumerate(items) if counts[item["space"]] > START_PER_SPACE]
+            drop = max(spare or range(len(items)), key=lambda index: (items[index]["days_ago"], index))
+            items.pop(drop)
+        targets = [scope] + [space.curated for space in always]
+        total = sum(store.count_current(target) for target in targets)
+        where = {(target.project, target.namespace) for target in targets}
+        total -= sum(1 for memory_id in flagged if tuple(store.location(memory_id) or ()) in where)
+        answer: dict[str, Any] = {"today": dates.today(moment), "always": items,
+                                  "always_truncated": len(items) < total, "always_total": total}
+        if len(items) < total:
+            answer["more"] = ("More memories are in these spaces than fit here: list them with bio_memory_list "
+                              "(space=<name>), or search with bio_memory_search.")
+        answer["spaces"] = spaces
+        if not asked and control_store is not None:
+            question = one_question(flagged, "")
+            if question is not None:
+                answer["question"] = {**question, "rule": "Ask at most one BIO CE question per conversation."}
+        answer["guide"] = list(START_GUIDE)
+        return answer
 
     @server.tool()
     def bio_memory_resolve_flag(

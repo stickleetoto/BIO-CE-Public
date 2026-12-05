@@ -166,6 +166,12 @@ class HookContractSnapshotTests(unittest.TestCase):
                     endings[found.group(1)] = found.group(2)
             lines = [line + endings.get(line, " (missing days)")
                      if re.fullmatch(r"- .+ \[mem_[^\[\]\s]+\]", line) else line for line in context.split("\n")]
+            if key.endswith("session-start"):
+                # Rule change, v1.1 A (owner 2026-12-05, N15 (a)): the session start says it already has what
+                # bio_memory_start gives, right after the line about searching.
+                at = next(index for index, line in enumerate(lines)
+                          if line.endswith("check them against the conversation."))
+                lines.insert(at + 1, host_hooks.START_INCLUDED)
             limit = host_hooks.SESSION_CONTEXT_LIMIT if key.endswith("session-start") else host_hooks.PROMPT_CONTEXT_LIMIT
             document["hookSpecificOutput"]["additionalContext"] = host_hooks._limit(
                 "\n".join([host_hooks._today_line(), *lines]), limit)
