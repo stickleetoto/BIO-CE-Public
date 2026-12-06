@@ -51,7 +51,9 @@ from bio_ce.memory_policy import (
     STORE,
     decide_create,
     decide_update,
+    normalize_same,
     prepare_text,
+    same_text,
 )
 from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
@@ -146,34 +148,32 @@ class AutoMemoryWriter:
         title, content = prepared.title, prepared.content
         store = SQLiteMemoryStore(self.database)
         try:
-            # D-164 (owner 2026-12-05): the check for the same text and the insert are one write transaction on the
-            # memories file, so a second writer (another AI app's server) waits and then finds this one's memory.
-            # The control write lock is taken first, as before (a locked control file fails before anything is
-            # stored, and every writer takes the two locks in the same order).
+            # D-164 (owner 2026-12-05, narrowed 2026-12-06): the search for the same and similar texts runs first,
+            # outside the write lock, as before D-164 (a full-text search in every readable space took about 0.9 s at
+            # 24,000 memories, and the 4-hour endurance run showed the app's writes waiting past busy_timeout while
+            # it held the lock). Inside the lock only the same-text check runs, on the memories that changed after
+            # the search began, then the insert, in one write transaction: a second writer (another AI app's server)
+            # waits and then finds this one's memory. The control write lock is taken first (a locked control file
+            # fails before anything is stored, and every writer takes the two locks in the same order).
+            mark = store.change_mark()
+            spaces = self._readable_spaces()
+            existing, where = self._similar_everywhere(store, f"{title}\n{content}", spaces)
+            decision = decide_create(
+                title=title, content=content, category=category, confidence=confidence,
+                evidence=evidence, existing=existing,
+            )
+            detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
+                                  decision=decision.summary, paths_redacted=prepared.paths_redacted)
+            if decision.action == REJECT:
+                return self._rejected(host, "create", decision, title, detail)
+            if decision.action == DUPLICATE:
+                return self._already_exists(host, store, decision.duplicate_of, where[decision.duplicate_of], title,
+                                            detail, decision.reasons)
             with self.control.held_write(), store.together():
-                existing, where = self._similar_everywhere(store, f"{title}\n{content}")
-                decision = decide_create(
-                    title=title, content=content, category=category, confidence=confidence,
-                    evidence=evidence, existing=existing,
-                )
-                detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
-                                      decision=decision.summary, paths_redacted=prepared.paths_redacted)
-                if decision.action == REJECT:
-                    return self._rejected(host, "create", decision, title, detail)
-                if decision.action == DUPLICATE:
-                    space = where[decision.duplicate_of]
-                    self.control.record(host=host, connection_id=self.connection_id, action="create",
-                                        outcome="duplicate", memory_id=decision.duplicate_of, title=title,
-                                        detail={**detail, "existing_space": space.space_id})
-                    current = store.read(space.curated, decision.duplicate_of)
-                    result = {"status": "already_exists", "memory_id": current.memory_id,
-                              "revision_id": current.revision_id, "existing_space": space.display_name,
-                              "reasons": list(decision.reasons)}
-                    if space.curated != self.scope:  # M16: the same text in another space the connection can read
-                        result["next_step"] = (f"It is in the space {space.display_name!r}. If this memory belongs "
-                                               "in the space you asked for, move it with bio_memory_move; otherwise "
-                                               "leave it.")
-                    return result
+                same = self._same_text_since(store, mark, spaces, title, content)
+                if same is not None:
+                    return self._already_exists(host, store, same[0], same[1], title, detail,
+                                                ("an equivalent memory already exists",))
                 refused = self._rate_refusal(host, "create")
                 if refused is not None:
                     return refused
@@ -192,6 +192,35 @@ class AutoMemoryWriter:
             result["next_step"] = ("Clean up (bio_memory_update or bio_memory_retract) only if you are sure it is the "
                                    "same fact; otherwise leave both as they are.")
         return self._redacted(result, prepared)
+
+    def _already_exists(self, host: str, store: SQLiteMemoryStore, memory_id: str, space: Space, title: str,
+                        detail: Mapping[str, Any], reasons) -> dict[str, Any]:
+        self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="duplicate",
+                            memory_id=memory_id, title=title, detail={**detail, "existing_space": space.space_id})
+        current = store.read(space.curated, memory_id)
+        result = {"status": "already_exists", "memory_id": current.memory_id, "revision_id": current.revision_id,
+                  "existing_space": space.display_name, "reasons": list(reasons)}
+        if space.curated != self.scope:  # M16: the same text in another space the connection can read
+            result["next_step"] = (f"It is in the space {space.display_name!r}. If this memory belongs in the space "
+                                   "you asked for, move it with bio_memory_move; otherwise leave it.")
+        return result
+
+    @staticmethod
+    def _same_text_since(store: SQLiteMemoryStore, mark: tuple[int, str], spaces: list[Space], title: str,
+                         content: str) -> tuple[str, Space] | None:
+        """D-164, inside the write lock: a memory with the same text (the same-text rule, ``same_text``) in a readable
+        space, among those that changed after ``mark``; the space written to first. Reads only those memories."""
+        order = {}
+        for index, space in enumerate(spaces):
+            order.setdefault((space.curated.project, space.curated.namespace), (index, space))
+        key = normalize_same(title)
+        changed = store.current_changed_since(mark, [space.curated for space in spaces],
+                                              title_matches=lambda other: normalize_same(other) == key)
+        matches = [revision for revision in changed if same_text(title, content, revision.title, revision.content)]
+        if not matches:
+            return None
+        first = min(matches, key=lambda revision: order[(revision.scope.project, revision.scope.namespace)][0])
+        return first.memory_id, order[(first.scope.project, first.scope.namespace)][1]
 
     def _similar_notice(self, store: SQLiteMemoryStore, memory_ids, where: Mapping[str, Space]
                         ) -> list[dict[str, Any]]:
@@ -225,7 +254,7 @@ class AutoMemoryWriter:
                               namespace=self.scope.namespace))
         return mine + others
 
-    def _similar_everywhere(self, store: SQLiteMemoryStore, text: str
+    def _similar_everywhere(self, store: SQLiteMemoryStore, text: str, spaces: list[Space]
                             ) -> tuple[tuple[tuple[str, str], ...], dict[str, Space]]:
         # The read before a save; nothing is written yet. Another writer (the app, another tool) can change a memory
         # while it reads ("memory changed during read; retry"): read again, up to three times (2026-12-03,
@@ -234,7 +263,7 @@ class AutoMemoryWriter:
             try:
                 found: list[tuple[str, str]] = []
                 where: dict[str, Space] = {}
-                for space in self._readable_spaces():
+                for space in spaces:
                     for memory_id, other in self._similar(store, text, scope=space.curated):
                         if memory_id not in where:
                             where[memory_id] = space

@@ -104,6 +104,9 @@ OptionalNamespace = Annotated[str | None, Field(description="Namespace. " + _SCO
 OptionalSpace = Annotated[str | None, Field(description=(
     "Optional space name (bio_space_list); omit it for General. An unknown name is refused, never replaced. "
     "'Personal' only for personal matters."))]
+# Owner 2026-12-06: since v1.1 D a search or list result has no revision_id; it comes from bio_memory_read (the text
+# used to say "from the latest read or search"). tests/unit/test_ai_texts_name_result_fields.py keeps it so.
+REVISION_FROM_READ = "revision_id from the latest bio_memory_read (search and list results have none)"
 NO_RESULTS_NEXT_STEP = ("Nothing matched these words. Search again with other words: another spelling, the English "
                         "or Korean name, an abbreviation, or a shorter query.")
 # v1.1 E-12 (owner 2026-12-05): arguments every tool takes even when its schema does not list them (N16).
@@ -885,7 +888,7 @@ def create_mcp_server(
     @server.tool()
     def bio_memory_update(
         memory_id: str,
-        expected_revision_id: Annotated[str, Field(description="revision_id from the latest read or search")],
+        expected_revision_id: Annotated[str, Field(description=REVISION_FROM_READ)],
         title: Annotated[str, Field(max_length=512)],
         content: Annotated[str, Field(max_length=4000)],
         change_type: Annotated[str, Field(description="One of: " + ", ".join(CHANGE_TYPES))],
@@ -901,7 +904,8 @@ def create_mcp_server(
         """Replace a memory with a new revision (Auto memory mode only).
 
         When to call: something the user said changes a stored fact, preference, or decision.
-        Search for it first and pass its memory_id and revision_id. Use change_type "correction"
+        Search for it, read it with bio_memory_read, and pass its memory_id and the revision_id
+        the read gives (search results have no revision_id). Use change_type "correction"
         only when the user clearly corrected the stored fact and "refinement" when they added to it.
         What happens: a change the user stated or confirmed is saved at once as a new revision
         (earlier ones stay in its history). When facts disagree and it is unclear which is right,
@@ -918,7 +922,7 @@ def create_mcp_server(
     @server.tool()
     def bio_memory_retract(
         memory_id: str,
-        expected_revision_id: str,
+        expected_revision_id: Annotated[str, Field(description=REVISION_FROM_READ)],
         reason: Annotated[str, Field(max_length=500)] = "",
         space: OptionalSpace = None,
         project: OptionalProject = None,

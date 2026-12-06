@@ -67,8 +67,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("dist/", installer["path"])
         self.assertEqual(rq, {}, "no other artifact")
 
+    def test_a_candidate_upgrades_from_and_rolls_back_to_the_v100_release_installer(self):
+        # Owner 2026-12-06: real install checks run here (a clean runner), from the published v1.0.0 installer,
+        # pinned to the SHA-256 the v1.0.0 release qualification built (run 47490295081).
+        self.assertRegex(self.rq, r'default: "v1\.0\.0"')
+        self.assertIn("'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'", self.rq)
+        self.assertIn("release_e2e.py qualification\\release-e2e $setup", self.rq)  # install, upgrade, roll back
+
     def test_nothing_is_left_from_the_private_mirror(self):
-        self.assertRegex(self.rq, r'default: "v0\.4\.4-rc4"')
         self.assertNotIn("stickleetoto/", self.rq)
         self.assertNotIn("mirror", self.rq.lower())
         self.assertNotIn("mirror", self.ci.lower())

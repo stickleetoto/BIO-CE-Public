@@ -13,6 +13,13 @@ date" and "The guidance is out of date". Press **Update guidance** on that card 
 (skill version 7) and adds the new tools to the tools the AI app may call without asking; BIO CE backs up the AI app's
 settings first. Nothing changes until you press it.
 
+## Going back to 1.0.0
+
+Run the 1.0.0 installer over v1.1. Your memories, spaces, connections and settings stay, and 1.0.0 opens, reads,
+searches and changes what v1.1 wrote. 1.0.0 does not know the v1.1 guidance (skill version 7), so it takes the
+guidance file of each connected AI app for one you edited yourself: on the connection card it asks before it replaces
+that file, once. Answer as you like; nothing else is lost either way.
+
 ## New
 
 - **`bio_memory_start`**: what an AI app without session hooks (for example the Claude app) needs at the start of a
@@ -31,7 +38,10 @@ settings first. Nothing changes until you press it.
 
 - **The same new memory saved by two AI apps at the same moment is stored once** (D-164). The check for the same
   text and the save were two steps, so two apps saving at once could both store it; the other app now gets
-  "already exists". 1.0.0 has this too.
+  "already exists". 1.0.0 has this too. The search for similar memories still runs before the save, so a save
+  holds the database only for a few milliseconds, also with 100,000 memories.
+- **`bio_memory_update` and `bio_memory_retract` say where the revision id comes from**: `bio_memory_read`. Search
+  results have no revision id since v1.1, but the update tool still said "from the latest read or search".
 - **A hook never shows a memory cut off in the middle.** When the session-start or message context is full, the
   memories that do not fit whole are left out and one line says how many, and that `bio_memory_list` shows them.
 

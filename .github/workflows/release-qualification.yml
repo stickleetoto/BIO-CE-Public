@@ -11,9 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       previous_release:
-        description: "Published release to upgrade from"
+        # Owner 2026-12-06: a v1.1 candidate is installed over the published v1.0.0 installer and rolled back to it
+        # (the installer runs below install on this runner, never on a developer's own Windows account).
+        description: "Published release to upgrade from and roll back to"
         required: true
-        default: "v0.4.4-rc4"
+        default: "v1.0.0"
 
 permissions:
   contents: read
@@ -130,7 +132,7 @@ jobs:
           Get-Content qualification\clean-install\results.jsonl
           exit $code
 
-      - name: Installer upgrade, uninstall, reinstall (synthetic data)
+      - name: Installer upgrade, rollback, uninstall, reinstall (synthetic data)
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,6 +148,7 @@ jobs:
             'v0.4.2-rc1' = '2e641efa677ed59adb1b5b9efa89a68ce05e63372157b176a314a162bb6406a2'
             'v0.4.3-rc1' = '2db0603da1505971549c1eb49157ecceabb3c38b29e1e883cf0cf7164c52e33c'
             'v0.4.4-rc4' = '72a986fb9daa4bb0e087c3c1b0a3bf3990c93ddd9917871e373a2897aadb7ca7'
+            'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'
           }
           if (-not $pinned.ContainsKey($env:PREVIOUS_RELEASE)) { throw "no pinned SHA-256 for release: $env:PREVIOUS_RELEASE" }
           $previous = Join-Path $env:RUNNER_TEMP 'previous-release'

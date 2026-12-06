@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
 import threading
 import uuid
-from typing import Iterable, Iterator, Sequence
+from typing import Callable, Iterable, Iterator, Sequence
 from urllib.parse import quote
 
 from bio_ce.core.models import (
@@ -688,6 +688,50 @@ class SQLiteMemoryStore:
                 (scope.project, scope.namespace),
             ).fetchone()
         return int(row[0])
+
+    def change_mark(self) -> tuple[int, str]:
+        """Where the memories file stands now, for :meth:`current_changed_since`: the newest revision row and the time.
+
+        D-164 follow-up (owner 2026-12-06): a save looks for the same and similar texts before it takes the write lock,
+        and inside the lock checks only the memories that changed after this mark."""
+        with self._read_transaction():
+            row = self._connection.execute("SELECT COALESCE(MAX(rowid), 0) FROM revisions").fetchone()
+        return int(row[0]), utc_now()
+
+    def current_changed_since(self, mark: tuple[int, str], scopes: Sequence[MemoryScope], *,
+                              title_matches: Callable[[str], bool] = lambda _title: True,
+                              slack_seconds: float = 10.0) -> list[MemoryRevision]:
+        """The current, non-retracted memories in ``scopes`` that changed after ``mark`` (:meth:`change_mark`) and
+        whose title passes ``title_matches``.
+
+        Changed means a revision row written after the mark (a new memory, a change, an undo) or ``updated_at`` no
+        earlier than ``slack_seconds`` before the mark's time (a move between spaces writes no revision; the slack
+        covers a clock set back a little). Reads the new rows by rowid and the recent ones through the
+        memories_scope_updated index, titles first and whole revisions only for titles that pass: no table, column or
+        index is added. Oldest change first."""
+        last_row, at = mark
+        since = (datetime.fromisoformat(at) - timedelta(seconds=slack_seconds)).isoformat(timespec="microseconds")
+        wanted = {(scope.project, scope.namespace) for scope in scopes}
+        for scope in scopes:
+            _validate_scope(scope)
+        titles = """SELECT m.memory_id, r.title FROM memories AS m
+                    JOIN revisions AS r ON r.revision_id = m.current_revision_id
+                    WHERE r.kind IN ('assertion', 'revision') AND """
+        with self._read_transaction():
+            chosen = {memory_id for memory_id, title in self._connection.execute(
+                titles + "m.memory_id IN (SELECT memory_id FROM revisions WHERE rowid > ?)", (last_row,))
+                if title_matches(title)}
+            for project, namespace in wanted:
+                chosen.update(memory_id for memory_id, title in self._connection.execute(
+                    titles + "m.project = ? AND m.namespace = ? AND m.updated_at >= ?", (project, namespace, since))
+                    if title_matches(title))
+            rows = [self._connection.execute(
+                """SELECT r.*, m.project AS m_project, m.namespace AS m_namespace, m.updated_at AS m_updated
+                   FROM memories AS m JOIN revisions AS r ON r.revision_id = m.current_revision_id
+                   WHERE m.memory_id = ?""", (memory_id,)).fetchone() for memory_id in sorted(chosen)]
+        rows = sorted((row for row in rows if row is not None and (row["m_project"], row["m_namespace"]) in wanted),
+                      key=lambda row: (row["m_updated"], row["memory_id"]))
+        return [_row_to_revision(row, MemoryScope(row["m_project"], row["m_namespace"])) for row in rows]
 
     def prepare_for_database_replacement(self) -> None:
         """Checkpoint WAL and fail if another connection still holds a snapshot."""
