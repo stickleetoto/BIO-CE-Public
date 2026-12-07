@@ -22,6 +22,29 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
+## v1.1 (1.1.0)
+
+- **Only the same text is checked inside the save (D-164).** When two AI apps save the same new memory at the same
+  moment, it is stored once and the other app gets `already_exists`. Two *similar* memories (not the same text) saved
+  at the same moment can both be stored: the similarity check runs before the save, as in 1.0.0, so that a save holds
+  the database only for milliseconds (about 0.1 s right after importing many memories at once).
+- **Small leftovers after BIO CE is ended by force** (Task Manager, a crash, turning the PC off while it runs). Closing
+  the window normally leaves neither. Both can be deleted while BIO CE is closed:
+  - about 6 MB of WebView2 browser data in a `%TEMP%\tmp…` folder per forced end (D-166). It holds the browser's
+    caches; a search for text shown on the screen found none of it there. Windows' Storage Sense may delete it.
+  - small `.tmp` files in `%LOCALAPPDATA%\BIO-CE\data\runtime\db-sessions` (D-165). They hold no memory text, and BIO
+    CE never reads them; it does not delete them yet either.
+- **`%TEMP%` is not a place for backups or exports.** Windows' Storage Sense and Disk Cleanup can delete files there,
+  and BIO CE does not warn when you choose a folder in it.
+- **Going back to 1.0.0** asks once, on each connection card, before 1.0.0 replaces the guidance file v1.1 installed
+  (1.0.0 takes it for one you edited). See the release notes.
+- **The category of a memory** (preference, decision, ...) shows only when BIO CE can trust it: from the memory's
+  first save or a change saved with v1.1.
+- `bio_memory_start` is for AI apps without session hooks, such as the Claude app. That such an app calls it by
+  itself with a real model is not verified; the tests call it the way such an app would.
+- Development builds (1.1.0.devN) and the release candidates of 1.1.0 were not published as releases; the published
+  installer is the one built and tested by the release-qualification workflow.
+
 ## v1.0 (1.0.0; the v0.5 changes)
 
 - **AI apps from the Microsoft Store keep their own copy of some folders (D-159).** The Claude app and the Codex app

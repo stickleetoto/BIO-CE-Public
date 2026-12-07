@@ -1,9 +1,10 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.1.0 — Release Notes (draft)
+# BIO CE v1.1.0 — Release Notes
 
 v1.1 gives AI tools without session hooks what the hooks give, tells every AI tool how old a memory is, and makes the
 answers smaller. Your data files keep their format: BIO CE 1.0.0 still opens, reads, searches and writes what v1.1
-wrote.
+wrote. These notes cover everything since v1.0.0. The installer is the one the release-qualification workflow built
+and tested; its run and SHA-256 are in the GitHub release.
 
 ## After upgrading: press "Update guidance" once for each AI app
 
@@ -57,3 +58,35 @@ that file, once. Answer as you like; nothing else is lost either way.
   made, and the answer names the right space.
 - Memories written before authors were recorded show the AI app that wrote them, marked as estimated.
 - The memory screens retry once when another program changed the data while they read it, then ask you to try again.
+
+## Known limitations
+
+The v1.1 items are under "v1.1" in [Known limitations](docs/known-limitations.md). In short:
+
+- Only the **same** text is checked inside the save. Two AI apps saving two *similar* (not the same) memories at the
+  same moment can both store theirs; the duplicate check by similarity runs before the save, as in 1.0.0.
+- When BIO CE is ended by force (Task Manager, a crash, turning the PC off), it can leave small files behind: about
+  6 MB of WebView2 browser data in `%TEMP%` (D-166) and empty-of-memories `.tmp` files in
+  `%LOCALAPPDATA%\BIO-CE\data\runtime\db-sessions` (D-165). Closing the window normally leaves neither.
+- Windows' Storage Sense and Disk Cleanup can delete files in `%TEMP%`. Don't keep a backup or an export there.
+
+## Verified
+
+Checked for 1.1.0 (the release build's own run numbers and SHA-256 are in the GitHub release):
+
+| What | How | Result |
+|---|---|---|
+| Unit, integration and data-safety tests | the owner's PC, sandboxed, SQLite 3.54.1 and 3.49.1 | PASS (numbers in the candidate report) |
+| Time one save holds the database | synthetic data, 24,000 and 100,000 memories | about 8 ms (1.0.0: 0.5 s and 3 s) |
+| The same new memory saved at once by three AI apps | three MCP servers over stdio, 100 rounds | stored once every round |
+| Data and connections made by 1.0.0, then v1.1, "Update guidance", back to 1.0.0 | 1.0.0's and v1.1's code in sandboxed user folders, without installing | PASS |
+| Reopening after the PC was turned off during heavy writing | a copy of an endurance run's data cut by a shutdown | every acknowledged write kept, backup and restore equal |
+| Upgrade from the v1.0.0 installer, roll back to v1.0.0, uninstall, reinstall | release qualification on a GitHub-hosted runner, the release build | see the GitHub release |
+
+## Not verified
+
+- A clean Windows PC without Python and Git.
+- The Claude app or another AI app without session hooks calling `bio_memory_start` by itself with a real model; the
+  tests call it the way such an app would.
+- Use of 1.1 over weeks.
+- 125% and 150% display scaling.
