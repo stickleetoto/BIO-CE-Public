@@ -40,8 +40,11 @@
   (1.0.0 takes it for one you edited). See the release notes.
 - **The category of a memory** (preference, decision, ...) shows only when BIO CE can trust it: from the memory's
   first save or a change saved with v1.1.
-- `bio_memory_start` is for AI apps without session hooks, such as the Claude app. That such an app calls it by
-  itself with a real model is not verified; the tests call it the way such an app would.
+- `bio_memory_start` is for AI apps without session hooks, such as the Claude app. Claude called it by itself on the
+  installed 1.1.0rc1 (2026-12-07); other AI apps without hooks were not tried.
+- **Another AI tool that also reads Claude Code's settings** (Grok Build reads `~/.claude.json`) uses Claude Code's
+  BIO CE connection as it is: the memories that tool saves name Claude Code as their author, and that tool shares
+  Claude Code's mode and limits. BIO CE's session hooks do nothing under it.
 - Development builds (1.1.0.devN) and the release candidates of 1.1.0 were not published as releases; the published
   installer is the one built and tested by the release-qualification workflow.
 

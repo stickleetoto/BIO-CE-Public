@@ -7,15 +7,15 @@ into spaces you can see and manage. BIO CE keeps the memories in SQLite files in
 desktop app shows them, who wrote each version, and lets you go back, mark a memory wrong, move it, or forget it
 completely.
 
-**v1.0.0** is the first stable release; the version before it was the pre-release v0.5.0-rc3. What v0.5 changes, and what is
-and isn't verified: [v1.0.0 release notes](RELEASE_NOTES_v1.0.0.md) and
-[Known limitations](docs/known-limitations.md).
+**v1.1.0** is the current release; the release before it was v1.0.0. What v1.1 changes, and what is and isn't
+verified: [v1.1.0 release notes](RELEASE_NOTES_v1.1.0.md) and [Known limitations](docs/known-limitations.md). The
+changes of v1.0.0 are in the [v1.0.0 release notes](RELEASE_NOTES_v1.0.0.md).
 
-| Area | Status (v1.0.0) |
+| Area | Status (v1.1.0) |
 |---|---|
 | Windows version actually exercised | Windows 11 Home x64, build 26200, Korean locale, 100% display scale |
 | Automated tests (official CPython 3.12.10, sandboxed) | PASS on the owner's PC; numbers in each candidate report |
-| Installer upgrade, rollback and migration on a GitHub-hosted runner | NOT RUN yet for v0.5 |
+| Installer upgrade from v1.0.0, rollback to v1.0.0, uninstall, reinstall on a GitHub-hosted runner | PASS (the release build's run is in the GitHub release) |
 | A clean Windows PC or account without Python and Git | **NOT VERIFIED** |
 | Windows 10, 125%/150% display scaling | **NOT VERIFIED** |
 | Code signing | **Not signed** |

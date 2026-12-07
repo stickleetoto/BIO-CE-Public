@@ -69,6 +69,8 @@ The v1.1 items are under "v1.1" in [Known limitations](docs/known-limitations.md
   6 MB of WebView2 browser data in `%TEMP%` (D-166) and empty-of-memories `.tmp` files in
   `%LOCALAPPDATA%\BIO-CE\data\runtime\db-sessions` (D-165). Closing the window normally leaves neither.
 - Windows' Storage Sense and Disk Cleanup can delete files in `%TEMP%`. Don't keep a backup or an export there.
+- Another AI tool that also reads Claude Code's settings (Grok Build, for example) uses Claude Code's connection as
+  it is, so the memories that tool saves name Claude Code as their author.
 
 ## Verified
 
@@ -81,12 +83,15 @@ Checked for 1.1.0 (the release build's own run numbers and SHA-256 are in the Gi
 | The same new memory saved at once by three AI apps | three MCP servers over stdio, 100 rounds | stored once every round |
 | Data and connections made by 1.0.0, then v1.1, "Update guidance", back to 1.0.0 | 1.0.0's and v1.1's code in sandboxed user folders, without installing | PASS |
 | Reopening after the PC was turned off during heavy writing | a copy of an endurance run's data cut by a shutdown | every acknowledged write kept, backup and restore equal |
+| A connection without session hooks, with a real model | Claude on the installed 1.1.0rc1 | PASS: one `bio_memory_start` gave today's date, the 3 "always" memories and the 7 spaces; `bio_memory_list` gave 71 memories, newest first; a search with no result says what to try; search results have no `revision_id`, `project`, `namespace` or `client_matches` |
 | Upgrade from the v1.0.0 installer, roll back to v1.0.0, uninstall, reinstall | release qualification on a GitHub-hosted runner, the release build | see the GitHub release |
 
 ## Not verified
 
 - A clean Windows PC without Python and Git.
-- The Claude app or another AI app without session hooks calling `bio_memory_start` by itself with a real model; the
-  tests call it the way such an app would.
+- AI apps without session hooks other than Claude calling `bio_memory_start` by themselves.
+- A 4-hour endurance run on the release build itself: it was run on 1.1.0.dev4, which has the same product code, and
+  was cut off by a PC shutdown after 22 of 24 cycles (221 minutes) with no failure, no "database is locked" and 103%
+  of 1.0.0's operations per minute; the data it left reopened with every acknowledged write kept.
 - Use of 1.1 over weeks.
 - 125% and 150% display scaling.
