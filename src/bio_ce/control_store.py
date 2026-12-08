@@ -492,6 +492,20 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _new_token(prefix: str = "") -> str:
+    token = prefix + secrets.token_urlsafe(32)
+    while token.startswith("-"):  # tokens travel as command-line values in host hook settings
+        token = prefix + secrets.token_urlsafe(32)
+    return token
+
+
+def _note_text(value: Any, limit: int) -> str:
+    """A client's name or version as a note: text only, no control characters, cut to ``limit``."""
+    if not isinstance(value, str):
+        return ""
+    return "".join(char for char in value if ord(char) >= 32 and ord(char) != 127).strip()[:limit]
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
@@ -678,15 +692,17 @@ class ControlStore:
         mode: str = MODE_READ_ONLY,
         project: str = DEFAULT_PROJECT,
         namespace: str = DEFAULT_NAMESPACE,
+        token_prefix: str = "",
     ) -> tuple[Grant, str]:
-        """Create a connection bound to one scope and return it with its one-time plaintext token."""
+        """Create a connection bound to one scope and return it with its one-time plaintext token.
+
+        ``token_prefix`` (v1.2, owner 2026-12-07): the "Other AI tool" connections' tokens start with a local-token
+        prefix, so a later server can tell a local token and refuse it. The other connections' tokens have none."""
         _validate_mode(mode)
         if not project or not namespace:
             raise ValueError("a connection must be bound to a project and namespace")
         connection_id = f"conn_{secrets.token_hex(8)}"
-        token = secrets.token_urlsafe(32)
-        while token.startswith("-"):  # tokens travel as command-line values in host hook settings
-            token = secrets.token_urlsafe(32)
+        token = _new_token(token_prefix)
         stamp = _now()
         with self._write():
             self._connection.execute(
@@ -764,6 +780,84 @@ class ControlStore:
                 "UPDATE connections SET mode = 'paused', updated_at = ? WHERE revoked_at IS NULL",
                 (_now(),),
             ).rowcount
+
+    def reissue_token(self, connection_id: str, *, token_prefix: str = "") -> str:
+        """A new token for the same connection (v1.2 H4, owner 2026-12-07): the old one stops working at once (a server
+        already running with it is refused on its next call, see ``token_matches``); the connection ID, and so the
+        author of everything it wrote, stays. Returns the new plaintext token, shown once."""
+        token = _new_token(token_prefix)
+        with self._write():
+            changed = self._connection.execute(
+                "UPDATE connections SET token_sha256 = ?, updated_at = ? WHERE connection_id = ? AND revoked_at IS NULL",
+                (hash_token(token), _now(), connection_id)).rowcount
+        if not changed:
+            raise AccessDenied("That connection no longer exists or was revoked.")
+        return token
+
+    def token_matches(self, connection_id: str, token: str | None) -> bool:
+        """Whether ``token`` is this connection's current token (a reissued token makes the old one False)."""
+        with self._lock:
+            row = self._connection.execute("SELECT token_sha256 FROM connections WHERE connection_id = ?",
+                                           (connection_id,)).fetchone()
+        return row is not None and hmac.compare_digest(row[0], hash_token(token or ""))
+
+    # Connection notes (v1.2, owner 2026-12-07): app_settings rows "connection.<id>.<name>", no schema change -------
+    # An "Other AI tool" connection keeps its display name, the first MCP client that used it (and a different one
+    # when it appears), its token kind and the server program its snippet named. Versions before 1.2 never read them.
+
+    @staticmethod
+    def _note_key(connection_id: str, name: str) -> str:
+        return f"connection.{connection_id}.{name}"
+
+    def connection_notes(self, connection_id: str) -> dict[str, str]:
+        """The notes of one connection, by name."""
+        prefix = self._note_key(connection_id, "")
+        with self._lock:
+            rows = self._connection.execute("SELECT key, value FROM app_settings WHERE substr(key, 1, ?) = ?",
+                                            (len(prefix), prefix)).fetchall()
+        return {row[0][len(prefix):]: row[1] for row in rows}
+
+    def set_connection_note(self, connection_id: str, name: str, value: str) -> None:
+        with self._write():
+            self._connection.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (self._note_key(connection_id, name), str(value), _now()))
+
+    def remove_connection_notes(self, connection_id: str) -> None:
+        prefix = self._note_key(connection_id, "")
+        with self._write():
+            self._connection.execute("DELETE FROM app_settings WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+
+    def note_client(self, connection_id: str, client: Mapping[str, Any] | None) -> str | None:
+        """Remember the MCP client that used this connection first (v1.2 H2, owner 2026-12-07): ``first_client`` is
+        written once; a client with a different name writes ``other_client`` once, so the card can warn. Never
+        refuses anything. Returns "first", "other", or None when nothing was written (the same client again)."""
+        from bio_ce.authorship import normalized_client_name
+
+        client = client or {}
+        note = json.dumps({"name": _note_text(client.get("name"), 128), "version": _note_text(client.get("version"), 64),
+                           "at": _now()}, ensure_ascii=False, sort_keys=True)
+        first_key, other_key = self._note_key(connection_id, "first_client"), self._note_key(connection_id,
+                                                                                            "other_client")
+        with self._write():
+            rows = dict(self._connection.execute("SELECT key, value FROM app_settings WHERE key IN (?, ?)",
+                                                 (first_key, other_key)).fetchall())
+            if first_key not in rows:
+                self._connection.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                         (first_key, note, _now()))
+                return "first"
+            if other_key in rows:
+                return None
+            try:
+                first_name = json.loads(rows[first_key]).get("name")
+            except (ValueError, AttributeError):
+                first_name = None
+            if normalized_client_name(first_name) == normalized_client_name(client.get("name")):
+                return None
+            self._connection.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                     (other_key, note, _now()))
+            return "other"
 
     # Audit ------------------------------------------------------------------
 

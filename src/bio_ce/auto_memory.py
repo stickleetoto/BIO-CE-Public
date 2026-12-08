@@ -20,6 +20,7 @@ from typing import Any, Mapping
 
 from bio_ce.authorship import (
     AUTHOR,
+    OTHER_HOST,
     ai_author,
     author_of,
     client_matches,
@@ -523,7 +524,7 @@ class AutoMemoryWriter:
                 host = self.control.grant(self.connection_id).host
             except Exception:  # noqa: BLE001 - a note only; the write path checks the grant itself
                 return detail
-            if not client_matches(host, self.client.get("name")):
+            if host != OTHER_HOST and not client_matches(host, self.client.get("name")):  # v1.2: no words for "other"
                 detail["client_mismatch"] = True  # recorded, never refused (work A-4)
         return detail
 

@@ -14,7 +14,9 @@ Authors (``kind``):
   (``claude`` = Claude Code, ``codex``, ``claude_desktop``, later ``chatgpt``), never the model's or the MCP client's
   own name. ``client`` keeps the client's clientInfo as sent (name, version) and ``client_matches`` whether its name
   fits the host; ``model_reported`` is the model's own report. Both are notes for a person to read, not proof of
-  who wrote it: another program on this PC can use a connection's settings.
+  who wrote it: another program on this PC can use a connection's settings. ``other`` (v1.2, owner 2026-12-07) is
+  every "Other AI tool" connection: its author is the connection ID, the name the user typed is shown by the app
+  (looked up by ``connection_id``), and no ``client_matches`` is recorded (the card remembers the first client).
 - ``user_app``: the user wrote or rewrote the text in the BIO CE app.
 - ``import``: read from an export file (the file's origin stays in the source, e.g. ``import_source``).
 - ``capture``: taken from a conversation file by a capture rule (the tool's name stays in the source's ``host``).
@@ -53,7 +55,10 @@ ORIGIN_LIMIT = 10  # entries kept in an origin list (metadata stays well under i
 # The AI tools BIO CE connects, by the key it gives the connection (connections.HOSTS), and the words a matching MCP
 # client name contains once compared (see normalized_client_name). The names are what each client sends today as far
 # as BIO CE's tests know; a mismatch is only recorded, never refused.
-AI_HOSTS = ("claude", "codex", "claude_desktop", "chatgpt")
+# Owner 2026-12-07 (v1.2 H2): "other" has no words: a client name says nothing about which tool it is, so
+# client_matches is never recorded for it (see ai_author).
+OTHER_HOST = "other"
+AI_HOSTS = ("claude", "codex", "claude_desktop", "chatgpt", OTHER_HOST)
 CLIENT_WORDS = {
     "claude": ("claudecode",),
     "codex": ("codex",),
@@ -87,7 +92,8 @@ def ai_author(host: str, connection_id: str | None, *, client: Mapping[str, Any]
         version = _clip(client.get("version"), _VERSION_LIMIT)
         if name or version:
             author["client"] = {"name": name, "version": version}
-            author["client_matches"] = client_matches(host, name)
+            if host != OTHER_HOST:
+                author["client_matches"] = client_matches(host, name)
     reported = _clip(model, _NAME_LIMIT)
     if reported:
         author["model_reported"] = reported
@@ -323,7 +329,7 @@ def _clip(value: Any, limit: int) -> str:
 
 __all__ = [
     "AI", "AI_HOSTS", "AUTHOR", "CAPTURE", "CLIENT_WORDS", "CURATION", "HANDLED_BY", "IMPORT", "KINDS", "MULTIPLE",
-    "ORIGIN", "ORIGIN_LIMIT", "REVERT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW",
+    "ORIGIN", "ORIGIN_LIMIT", "OTHER_HOST", "REVERT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW",
     "VIA_SUGGESTION", "ai_author", "author_name", "author_of", "capture_author", "carried", "client_matches",
     "curation_author", "handled",
     "handled_by_of", "import_author", "multiple_author", "normalized_client_name", "origin_list", "origin_of",

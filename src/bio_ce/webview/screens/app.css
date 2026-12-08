@@ -124,6 +124,13 @@ select, input[type=text], textarea { background: var(--surface); border: 1px sol
 .card-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px 12px; font-size: 13px; margin: 8px 0 0; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+/* v1.2 "Other AI tool": the section spans the row; each connection inside it; the settings to paste */
+.other-tools { grid-column: 1 / -1; }
+.other-item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
+.other-item h3 { margin: 0; color: inherit; font-size: 14px; font-weight: 600; }
+.snippets { display: flex; flex-direction: column; gap: 10px; }
+.snippet-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-bottom: 4px; }
+textarea.snippet { width: 100%; box-sizing: border-box; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; resize: vertical; white-space: pre; }
 .activity { margin-top: 22px; }
 .activity h2 { font-size: 15px; }
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }

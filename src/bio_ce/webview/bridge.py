@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 from bio_ce import brand, display_version
 from bio_ce.auto_memory import MAX_WRITES_PER_HOUR
-from bio_ce.authorship import shown_author
+from bio_ce.authorship import OTHER_HOST, shown_author
 from bio_ce.core.models import SnapshotChangedError
 from bio_ce.spaces import PERSONAL_SPACE, Space
 from bio_ce.webview import texts as screen_texts
@@ -210,11 +210,30 @@ class Bridge:
         author = shown_author(revision) or {}
         kind = author.get("kind") or "unknown"
         key = author.get("host") if kind == "ai" and author.get("host") in ("codex", "claude", "claude_desktop",
-                                                                             "chatgpt") else kind
+                                                                             "chatgpt", OTHER_HOST) else kind
         name = self._t(f"author.{key}") if f"author.{key}" in screen_texts.KO else self._t("author.unknown")
+        if key == OTHER_HOST:
+            # v1.2 H2 (owner 2026-12-07): the author is the connection; it shows under its current name.
+            name = self._other_name(author.get("connection_id")) or name
+        client = author.get("client")
+        if kind == "ai" and author.get("client_matches") is False and isinstance(client, dict) \
+                and str(client.get("name") or "").strip():
+            # v1.2 H7 (b), owner 2026-12-07: another program used this tool's connection (for example Grok Build
+            # reading Claude Code's settings). Shown only; what is stored is unchanged.
+            name = self._t("author.other_program", name=name, client=str(client["name"]).strip())
         if author.get("derived"):
             name = self._t("author.estimated", name=name)
         return {"kind": kind, "name": name, "connection_id": author.get("connection_id"), "host": author.get("host")}
+
+    def _other_name(self, connection_id: str | None) -> str | None:
+        from bio_ce import other_tools
+        return other_tools.name_of(self._ctx.control, connection_id) if self._ctx.control is not None else None
+
+    def _who(self, host: str, connection_id: str | None) -> str:
+        """The AI tool in the activity and move lists: an "Other AI tool" connection by its name (v1.2)."""
+        if host == OTHER_HOST:
+            return self._other_name(connection_id) or self._t("author.other")
+        return self._host_name(host)
 
     def _flagged(self) -> set[str]:
         try:
@@ -368,7 +387,7 @@ class Bridge:
             moves.append({"id": row["move_id"], "at": row["moved_at"],
                           "source": names.get(f"{row['from_project']}/{row['from_namespace']}", row["from_project"]),
                           "target": names.get(f"{row['to_project']}/{row['to_namespace']}", row["to_project"]),
-                          "by": self._host_name(self._connection_host(row.get("connection_id")))
+                          "by": self._who(self._connection_host(row.get("connection_id")), row.get("connection_id"))
                           if row.get("connection_id") else self._t("author.user_app"),
                           "undone": bool(row.get("undone_by")), "undoes": row.get("undoes")})
         targets = [{"id": s.space_id, "name": self._space_name(s)} for s in self._spaces()
@@ -397,7 +416,7 @@ class Bridge:
     def connections(self) -> dict:
         manager, control = self._ctx.connections, self._control
         if manager is None:
-            return {"cards": []}
+            return {"cards": [], "others": []}
         from bio_ce import recalls
         personal_on = control.personal_enabled()
         cards = []
@@ -442,13 +461,39 @@ class Bridge:
                 else:
                     card["personal"] = "off"
             cards.append(card)
-        return {"cards": cards}
+        try:
+            others = self._other_cards(manager, control)
+        except Exception:  # noqa: BLE001 - the three tools' cards still show
+            others = []
+        return {"cards": cards, "others": others}
+
+    def _other_cards(self, manager, control) -> list[dict]:
+        """v1.2 (owner 2026-12-07): the "Other AI tool" connections, oldest first. Never the token: it is shown once,
+        when the connection is made or its token reissued."""
+        from bio_ce import other_tools
+        cards = []
+        for found in manager.other_connections():
+            card: dict[str, Any] = {
+                "connection_id": found.connection_id, "name": found.name or self._t("author.other"),
+                "mode": found.mode, "created_at": found.created_at, "used": found.used,
+                "first_client": found.first_client, "other_client": found.other_client,
+                "install_moved": other_tools.install_moved(manager, found), "token_kind": found.token_kind}
+            try:
+                card["refusals"] = sum(control.refusals(found.connection_id).values())
+                card["brakes"] = sorted(control.brakes(found.connection_id))
+                if control.write_cap_reached(found.connection_id, MAX_WRITES_PER_HOUR):
+                    card["brakes"].append("rate")
+            except Exception:  # noqa: BLE001 - numbers only
+                card["refusals"], card["brakes"] = 0, []
+            cards.append(card)
+        return cards
 
     @_call
     def activity(self) -> dict:
         rows = []
         for entry in self._control.recent_activity(limit=40):
-            rows.append({"at": entry.recorded_at, "host": self._host_name(entry.host), "action": entry.action,
+            rows.append({"at": entry.recorded_at, "host": self._who(entry.host, entry.connection_id),
+                         "action": entry.action,
                          "outcome": entry.outcome, "title": entry.title or "",
                          "code": (entry.detail or {}).get("code") if isinstance(entry.detail, dict) else None})
         return {"rows": rows}
@@ -792,6 +837,63 @@ class Bridge:
     @_call
     def pause_all(self) -> dict:
         return {"paused": self._control.pause_all()}
+
+    # Writes: "Other AI tool" connections (v1.2, owner 2026-12-07) ------------------------------------------------
+    # BIO CE makes the connection and the text to paste; it never writes the other tool's files.
+
+    @_call
+    def create_other_connection(self, name: str) -> dict:
+        """The snippets carry the token: this answer is the only time it is shown."""
+        found, made = self._manager().create_other_connection(str(name or ""))
+        return {"connection_id": found.connection_id, "name": found.name, "snippets": made.as_dict()}
+
+    @_call
+    def rename_other_connection(self, connection_id: str, name: str) -> dict:
+        found = self._manager().rename_other_connection(str(connection_id or ""), str(name or ""))
+        return {"name": found.name}
+
+    @_call
+    def set_other_mode(self, connection_id: str, mode: str) -> dict:
+        if mode not in MODES:
+            raise ValueError("unknown mode")
+        self._manager().set_other_mode(str(connection_id or ""), mode)
+        return {}
+
+    @_call
+    def reissue_other_token(self, connection_id: str) -> dict:
+        """A new token on the same connection, in new snippets (shown once); the old token stops working."""
+        found, made = self._manager().reissue_other_token(str(connection_id or ""))
+        return {"connection_id": found.connection_id, "name": found.name, "snippets": made.as_dict()}
+
+    @_call
+    def disconnect_other(self, connection_id: str) -> dict:
+        self._manager().disconnect_other(str(connection_id or ""))
+        return {}
+
+    @_call
+    def delete_other_connection(self, connection_id: str) -> dict:
+        self._manager().delete_other_connection(str(connection_id or ""))
+        return {}
+
+    @_call
+    def release_other_brake(self, connection_id: str) -> dict:
+        found = next((item for item in self._manager().other_connections()
+                      if item.connection_id == connection_id), None)
+        if found is None:
+            raise ValueError("not connected")
+        released = self._control.release_brakes(found.connection_id, released_by="user_app")
+        if self._control.write_cap_reached(found.connection_id, MAX_WRITES_PER_HOUR):
+            self._control.release_write_cap(found.connection_id, released_by="user_app")
+            released = [*released, "rate"]
+        return {"released": released}
+
+    @_call
+    def copy_text(self, text: str) -> dict:
+        """Put a snippet on the clipboard (the Copy buttons); nothing is kept."""
+        if self._ctx.clipboard is None:
+            raise RuntimeError("The clipboard is not available")
+        self._ctx.clipboard(str(text or ""))
+        return {}
 
     # Writes: settings ----------------------------------------------------------------------------------------
 

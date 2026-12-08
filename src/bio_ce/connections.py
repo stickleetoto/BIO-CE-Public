@@ -300,6 +300,44 @@ class MCPConnectionManager:
 
         return disconnect_all(self, host, approved=approved)
 
+    # "Other AI tool" connections (v1.2, owner 2026-12-07; bio_ce.other_tools): BIO CE makes the connection and the
+    # text to paste, and never writes the other tool's files.
+
+    def create_other_connection(self, name: str):
+        from bio_ce import other_tools
+
+        return other_tools.create(self, name)
+
+    def other_connections(self):
+        from bio_ce import other_tools
+
+        return other_tools.connections(self)
+
+    def rename_other_connection(self, connection_id: str, name: str):
+        from bio_ce import other_tools
+
+        return other_tools.rename(self, connection_id, name)
+
+    def set_other_mode(self, connection_id: str, mode: str) -> Grant:
+        from bio_ce import other_tools
+
+        return other_tools.set_mode(self, connection_id, mode)
+
+    def reissue_other_token(self, connection_id: str):
+        from bio_ce import other_tools
+
+        return other_tools.reissue(self, connection_id)
+
+    def disconnect_other(self, connection_id: str) -> None:
+        from bio_ce import other_tools
+
+        other_tools.disconnect(self, connection_id)
+
+    def delete_other_connection(self, connection_id: str) -> None:
+        from bio_ce import other_tools
+
+        other_tools.delete(self, connection_id)
+
     def is_automatic(self, host: str, status: HostStatus | None = None) -> bool:
         from bio_ce.host_setup import is_automatic
 

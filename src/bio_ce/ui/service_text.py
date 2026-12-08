@@ -109,6 +109,10 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("BIO CE rejected this connection's credentials.", "svc.ctrl.credentials_rejected"),
     ("Access for this connection was revoked in BIO CE.", "svc.ctrl.revoked"),
     ("That connection no longer exists or was revoked.", "svc.ctrl.connection_gone"),
+    # other_tools.py (v1.2, owner 2026-12-07)
+    ("Give the connection a name.", "svc.other.name"),
+    ("Connection names can be at most 60 characters.", "svc.other.name_long"),
+    ("This connection was used, so it can't be deleted. Disconnect it instead.", "svc.other.used"),
     ("That review item no longer exists.", "svc.ctrl.review_gone"),
     ("That review item was already handled.", "svc.ctrl.review_handled"),
     ("That space no longer exists.", "svc.ctrl.space_gone"),

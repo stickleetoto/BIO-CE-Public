@@ -76,6 +76,15 @@ SERVICE_CALLS = {
     "set_personal_access": ("connections", "set_personal_access"),
     "set_all_projects": ("connections", "set_connection_settings"),
     "pause_all": ("control", "pause_all"),
+    # v1.2 (owner 2026-12-07): "Other AI tool" connections; BIO CE never writes the other tool's files
+    "create_other_connection": ("connections", "create_other_connection"),
+    "rename_other_connection": ("connections", "rename_other_connection"),
+    "set_other_mode": ("connections", "set_other_mode"),
+    "reissue_other_token": ("connections", "reissue_other_token"),
+    "disconnect_other": ("connections", "disconnect_other"),
+    "delete_other_connection": ("connections", "delete_other_connection"),
+    "release_other_brake": ("control", "release_brakes"),
+    "copy_text": ("app", "clipboard"),  # the snippets' Copy buttons
     "set_personal_enabled": ("control", "set_personal_enabled"),
     "set_language": ("control", "set_ui_language"),
     "set_backup_keep": ("control", "set_auto_backup_keep"),

@@ -43,7 +43,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from bio_ce import dates, display_version, no_data
-from bio_ce.authorship import author_name, shown_author
+from bio_ce.authorship import OTHER_HOST, author_name, shown_author
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
@@ -251,10 +251,12 @@ class _StoreProxy:
 class _Access:
     """Per-call authorization against the grant stored in the control database."""
 
-    def __init__(self, connections: _Connections, connection_id: str | None, scope: MemoryScope) -> None:
+    def __init__(self, connections: _Connections, connection_id: str | None, scope: MemoryScope,
+                 token: str | None = None) -> None:
         self._connections = connections
         self.connection_id = connection_id
         self.scope = scope
+        self._token = token
 
     @property
     def control(self) -> ControlStore | None:
@@ -271,13 +273,29 @@ class _Access:
             raise ToolError("BIO CE access for this connection is unavailable.")
         if not grant.active:
             raise ToolError("Access for this connection was revoked in BIO CE.")
+        self.require_current_token()
         if not grant.can_read:
             raise ToolError("BIO CE access is paused for this connection. The user can resume it in BIO CE.")
+
+    def require_current_token(self) -> None:
+        """v1.2 H4 (owner 2026-12-07): a reissued token replaces the old one at once, also for a server that was
+        already running with it (the token was checked only when the server started)."""
+        control = self.control
+        if control is None:
+            return
+        try:
+            current = control.token_matches(self.connection_id, self._token)
+        except (ControlStoreError, sqlite3.Error):
+            raise ToolError("BIO CE access for this connection is unavailable.") from None
+        if not current:
+            raise ToolError("BIO CE rejected this connection's credentials. The token was replaced in BIO CE; paste "
+                            "the new settings into this tool.")
 
     def writer(self, database: Path, scope: MemoryScope, client: dict[str, Any] | None = None) -> AutoMemoryWriter:
         control = self.control
         if control is None:
             raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
+        self.require_current_token()
         self._connections.require_data()  # D-159: every write opens the memories file anew
         return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client)
 
@@ -287,7 +305,16 @@ class _StrictArgumentsServer(MCPServer):
     argument models ignore unknown keys, so ``spcae`` for ``space`` used to be dropped and the call ran in General.
     ``project`` and ``namespace`` are accepted by every tool even when its schema does not list them (N16)."""
 
+    # v1.2 H2 (owner 2026-12-07): told the MCP client's clientInfo before each tool call (an "Other AI tool"
+    # connection remembers its first client); it never fails a call.
+    on_client: Callable[[dict[str, Any] | None], None] | None = None
+
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        if self.on_client is not None:
+            try:
+                self.on_client(_client_info(context))
+            except Exception:  # noqa: BLE001 - a note only
+                pass
         tool = self._tool_manager.get_tool(name)
         if tool is not None:
             allowed = set((tool.parameters or {}).get("properties") or {}) | ALWAYS_ACCEPTED_ARGUMENTS
@@ -372,7 +399,7 @@ def create_mcp_server(
     connections = _Connections(database_path, control)
     if release_hook is not None:
         release_hook.append(connections.release)
-    access = _Access(connections, connection_id, scope)
+    access = _Access(connections, connection_id, scope, token)
     store = _StoreProxy(connections)
     try:
         connections.store()  # fail at startup, not on the first call, if the database cannot be opened
@@ -580,6 +607,9 @@ def create_mcp_server(
             f"\n\n{POLICY_TEXT}"
         ),
     )
+
+    if connection_id is not None and grant.host == OTHER_HOST:
+        server.on_client = _client_noter(access, request_activity)
 
     def guarded_read(name: str, action: Callable[[], _T]) -> _T:
         with request_activity():
@@ -1504,6 +1534,29 @@ def _client_info(ctx: Context | None) -> dict[str, Any] | None:
     if info is None:
         return None
     return {"name": getattr(info, "name", None), "version": getattr(info, "version", None)}
+
+
+def _client_noter(access: "_Access", activity: Callable[[], AbstractContextManager[Any]]
+                  ) -> Callable[[dict[str, Any] | None], None]:
+    """v1.2 H2 (owner 2026-12-07): an "Other AI tool" connection remembers the first MCP client that used it, and a
+    client with another name once (the card warns; nothing is refused). One check per server process, on its first
+    tool call, so read calls don't write each time; the rows themselves are written once per connection. A revoked
+    connection, or a token that was replaced, notes nothing."""
+    checked: list[bool] = []
+
+    def note(client: dict[str, Any] | None) -> None:
+        if checked:
+            return
+        checked.append(True)
+        try:
+            with activity():  # like a request: the idle release does not close the files meanwhile
+                control = access.control
+                if control is not None and control.grant(access.connection_id).active \
+                        and control.token_matches(access.connection_id, access._token):
+                    control.note_client(access.connection_id, client)
+        except Exception:  # noqa: BLE001 - a note never fails a call (a full drive opens the control file read-only)
+            _logger.warning("BIO CE MCP server could not note this connection's client")
+    return note
 
 
 def _curated(resolution: Resolution, bound: MemoryScope) -> MemoryScope:

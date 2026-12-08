@@ -23,7 +23,154 @@ BIO.connections = {
         BIO.button(BIO.t("conn.servers.end"), () => this.endIdle(), "small")), grid);
     }
     if (cards.ok) for (const card of cards.cards) grid.appendChild(this.card(card));
+    if (cards.ok) grid.appendChild(this.otherSection(cards.others || []));
     if (rows.ok) this.renderActivity(activity, rows.rows);
+  },
+
+  // v1.2 (owner 2026-12-07): "Other AI tool". BIO CE makes the connection and shows the settings to paste once; it
+  // never writes the other tool's files (no hooks, no skill, no tool approvals, so no "update guidance").
+  otherSection(others) {
+    const node = BIO.el("section", { cls: "card host other-tools" });
+    node.appendChild(BIO.el("div", { cls: "card-head" },
+      BIO.el("h2", { text: BIO.t("conn.other.title") }), BIO.el("span", { cls: "spacer" }),
+      BIO.button(BIO.t("conn.other.create"), () => this.createOther(), "primary small")));
+    node.appendChild(BIO.el("p", { cls: "muted small", text: BIO.t("conn.other.intro") }));
+    if (!others.length) node.appendChild(BIO.el("p", { cls: "muted", text: BIO.t("conn.other.none") }));
+    for (const item of others) node.appendChild(this.otherCard(item));
+    return node;
+  },
+
+  otherCard(item) {
+    const node = BIO.el("div", { cls: "other-item" });
+    node.appendChild(BIO.el("div", { cls: "card-head" },
+      BIO.el("h3", { text: item.name }), BIO.el("span", { cls: "spacer" }),
+      BIO.el("span", { cls: "chip " + (item.used ? "ok" : ""), text: BIO.t(item.used ? "conn.other.state.used" : "conn.other.state.unused") })));
+    if (item.other_client) {
+      node.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("conn.other.warn.other_client", { client: item.other_client.name || "?" }) })));
+    }
+    if (item.install_moved) {
+      node.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("conn.other.warn.install_moved") }),
+        BIO.button(BIO.t("conn.other.reissue"), () => this.reissueOther(item), "small")));
+    }
+    if (item.brakes && item.brakes.length) {
+      node.appendChild(BIO.el("div", { cls: "notice warn" },
+        BIO.el("span", { text: BIO.t("conn.brake", { kinds: item.brakes.map((k) => BIO.t("conn.brake." + k)).join(", ") }) }),
+        BIO.button(BIO.t("conn.brake.release"), () => this.releaseOther(item), "small")));
+    }
+    node.appendChild(BIO.el("div", { cls: "segmented", attrs: { role: "radiogroup" } }, ["read_only", "auto_memory", "paused"].map((mode) =>
+      BIO.el("button", { cls: "seg" + (item.mode === mode ? " on" : ""), text: BIO.t("conn.mode." + mode),
+        attrs: { type: "button", role: "radio", "aria-checked": item.mode === mode ? "true" : "false" },
+        on: { click: () => this.setOtherMode(item, mode) } }))));
+    const rows = BIO.el("dl", { cls: "kv" });
+    const add = (label, value) => {
+      rows.appendChild(BIO.el("dt", { text: label }));
+      rows.appendChild(BIO.el("dd", {}, BIO.el("span", { text: value })));
+    };
+    if (item.used) {
+      const client = [item.first_client.name, item.first_client.version].filter(Boolean).join(" ") || "?";
+      add(BIO.t("conn.other.row.first"), BIO.t("conn.other.first", { client, when: BIO.when(item.first_client.at, true) }));
+    }
+    add(BIO.t("conn.row.refusals"), item.refusals ? BIO.t("conn.refusals.count", { count: item.refusals }) : BIO.t("conn.refusals.none"));
+    if (this.servers) {
+      const count = (this.servers.per_connection || {})[item.connection_id] || 0;
+      add(BIO.t("conn.row.servers"), count ? BIO.t("conn.servers.count", { count }) : BIO.t("conn.servers.none"));
+    }
+    node.appendChild(rows);
+    node.appendChild(BIO.el("div", { cls: "card-actions" },
+      item.used ? BIO.button(BIO.t("conn.bulk"), () => BIO.bulk.open(item.connection_id, item.name), "small") : null,
+      BIO.button(BIO.t("conn.other.rename"), () => this.renameOther(item), "link small"),
+      BIO.button(BIO.t("conn.other.reissue"), () => this.reissueOther(item), "link small"),
+      BIO.el("span", { cls: "spacer" }),
+      item.used ? BIO.button(BIO.t("conn.disconnect"), () => this.disconnectOther(item), "link small")
+        : BIO.button(BIO.t("conn.other.delete"), () => this.deleteOther(item), "link small")));
+    return node;
+  },
+
+  // The settings to paste, with the token: shown once, then gone from the page.
+  async showSnippets(name, snippets) {
+    const block = (label, text) => {
+      const area = BIO.el("textarea", { cls: "snippet", attrs: { readonly: true, rows: Math.min(12, text.split("\n").length + 1), spellcheck: "false" } });
+      area.value = text;
+      return BIO.el("div", { cls: "snippet-block" },
+        BIO.el("div", { cls: "snippet-head" }, BIO.el("span", { text: label }), BIO.el("span", { cls: "spacer" }),
+          BIO.button(BIO.t("conn.other.copy"), () => this.copy(text), "small")),
+        area);
+    };
+    const body = BIO.el("div", { cls: "snippets" },
+      BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("conn.other.snippet.secret") })),
+      BIO.el("p", { cls: "muted small", text: BIO.t("conn.other.snippet.same_name") }),
+      block(BIO.t("conn.other.snippet.json"), snippets.json),
+      block(BIO.t("conn.other.snippet.toml"), snippets.toml),
+      block(BIO.t("conn.other.snippet.command"), snippets.command_line),
+      block(BIO.t("conn.other.snippet.env", { env: snippets.env_name }), snippets.env_name + "=" + snippets.env_value));
+    await BIO.modal({ title: BIO.t("conn.other.snippet.title", { name }), body, confirmText: BIO.t("conn.other.snippet.close"), cancel: false });
+  },
+
+  async copy(text) {
+    if ((await BIO.call("copy_text", text)).ok) BIO.toast(BIO.t("conn.other.copied"), "success");
+  },
+
+  async createOther() {
+    const values = await BIO.modal({ title: BIO.t("conn.other.create.title"), confirmText: BIO.t("conn.other.create.confirm"),
+      fields: [{ name: "name", label: BIO.t("conn.other.create.name"), type: "text", value: "", maxlength: 60 }],
+      validate: (v) => (v.name.trim() ? "" : BIO.t("conn.other.create.name")) });
+    if (!values) return;
+    const result = await BIO.call("create_other_connection", values.name);
+    if (!result.ok) return;
+    await this.load();
+    BIO.toast(BIO.t("conn.other.created", { name: result.name }), "success");
+    await this.showSnippets(result.name, result.snippets);
+  },
+
+  async renameOther(item) {
+    const values = await BIO.modal({ title: BIO.t("conn.other.rename.title"), confirmText: BIO.t("common.save"),
+      fields: [{ name: "name", label: BIO.t("conn.other.rename.name"), type: "text", value: item.name, maxlength: 60 }],
+      validate: (v) => (v.name.trim() ? "" : BIO.t("conn.other.rename.name")) });
+    if (!values) return;
+    if ((await BIO.call("rename_other_connection", item.connection_id, values.name)).ok) await this.load();
+  },
+
+  async setOtherMode(item, mode) {
+    if (item.mode === mode) return;
+    if (mode === "auto_memory") {
+      const ok = await BIO.modal({ title: BIO.t("conn.mode.auto.title", { name: item.name }), message: BIO.t("conn.mode.auto.message", { name: item.name }), confirmText: BIO.t("conn.mode.auto_memory") });
+      if (!ok) return;
+    }
+    if ((await BIO.call("set_other_mode", item.connection_id, mode)).ok) await this.load();
+  },
+
+  async reissueOther(item) {
+    const ok = await BIO.modal({ title: BIO.t("conn.other.reissue.title", { name: item.name }), message: BIO.t("conn.other.reissue.message"),
+      confirmText: BIO.t("conn.other.reissue"), danger: true });
+    if (!ok) return;
+    const result = await BIO.call("reissue_other_token", item.connection_id);
+    if (!result.ok) return;
+    await this.load();
+    await this.showSnippets(result.name, result.snippets);
+  },
+
+  async disconnectOther(item) {
+    const ok = await BIO.modal({ title: BIO.t("conn.other.disconnect.title", { name: item.name }), message: BIO.t("conn.other.disconnect.message"),
+      confirmText: BIO.t("conn.disconnect"), danger: true });
+    if (!ok) return;
+    if ((await BIO.call("disconnect_other", item.connection_id)).ok) {
+      BIO.toast(BIO.t("conn.other.disconnected", { name: item.name }), "success");
+      await this.load();
+    }
+  },
+
+  async deleteOther(item) {
+    const ok = await BIO.modal({ title: BIO.t("conn.other.delete.title", { name: item.name }), message: BIO.t("conn.other.delete.message"),
+      confirmText: BIO.t("conn.other.delete"), danger: true });
+    if (!ok) return;
+    if ((await BIO.call("delete_other_connection", item.connection_id)).ok) {
+      BIO.toast(BIO.t("conn.other.deleted", { name: item.name }), "success");
+      await this.load();
+    }
+  },
+
+  async releaseOther(item) {
+    if ((await BIO.call("release_other_brake", item.connection_id)).ok) { BIO.toast(BIO.t("conn.brake.released"), "success"); await this.load(); }
   },
 
   async endIdle() {
