@@ -1819,6 +1819,8 @@ STRINGS: dict[str, object] = {
     "svc.other.name": "Give the connection a name.",
     "svc.other.name_long": "Connection names can be at most 60 characters.",
     "svc.other.used": "This connection was used, so it can't be deleted. Disconnect it instead.",
+    "svc.other.builtin_name": "This is the name of an AI tool BIO CE connects itself. Choose another name.",
+    "svc.other.name_taken": "Another connection already has this name. Choose another name.",
     "svc.ctrl.review_gone": "That review item no longer exists.",
     "svc.ctrl.review_handled": "That review item was already handled.",
     "svc.ctrl.space_gone": "That space no longer exists.",

@@ -1238,7 +1238,14 @@ class MCPConnectionManager:
         parameters = StdioServerParameters(command=command, args=list(args), env=dict(env) if env else None)
 
         async def exercise() -> None:
-            async with Client(stdio_client(parameters, errlog=stderr)) as client:
+            from mcp.types import Implementation
+
+            from bio_ce import display_version
+            from bio_ce.authorship import SELF_CHECK_CLIENT
+
+            # E1 (owner 2026-12-08): BIO CE's own check names itself, so the connection notes no other program.
+            info = Implementation(name=SELF_CHECK_CLIENT, version=display_version())
+            async with Client(stdio_client(parameters, errlog=stderr), client_info=info) as client:
                 discovered = await asyncio.wait_for(client.list_tools(), timeout=15)
                 if {tool.name for tool in discovered.tools} != _EXPECTED_TOOLS:
                     raise MCPConnectionError("The MCP tool set does not match this BIO CE version.")

@@ -113,6 +113,9 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("Give the connection a name.", "svc.other.name"),
     ("Connection names can be at most 60 characters.", "svc.other.name_long"),
     ("This connection was used, so it can't be deleted. Disconnect it instead.", "svc.other.used"),
+    # E3 (owner 2026-12-08)
+    ("This is the name of an AI tool BIO CE connects itself. Choose another name.", "svc.other.builtin_name"),
+    ("Another connection already has this name. Choose another name.", "svc.other.name_taken"),
     ("That review item no longer exists.", "svc.ctrl.review_gone"),
     ("That review item was already handled.", "svc.ctrl.review_handled"),
     ("That space no longer exists.", "svc.ctrl.space_gone"),

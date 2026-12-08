@@ -19,6 +19,21 @@ folder points into one sandbox folder under %LOCALAPPDATA%\\Temp\\bt, and each s
 
 usage: python upgrade_e2e.py run --sandbox <folder under %LOCALAPPDATA%\\Temp\\bt> --mcp-exe <built BIO-CE-MCP.exe>
        --out <report.json> [--tag v1.0.0]
+
+1.1.0 -> 1.2 (owner 2026-12-08, D; ``--mid-tag v1.1.0``), instead of the stages above:
+
+1. ``old-setup`` with 1.0.0's code, as above (Claude Code and Codex connected by 1.0.0).
+2. ``mid-v11`` with 1.1.0's own code (the tag's src and tests): Codex disconnected and connected again by 1.1.0's
+   Connect (a connection 1.1.0 made), and a Claude app connection made by 1.1.0's control store; Claude Code keeps
+   1.0.0's connection.
+3. ``new-v12`` with this checkout's code and its MCP program (``--mcp-exe``: a built BIO-CE-MCP.exe, or ``source`` for
+   this checkout's ``python -m bio_ce``, which is not a build): the three connections, made by 1.0.0 and 1.1.0, pass
+   v1.2's per-call connection check on every call of a session (start, list, search, read, create, update, spaces)
+   with no reconnect; then, in a running session, the Claude app connection's token is reissued and its very next
+   call is refused (the check runs in that server).
+4. ``mid-rollback`` with 1.1.0's code again: Claude Code (1.0.0) and Codex (1.1.0) still connected, and 1.1.0 reads
+   and writes with both after v1.2 used the data.
+The release-qualification workflow's "from 1.1.0 / back to 1.1.0" stages are not changed here.
 Synthetic data only. Not covered here (needs a real install): the installer itself, upgrading the installed files,
 the Start menu shortcut, starting the app from Explorer.
 """
@@ -114,12 +129,23 @@ def _registration(host: str) -> tuple[str, str]:
     return args[args.index("--connection") + 1], token
 
 
+SOURCE = "source"  # --mcp-exe source: this checkout's own interpreter runs ``-m bio_ce`` (not a built program)
+
+
+def _server_command(exe: str) -> tuple[str, list[str]]:
+    if exe == SOURCE:
+        return sys.executable, ["-m", "bio_ce"]
+    return exe, []
+
+
 async def _session_calls(exe: str, connection_id: str, token: str, steps) -> list[dict]:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    parameters = StdioServerParameters(command=exe, args=["mcp-stdio", "--db", str(database_of(os.environ)),
-                                                          "--connection", connection_id],
+    command, prefix = _server_command(exe)
+    parameters = StdioServerParameters(command=command, args=[*prefix, "mcp-stdio", "--db",
+                                                              str(database_of(os.environ)),
+                                                              "--connection", connection_id],
                                        env={**os.environ, "BIO_CE_CONNECTION_TOKEN": token})
     async with stdio_client(parameters) as (read, write):
         async with ClientSession(read, write) as session:
@@ -260,6 +286,179 @@ def stage_new_clean(exe: str) -> dict:
     return {"calls": asyncio.run(_session_calls(exe, grant.connection_id, token, scenario))}
 
 
+# 1.1.0 -> 1.2 (owner 2026-12-08, D) ---------------------------------------------------------------------------------
+DESKTOP_NOTE = "e2e-claude-app-connection.json"  # in the sandbox's LOCALAPPDATA, never in the report
+
+
+def _status_with(host: str, server_executable: str | None) -> dict:
+    manager = _manager(server_executable)
+    try:
+        return _status(manager, host)
+    finally:
+        manager.close()
+
+
+def stage_mid_v11(old_python: str) -> dict:
+    """1.1.0's code on the data 1.0.0 made: Codex connected again by 1.1.0 and a Claude app connection by 1.1.0.
+    Claude Code's status is judged with 1.0.0's program (the one its settings start), as an upgrade keeps it."""
+    import bio_ce
+    from bio_ce import host_setup
+    from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
+
+    first_codex = _registration("codex")[0]
+    before = {"claude": _status_with("claude", old_python), "codex": _status_with("codex", old_python)}
+    manager = _manager()
+    try:
+        host_setup.disconnect_all(manager, "codex", approved=True)
+        reconnected = bool(host_setup.connect_all(manager, "codex", approved=True).ok)
+        after = {"codex": _status(manager, "codex")}
+    finally:
+        manager.close()
+    after["claude"] = _status_with("claude", old_python)
+    database = database_of(os.environ)
+    with ControlStore(control_database_for(database)) as control:
+        grant, token = control.create_grant("claude_desktop")
+        control.set_mode(grant.connection_id, MODE_AUTO_MEMORY)
+    (Path(os.environ["LOCALAPPDATA"]) / DESKTOP_NOTE).write_text(
+        json.dumps({"connection_id": grant.connection_id, "token": token}), encoding="utf-8")
+    return {"version": bio_ce.__version__, "module": bio_ce.__file__, "status_before": before,
+            "codex_reconnected": reconnected, "status_after": after, "codex_before": first_codex,
+            "codex_after": _registration("codex")[0], "claude": _registration("claude")[0],
+            "claude_desktop": grant.connection_id}
+
+
+def stage_new_v12(exe: str, old_python: str, mid_python: str) -> dict:
+    """This checkout's code: the connections 1.0.0 and 1.1.0 made pass the per-call check, with no reconnect."""
+    import asyncio
+
+    import bio_ce
+    from bio_ce.control_store import ControlStore, control_database_for
+
+    desktop = json.loads((Path(os.environ["LOCALAPPDATA"]) / DESKTOP_NOTE).read_text(encoding="utf-8"))
+    connections = {"claude (made by 1.0.0)": _registration("claude"),
+                   "codex (made by 1.1.0)": _registration("codex"),
+                   "claude_desktop (made by 1.1.0)": (desktop["connection_id"], desktop["token"])}
+    from bio_ce import mcp_server
+
+    # Until the version number moves to 1.2, this checkout says 1.1.0: the module's place and the check itself tell it.
+    report: dict = {"version": bio_ce.__version__, "module": bio_ce.__file__, "mcp_exe": exe,
+                    "per_call_check": hasattr(mcp_server, "CHECK_RETRY_SECONDS"),
+                    "status": {"claude": _status_with("claude", old_python),
+                               "codex": _status_with("codex", mid_python)},
+                    "calls": {}}
+    for index, (label, (connection_id, token)) in enumerate(connections.items()):
+        async def steps(call, index=index):
+            await call("bio_memory_start", {})
+            await call("bio_memory_list", {})
+            await call("bio_space_list", {})
+            found = await call("bio_memory_search", {"query": "tea"})
+            read = await call("bio_memory_read", {"memory_id": found["results"][0]["memory_id"]})
+            await call("bio_memory_history", {"memory_id": read["memory_id"]})
+            made = await call("bio_memory_create", {"title": f"Hobby {index}", "space": "General",
+                                                    "content": f"The user started hobby number {index} in 1.2.",
+                                                    **CREATE})
+            again = await call("bio_memory_read", {"memory_id": made["memory_id"]})
+            await call("bio_memory_update", {"memory_id": made["memory_id"],
+                                             "expected_revision_id": again["revision_id"], "title": f"Hobby {index}",
+                                             "content": f"The user keeps hobby number {index} on weekends.",
+                                             "change_type": "refinement", "confidence": "high",
+                                             "evidence": "user_stated"})
+        report["calls"][label] = asyncio.run(_session_calls(exe, connection_id, token, steps))
+
+    async def reissued(call):
+        await call("bio_memory_search", {"query": "tea"})
+        with ControlStore(control_database_for(database_of(os.environ))) as control:
+            control.reissue_token(desktop["connection_id"])  # the token in the running server is no longer its own
+        await call("bio_memory_search", {"query": "tea"})
+        await call("bio_memory_create", {"title": "Refused", "space": "General",
+                                         "content": "The user should never see this memory.", **CREATE})
+    report["reissue_calls"] = asyncio.run(_session_calls(exe, desktop["connection_id"], desktop["token"], reissued))
+    return report
+
+
+def stage_mid_rollback(old_python: str, mid_python: str) -> dict:
+    """1.1.0's code again, after v1.2 used the data: both tools still connected; it reads and writes with both."""
+    import asyncio
+
+    import bio_ce
+    from bio_ce.mcp_server import create_mcp_server
+
+    status = {"claude": _status_with("claude", old_python), "codex": _status_with("codex", mid_python)}
+    out: dict[str, list] = {}
+    for host in ("claude", "codex"):
+        connection_id, token = _registration(host)
+        server, close = create_mcp_server(database_of(os.environ), connection_id=connection_id, token=token)
+        calls: list = []
+
+        async def call(name, arguments, calls=calls, server=server):
+            result = await server.call_tool(name, arguments)
+            content = getattr(result, "content", None) or (result[0] if isinstance(result, tuple) else result)
+            text = " ".join(getattr(item, "text", "") for item in content)
+            try:
+                body = json.loads(text)
+            except ValueError:
+                body = {"text": text[:300]}
+            calls.append({"step": name, "error": bool(getattr(result, "is_error", False)), "body": body})
+            return body
+
+        async def steps(call=call, host=host):
+            await call("bio_memory_search", {"query": "hobby"})
+            await call("bio_memory_create", {"title": f"Back on 1.1.0 ({host})", "space": "General",
+                                             "content": f"The user rolled back and {host} still writes.", **CREATE})
+        try:
+            asyncio.run(steps())
+        finally:
+            close()
+        out[host] = calls
+    return {"version": bio_ce.__version__, "status": status, "calls": out}
+
+
+def checks_v12(report: dict) -> list[tuple[str, bool, str]]:
+    found: list[tuple[str, bool, str]] = []
+
+    def check(name: str, ok: object, detail: object = "") -> None:
+        found.append((name, bool(ok), str(detail)[:300]))
+    check("1.0.0 code ran the setup", report["old_setup"]["version"] == "1.0.0", report["old_setup"]["version"])
+    mid = report["mid_v11"]
+    check("1.1.0 code ran the middle stage", mid["version"] == "1.1.0", mid["version"])
+    for host in ("claude", "codex"):
+        check(f"1.1.0: {host} (1.0.0's connection) still connected", mid["status_before"][host]["connected"],
+              mid["status_before"][host])
+    check("1.1.0: Claude Code still connected after Codex was connected again", mid["status_after"]["claude"][
+        "connected"], mid["status_after"]["claude"])
+    check("1.1.0 connected Codex again: a new connection", mid["codex_reconnected"]
+          and mid["codex_after"] != mid["codex_before"], (mid["codex_before"], mid["codex_after"]))
+    new = report["new_v12"]
+    check("v1.2 code ran (this checkout, with the per-call check)",
+          Path(new["module"]).resolve().is_relative_to((REPO / "src").resolve()) and new["per_call_check"],
+          (new["module"], new["per_call_check"]))
+    for host in ("claude", "codex"):
+        check(f"v1.2: {host} still connected (no reconnect)", new["status"][host]["connected"] is True,
+              new["status"][host])
+    for label, calls in new["calls"].items():
+        init = calls[0]
+        check(f"v1.2: {label}: the server answers with all tools", "bio_memory_start" in init.get("tools", []), init)
+        bad = [item for item in calls[1:] if item["error"] or item["body"].get("status") == "refused"]
+        check(f"v1.2: {label}: every call passed the per-call check", len(calls) >= 10 and not bad,
+              bad or len(calls))
+    reissue = new["reissue_calls"]
+    check("v1.2: a reissued token's running server: the call before works", not reissue[1]["error"], reissue[1])
+    for item in reissue[2:]:
+        check(f"v1.2: a reissued token's running server: the next {item['step']} is refused",
+              item["error"] and "token was replaced" in json.dumps(item["body"]), item)
+    back = report["mid_rollback"]
+    check("rollback: 1.1.0 code", back["version"] == "1.1.0", back["version"])
+    for host in ("claude", "codex"):
+        check(f"rollback: {host} still connected in 1.1.0", back["status"][host]["connected"] is True,
+              back["status"][host])
+        calls = back["calls"][host]
+        check(f"rollback: 1.1.0 searches with {host}", calls and not calls[0]["error"]
+              and calls[0]["body"].get("results"), calls[:1])
+        check(f"rollback: 1.1.0 creates with {host}", len(calls) > 1 and calls[1]["body"].get("status") == "created",
+              calls[1:2])
+    return found
+
+
 # ---------------------------------------------------------------------------------------------------- the checks
 def _calls(calls: list[dict]) -> dict[str, list[dict]]:
     by: dict[str, list[dict]] = {}
@@ -350,29 +549,37 @@ def run_stage(stage: str, env: dict[str, str], paths: list[Path], extra: list[st
     return json.loads(out.read_text(encoding="utf-8"))
 
 
-def run(sandbox: Path, exe: Path, report_path: Path, tag: str) -> int:
+def _checkout(sandbox: Path, tag: str, name: str) -> tuple[Path, Path]:
+    """The tag's src and tests in ``sandbox/name``, with its own venv; returns the folder and its interpreter."""
+    root = sandbox / name
+    root.mkdir(parents=True)
+    archive = sandbox / f"{name}.tar"
+    subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", "-o", str(archive), tag, "src", "tests"],
+                   check=True, timeout=120)
+    with tarfile.open(archive) as bundle:
+        bundle.extractall(root, filter="data")
+    # The tag's own interpreter: an MCP server a stage starts gets the SDK's minimal environment (no PYTHONPATH), so
+    # only the interpreter's own link decides which bio_ce it runs (tests/worktree_guard.py). This venv links the tag.
+    made = subprocess.run(["pwsh", "-NoProfile", "-File", str(REPO / "scripts" / "new-worktree-venv.ps1"),
+                           "-Worktree", str(root), "-From", str(REPO)], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=1200)
+    python = root / ".venv" / "Scripts" / "python.exe"
+    if made.returncode or not python.exists():
+        raise SystemExit(f"STOP: no venv for {tag}: {made.stdout[-1500:]} {made.stderr[-1500:]}")
+    return root, python
+
+
+def run(sandbox: Path, exe: Path | str, report_path: Path, tag: str, mid_tag: str | None = None) -> int:
     base = (Path(os.environ["LOCALAPPDATA"]) / "Temp" / "bt").resolve()
     sandbox = sandbox.resolve()
     if not sandbox.is_relative_to(base) or sandbox == base:
         raise SystemExit(f"STOP: the sandbox must be a new folder under {base}")
     if sandbox.exists() and any(sandbox.iterdir()):
         raise SystemExit("STOP: the sandbox folder is not empty")
-    old_root = sandbox / "v100"
-    old_root.mkdir(parents=True)
-    archive = sandbox / "v100.tar"
-    subprocess.run(["git", "-C", str(REPO), "archive", "--format=tar", "-o", str(archive), tag, "src", "tests"],
-                   check=True, timeout=120)
-    with tarfile.open(archive) as bundle:
-        bundle.extractall(old_root, filter="data")
-    # 1.0.0's own interpreter: an MCP server a stage starts gets the SDK's minimal environment (no PYTHONPATH), so
-    # only the interpreter's own link decides which bio_ce it runs (tests/worktree_guard.py). This venv links 1.0.0.
-    made = subprocess.run(["pwsh", "-NoProfile", "-File", str(REPO / "scripts" / "new-worktree-venv.ps1"),
-                           "-Worktree", str(old_root), "-From", str(REPO)], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=1200)
-    old_python = old_root / ".venv" / "Scripts" / "python.exe"
-    if made.returncode or not old_python.exists():
-        raise SystemExit(f"STOP: no venv for {tag}: {made.stdout[-1500:]} {made.stderr[-1500:]}")
+    old_root, old_python = _checkout(sandbox, tag, "v100")
     old_paths, new_paths = [old_root / "src", old_root], [REPO / "src", REPO]
+    if mid_tag:
+        return run_v12(sandbox, str(exe), report_path, tag, mid_tag, old_python, old_paths, new_paths)
     upgrade_env, clean_env = sandbox_env(sandbox / "upgrade"), sandbox_env(sandbox / "clean")
     report: dict = {"tag": tag, "mcp_exe": str(exe), "old_python": str(old_python)}
     try:
@@ -389,6 +596,10 @@ def run(sandbox: Path, exe: Path, report_path: Path, tag: str) -> int:
     except Exception as exc:  # noqa: BLE001 - the report says where it stopped; the sandbox stays for evidence
         report["stopped"] = str(exc)
         results = [("all stages ran", False, str(exc)[:300])]
+    return _finish(report, results, report_path)
+
+
+def _finish(report: dict, results: list[tuple[str, bool, str]], report_path: Path) -> int:
     report["checks"] = [{"check": name, "ok": ok, "detail": detail} for name, ok, detail in results]
     report_path.write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
     failed = [name for name, ok, _detail in results if not ok]
@@ -398,19 +609,51 @@ def run(sandbox: Path, exe: Path, report_path: Path, tag: str) -> int:
     return 1 if failed else 0
 
 
+def run_v12(sandbox: Path, exe: str, report_path: Path, tag: str, mid_tag: str, old_python: Path,
+            old_paths: list[Path], new_paths: list[Path]) -> int:
+    """1.0.0 -> 1.1.0 -> 1.2 -> back to 1.1.0 (owner 2026-12-08, D), in one sandbox."""
+    mid_root, mid_python = _checkout(sandbox, mid_tag, "v110")
+    mid_paths = [mid_root / "src", mid_root]
+    env = sandbox_env(sandbox / "upgrade")
+    report: dict = {"tag": tag, "mid_tag": mid_tag, "mcp_exe": exe, "old_python": str(old_python),
+                    "mid_python": str(mid_python)}
+    pythons = ["--old-python", str(old_python), "--mid-python", str(mid_python)]
+    try:
+        report["old_setup"] = run_stage("old-setup", env, old_paths, [], sandbox / "1-old-setup.json",
+                                        python=old_python)
+        report["mid_v11"] = run_stage("mid-v11", env, mid_paths, pythons, sandbox / "2-mid-v11.json",
+                                      python=mid_python)
+        report["new_v12"] = run_stage("new-v12", env, new_paths, ["--mcp-exe", exe, *pythons],
+                                      sandbox / "3-new-v12.json")
+        report["mid_rollback"] = run_stage("mid-rollback", env, mid_paths, pythons, sandbox / "4-mid-rollback.json",
+                                           python=mid_python)
+        results = checks_v12(report)
+    except Exception as exc:  # noqa: BLE001 - the report says where it stopped; the sandbox stays for evidence
+        report["stopped"] = str(exc)
+        results = [("all stages ran", False, str(exc)[:300])]
+    return _finish(report, results, report_path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("mode", choices=("run", "stage"))
-    parser.add_argument("stage", nargs="?", choices=("old-setup", "new-check", "old-rollback", "new-clean"))
+    parser.add_argument("stage", nargs="?", choices=("old-setup", "new-check", "old-rollback", "new-clean", "mid-v11",
+                                                     "new-v12", "mid-rollback"))
     parser.add_argument("--sandbox", type=Path)
-    parser.add_argument("--mcp-exe", type=Path)
+    parser.add_argument("--mcp-exe", help=f"the built BIO-CE-MCP.exe, or '{SOURCE}' (1.1.0 -> 1.2 only)")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--json", type=Path)
     parser.add_argument("--tag", default="v1.0.0")
+    parser.add_argument("--mid-tag", help="1.1.0 -> 1.2: the 1.1.0 tag (for example v1.1.0)")
     parser.add_argument("--old-python", type=Path)
+    parser.add_argument("--mid-python", type=Path)
     options = parser.parse_args()
     if options.mode == "run":
-        return run(options.sandbox, options.mcp_exe, options.out, options.tag)
+        if options.mcp_exe != SOURCE:
+            options.mcp_exe = str(Path(options.mcp_exe).resolve())
+        elif not options.mid_tag:
+            raise SystemExit(f"--mcp-exe {SOURCE} is for the 1.1.0 -> 1.2 run (--mid-tag) only")
+        return run(options.sandbox, options.mcp_exe, options.out, options.tag, options.mid_tag)
     sys.path[:0] = [path for path in os.environ.get("PYTHONPATH", "").split(os.pathsep) if path]
     from tests import sandbox as test_sandbox
 
@@ -424,7 +667,12 @@ def main() -> int:
     tempfile.tempdir = None
     result = {"old-setup": stage_old_setup, "old-rollback": stage_old_rollback,
               "new-check": lambda: stage_new_check(str(options.mcp_exe), str(options.old_python)),
-              "new-clean": lambda: stage_new_clean(str(options.mcp_exe))}[options.stage]()
+              "new-clean": lambda: stage_new_clean(str(options.mcp_exe)),
+              "mid-v11": lambda: stage_mid_v11(str(options.old_python)),
+              "new-v12": lambda: stage_new_v12(str(options.mcp_exe), str(options.old_python),
+                                               str(options.mid_python)),
+              "mid-rollback": lambda: stage_mid_rollback(str(options.old_python), str(options.mid_python)),
+              }[options.stage]()
     options.json.write_text(json.dumps(result, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     return 0
 

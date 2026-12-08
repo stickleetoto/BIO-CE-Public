@@ -16,11 +16,11 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import random
+import queue
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 import unittest
 
 from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_COLLECT, ControlStore, control_database_for
@@ -33,16 +33,22 @@ from pathlib import Path
 from bio_ce import host_hooks
 from bio_ce.host_hooks import STOP, HookRequest, stop_decision, record_stop_timing
 database, connection, token, session, rounds = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+signal = sys.argv[6] if len(sys.argv) > 6 else ""
 request = HookRequest(STOP, "claude", database, connection, token)
 env = {"BIO_CE_STOP_EXTRACT": "1"}
 failed = asked = 0
 index = 0
+if signal == "gate":  # D-167: ready, and held before the first write until the test kills it
+    print("READY", flush=True)
+    sys.stdin.readline()
 while rounds < 0 or index < rounds:
     index += 1
     try:
         ask = stop_decision(request, {"session_id": session, "stop_hook_active": False}, env=env)
         record_stop_timing(database, ask, 1.0)
         asked += ask
+        if signal == "wrote" and index == 1:  # D-167: its first count and timing writes are done
+            print("WROTE", flush=True)
     except Exception as exc:
         failed += 1
         print("FAILED", type(exc).__name__, flush=True)
@@ -66,10 +72,40 @@ class StopHookConcurrencyTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def worker(self, session: str, rounds: int) -> subprocess.Popen:
+    def worker(self, session: str, rounds: int, signal: str = "") -> subprocess.Popen:
         return subprocess.Popen([sys.executable, str(self.script), str(self.database), self.grant.connection_id,
-                                 self.token, session, str(rounds)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, env=dict(os.environ))
+                                 self.token, session, str(rounds), signal], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ))
+
+    def wait_for_line(self, process: subprocess.Popen, line: str, timeout: float = 120.0) -> None:
+        """D-167: block until the worker prints ``line`` (a condition, not a time); the timeout is only a guard
+        against a hung worker, generous for a loaded machine."""
+        got: queue.Queue = queue.Queue()
+
+        def read() -> None:
+            for text in process.stdout:
+                if text.strip() == line:
+                    got.put(True)
+                    return
+            got.put(False)  # the worker ended without saying it
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            said = got.get(timeout=timeout)
+        except queue.Empty:
+            said = None
+        if said is not True:
+            process.kill()
+            _out, err = process.communicate(timeout=30)
+            self.fail(f"the worker did not print {line} ({'timed out' if said is None else 'ended'}): {err[-2000:]}")
+
+    def end(self, process: subprocess.Popen) -> None:
+        process.kill()
+        process.wait(timeout=30)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
 
     def whole(self) -> list[dict]:
         files = sorted(self.extract.glob("*.json"))
@@ -101,21 +137,44 @@ class StopHookConcurrencyTests(unittest.TestCase):
                          "a timing write was lost without being counted")
         self.assertEqual(list(self.extract.glob("*.tmp")), [], "no temporary file is left behind")
 
-    def test_killed_at_any_moment_the_files_stay_whole_and_the_next_hook_works(self):
-        chance = random.Random(20261120)
-        for _ in range(5):
-            processes = [self.worker("sess-killed", -1) for _ in range(4)]
-            time.sleep(0.5 + chance.random())
-            for process in processes:
-                process.kill()
-                process.communicate(timeout=30)
-            self.whole()
+    # D-167 (owner 2026-12-08): the earlier test killed the workers at a fixed 0.5-1.5 s after they started; under
+    # load in the commit gate they had not written yet, and "the files stay whole" failed on no files at all. No kill
+    # is timed now: it is split into a kill after the first write (below) and a kill before any write (the next one).
+
+    def next_hook_works(self) -> None:
         request = HookRequest(STOP, "claude", self.database, self.grant.connection_id, self.token)
         from io import StringIO
         from unittest.mock import patch
         with patch.dict("os.environ", {STOP_EXTRACT_ENV: "1"}):
             self.assertEqual(run_hook(request, StringIO(json.dumps({"session_id": "sess-killed"})), StringIO()), 0)
         self.whole()
+
+    def test_killed_while_writing_the_files_stay_whole_and_the_next_hook_works(self):
+        """D-167 (owner 2026-12-08) (가): each round's workers are killed only once each has said its first writes
+        are done (they keep writing meanwhile, so a kill lands at any point of a later write): every file left is
+        whole JSON, and the next hook works."""
+        for _ in range(5):
+            processes = [self.worker("sess-killed", -1, "wrote") for _ in range(4)]
+            for process in processes:
+                self.wait_for_line(process, "WROTE")
+            self.assertTrue(list(self.extract.glob("*.json")), "the first extract file exists before any kill")
+            for process in processes:
+                self.end(process)
+            self.whole()
+        self.next_hook_works()
+
+    def test_killed_before_its_first_write_nothing_is_left_and_the_next_hook_works(self):
+        """D-167 (owner 2026-12-08) (나): the workers say they are ready and wait before their first stop_decision
+        call (on their input, which the test never sends); they are killed there. Nothing is left behind (no .json, no
+        .tmp), and the next hook works."""
+        processes = [self.worker("sess-killed", -1, "gate") for _ in range(4)]
+        for process in processes:
+            self.wait_for_line(process, "READY")
+        for process in processes:
+            self.end(process)
+        self.assertEqual(sorted(self.extract.glob("*.json")) if self.extract.is_dir() else [], [])
+        self.assertEqual(sorted(self.extract.glob("*.tmp")) if self.extract.is_dir() else [], [])
+        self.next_hook_works()
 
     def test_a_reader_holding_the_file_for_a_moment_does_not_fail_the_write(self):
         """1-B audit 2026-11-21: the count writer's own helper (a temporary file of its process, the rename tried

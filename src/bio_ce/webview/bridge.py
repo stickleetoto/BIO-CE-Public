@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import functools
+import json
 import os
 from pathlib import Path
 import secrets
@@ -446,6 +447,7 @@ class Bridge:
                                                             status.connection_id)
                 except Exception:  # noqa: BLE001
                     card["missed"] = 0
+                card["other_program"] = self._mismatch_client(control, status.connection_id)
                 try:
                     settings = manager.connection_settings(host) or {}
                     card["all_projects"] = settings.get("all_projects", True)
@@ -467,6 +469,19 @@ class Bridge:
             others = []
         return {"cards": cards, "others": others}
 
+    @staticmethod
+    def _mismatch_client(control, connection_id: str) -> dict | None:
+        """v1.2 H7 (owner 2026-12-08, E1): a client whose name does not fit this tool used its connection (noted by
+        the MCP server); the card says another program uses it. Reconnecting makes a new connection without it."""
+        try:
+            raw = control.connection_notes(connection_id).get("mismatch_client")
+            value = json.loads(raw) if raw else None
+        except Exception:  # noqa: BLE001 - a note only
+            return None
+        if not isinstance(value, dict):
+            return None
+        return {key: str(value.get(key) or "") for key in ("name", "version", "at")}
+
     def _other_cards(self, manager, control) -> list[dict]:
         """v1.2 (owner 2026-12-07): the "Other AI tool" connections, oldest first. Never the token: it is shown once,
         when the connection is made or its token reissued."""
@@ -477,7 +492,8 @@ class Bridge:
                 "connection_id": found.connection_id, "name": found.name or self._t("author.other"),
                 "mode": found.mode, "created_at": found.created_at, "used": found.used,
                 "first_client": found.first_client, "other_client": found.other_client,
-                "install_moved": other_tools.install_moved(manager, found), "token_kind": found.token_kind}
+                "install_moved": other_tools.install_moved(manager, found), "token_kind": found.token_kind,
+                "token_blocked": found.token_blocked}
             try:
                 card["refusals"] = sum(control.refusals(found.connection_id).values())
                 card["brakes"] = sorted(control.brakes(found.connection_id))

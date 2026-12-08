@@ -32,7 +32,7 @@ from unittest.mock import patch
 from bio_ce import claude_desktop, host_hooks, host_setup, memory_skill
 from bio_ce.auto_memory import AutoMemoryWriter
 from bio_ce.connections import DESKTOP, MCPConnectionError, MCPConnectionManager
-from bio_ce.control_store import MODE_AUTO_MEMORY, MODE_READ_ONLY
+from bio_ce.control_store import MODE_AUTO_MEMORY, MODE_READ_ONLY, AccessDenied
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -310,15 +310,53 @@ class HostSetupTests(unittest.TestCase):
                   for host in ("claude", "codex")}
         for host in ("claude", "codex"):
             self.assertTrue(host_setup.connect_all(installed, host, approved=True).ok)
+        # Owner 2026-12-08 (B): an "Other AI tool" connection next to them.
+        other, made = installed.create_other_connection("Gemini CLI")
+        builtin = {host: installed.status(host).connection_id for host in ("claude", "codex")}
+        hashes = {host: self.token_hash(installed, cid) for host, cid in builtin.items()}
         installed.close()
         from bio_ce import host_check
 
         self.assertTrue(host_check.references(app_dir, env), "positive control: the tools start this program")
-        self.assertEqual(host_setup.uninstall_disconnect(app_dir, env), 0)
+        report = root / "report.txt"
+        self.assertEqual(host_setup.uninstall_disconnect(app_dir, env, report=report), 0)
         self.assertEqual(host_check.references(app_dir, env), 0)
         for host in ("claude", "codex"):
             self.assertEqual({path: digest(path) for path in host_setup.host_files(installed, host)}, before[host])
-        self.assertEqual(host_setup.uninstall_disconnect(root / "Other", env), 0, "another installation: nothing")
+            # 1.1.0's way, unchanged: the built-in connection is revoked; its token is not blocked or replaced.
+            grant = installed.control.grant(builtin[host])
+            self.assertFalse(grant.active, host)
+            self.assertEqual(self.token_hash(installed, builtin[host]), hashes[host], host)
+            self.assertNotIn("token_blocked", installed.control.connection_notes(builtin[host]))
+        self.assertTrue(installed.control.grant(other.connection_id).active, "the other tool's card stays")
+        self.assertIn("token_blocked", installed.control.connection_notes(other.connection_id))
+        with self.assertRaises(AccessDenied):
+            installed.control.authenticate(other.connection_id, made.env_value)
+        self.assertEqual(report.read_bytes(), b"- Gemini CLI\r\n")
+        installed.close()
+        report.unlink()
+        self.assertEqual(host_setup.uninstall_disconnect(root / "Other", env, report=report), 0,
+                         "another installation: nothing")
+        self.assertFalse(report.exists())
+
+    @staticmethod
+    def token_hash(manager, connection_id: str) -> str:
+        return manager.control._connection.execute("SELECT token_sha256 FROM connections WHERE connection_id = ?",
+                                                   (connection_id,)).fetchone()[0]
+
+    def test_reconnecting_a_builtin_tool_starts_without_the_other_program_note(self):
+        """E2 (owner 2026-12-08): the card's "another program" notice goes when the tool is connected again."""
+        from bio_ce.webview.bridge import Bridge
+
+        self.assertTrue(host_setup.connect_all(self.manager, "claude", approved=True).ok)
+        first = self.manager.status("claude").connection_id
+        self.assertEqual(self.manager.control.note_client(first, {"name": "grok-cli"}, host="claude"), "mismatch")
+        self.assertEqual(Bridge._mismatch_client(self.manager.control, first)["name"], "grok-cli")
+        host_setup.disconnect_all(self.manager, "claude", approved=True)
+        self.assertTrue(host_setup.connect_all(self.manager, "claude", approved=True).ok)
+        again = self.manager.status("claude").connection_id
+        self.assertNotEqual(again, first)
+        self.assertIsNone(Bridge._mismatch_client(self.manager.control, again))
 
     def test_consent_is_required(self):
         from bio_ce.connections import MCPConnectionConsentRequired

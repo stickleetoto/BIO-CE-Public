@@ -45,6 +45,11 @@ BIO.connections = {
     node.appendChild(BIO.el("div", { cls: "card-head" },
       BIO.el("h3", { text: item.name }), BIO.el("span", { cls: "spacer" }),
       BIO.el("span", { cls: "chip " + (item.used ? "ok" : ""), text: BIO.t(item.used ? "conn.other.state.used" : "conn.other.state.unused") })));
+    // Owner 2026-12-08 (B): the uninstaller blocked the token; the card stays and a new token makes it work again.
+    if (item.token_blocked) {
+      node.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("conn.other.warn.token_blocked") }),
+        BIO.button(BIO.t("conn.other.reissue"), () => this.reissueOther(item), "small")));
+    }
     if (item.other_client) {
       node.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("conn.other.warn.other_client", { client: item.other_client.name || "?" }) })));
     }
@@ -66,7 +71,7 @@ BIO.connections = {
       rows.appendChild(BIO.el("dt", { text: label }));
       rows.appendChild(BIO.el("dd", {}, BIO.el("span", { text: value })));
     };
-    if (item.used) {
+    if (item.first_client) {
       const client = [item.first_client.name, item.first_client.version].filter(Boolean).join(" ") || "?";
       add(BIO.t("conn.other.row.first"), BIO.t("conn.other.first", { client, when: BIO.when(item.first_client.at, true) }));
     }
@@ -219,6 +224,10 @@ BIO.connections = {
       node.appendChild(BIO.el("div", { cls: "notice warn" },
         BIO.el("span", { text: BIO.t("conn.brake", { kinds: card.brakes.map((k) => BIO.t("conn.brake." + k)).join(", ") }) }),
         BIO.button(BIO.t("conn.brake.release"), () => this.release(card), "small")));
+    }
+    // v1.2 H7 (owner 2026-12-08, E1): a client whose name does not fit this tool used the connection. Shown only.
+    if (card.other_program) {
+      node.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("conn.warn.other_program", { name: card.name, client: card.other_program.name || "?" }) })));
     }
     const notices = [];
     if (card.skill === "outdated") notices.push(BIO.t("conn.notice.outdated"));

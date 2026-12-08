@@ -34,7 +34,9 @@ import sys
 from pathlib import Path
 import sqlite3
 import threading
+import time
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextvars import ContextVar
 from typing import Annotated, Any, Callable, TypeVar
 
 from mcp.server import MCPServer
@@ -43,12 +45,19 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from bio_ce import dates, display_version, no_data
-from bio_ce.authorship import OTHER_HOST, author_name, shown_author
+from bio_ce.authorship import SELF_CHECK_CLIENT, author_name, normalized_client_name, shown_author
 from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration, running as running_servers
-from bio_ce.control_store import AccessDenied, ControlStore, ControlStoreError, control_database_for
+from bio_ce.control_store import (
+    NOTE_TOKEN_BLOCKED,
+    AccessDenied,
+    ControlStore,
+    ControlStoreError,
+    Grant,
+    control_database_for,
+)
 from bio_ce.core.models import (
     MemoryNotFoundError,
     MemoryScope,
@@ -86,6 +95,24 @@ NO_DATA_MESSAGE = ("BIO CE has no data here yet. Open the BIO CE app and accept 
                    "app again on BIO CE's Connections screen, then restart this AI app (BIO CE 앱을 열어 첫 안내를 "
                    "확인하고, 연결 화면에서 이 AI 앱을 다시 연결한 뒤 이 AI 앱을 다시 시작해 주세요).")
 EXIT_NO_DATA = 4
+
+# The per-call connection check (owner 2026-12-08, A): every tool call of every connection checks, before the tool
+# runs and outside any write transaction, that the connection still exists in its scope, is not disconnected, and
+# that this server's token is still its token. Each case has its own text; a briefly locked control file is retried
+# for at most CHECK_RETRY_SECONDS and then called busy, never "no connection", "revoked" or "credentials rejected".
+CHECK_RETRY_SECONDS = 2.0
+UNAVAILABLE_MESSAGE = "BIO CE access for this connection is unavailable."
+REVOKED_MESSAGE = "Access for this connection was revoked in BIO CE."
+PAUSED_MESSAGE = "BIO CE access is paused for this connection. The user can resume it in BIO CE."
+TOKEN_REPLACED_MESSAGE = ("BIO CE rejected this connection's credentials. The token was replaced in BIO CE; paste the "
+                          "new settings into this tool.")
+TOKEN_BLOCKED_MESSAGE = ("BIO CE rejected this connection's credentials. Its token was blocked when BIO CE was "
+                         "uninstalled; the user can reissue the token on this connection's card in BIO CE and paste "
+                         "the new settings into this tool.")
+BUSY_MESSAGE = ("BIO CE is busy right now: another BIO CE task is using its files. Nothing was read or changed. Try "
+                "again in a moment.")
+# The grant the per-call check read for the call being handled (require_read uses it: one read per call, E4).
+_CHECKED: ContextVar[Grant | None] = ContextVar("bio_ce_checked_grant", default=None)
 
 
 class DataFolderMissing(RuntimeError):
@@ -263,39 +290,65 @@ class _Access:
         return self._connections.control()
 
     def require_read(self) -> None:
-        if self.control is None:
+        grant = self.checked()
+        if grant is None:
             return  # legacy v0.2 entry: read-only by construction
-        try:
-            grant = self.control.grant(self.connection_id)
-        except (AccessDenied, ControlStoreError, sqlite3.Error):
-            raise ToolError("BIO CE access for this connection is unavailable.") from None
-        if (grant.project, grant.namespace) != (self.scope.project, self.scope.namespace):
-            raise ToolError("BIO CE access for this connection is unavailable.")
-        if not grant.active:
-            raise ToolError("Access for this connection was revoked in BIO CE.")
-        self.require_current_token()
         if not grant.can_read:
-            raise ToolError("BIO CE access is paused for this connection. The user can resume it in BIO CE.")
+            raise ToolError(PAUSED_MESSAGE)
 
-    def require_current_token(self) -> None:
-        """v1.2 H4 (owner 2026-12-07): a reissued token replaces the old one at once, also for a server that was
-        already running with it (the token was checked only when the server started)."""
-        control = self.control
-        if control is None:
-            return
-        try:
-            current = control.token_matches(self.connection_id, self._token)
-        except (ControlStoreError, sqlite3.Error):
-            raise ToolError("BIO CE access for this connection is unavailable.") from None
+    def checked(self) -> Grant | None:
+        """The grant the per-call check read for this call, or a check now (a call that did not come through
+        ``call_tool``). None for a legacy v0.2 entry."""
+        grant = _CHECKED.get()
+        if grant is not None and grant.connection_id == self.connection_id:
+            return grant
+        return self.check()
+
+    def check(self) -> Grant | None:
+        """The per-call check (v1.2 H4; owner 2026-12-08, A, for every connection): one read of the connection's row
+        (``ControlStore.connection_check``), never inside a write transaction. A reissued or blocked token, a
+        disconnect, or a removed connection is refused on the very next call, also by a server that was already
+        running (the token used to be checked only when the server started). A locked control file is tried again
+        for at most ``CHECK_RETRY_SECONDS`` (opening it again after the idle release keeps the store's own wait);
+        still locked, the call is refused as busy. Returns the grant; None for a legacy v0.2 entry."""
+        if self.connection_id is None:
+            return None
+        deadline = time.monotonic() + CHECK_RETRY_SECONDS
+        delay = 0.05
+        while True:
+            try:
+                control = self.control  # may open the control file again after the idle release
+                if control is None:
+                    return None
+                grant, current = control.connection_check(self.connection_id, self._token)
+                break
+            except sqlite3.OperationalError as exc:
+                if not _busy(exc):
+                    raise ToolError(UNAVAILABLE_MESSAGE) from None
+                if time.monotonic() + delay > deadline:
+                    _logger.warning("BIO CE control file stayed locked during the connection check")
+                    raise ToolError(BUSY_MESSAGE) from None
+                time.sleep(delay)
+                delay = min(delay * 2, 0.4)
+            except (ControlStoreError, sqlite3.Error):
+                raise ToolError(UNAVAILABLE_MESSAGE) from None
+        if grant is None or (grant.project, grant.namespace) != (self.scope.project, self.scope.namespace):
+            raise ToolError(UNAVAILABLE_MESSAGE)
+        if not grant.active:
+            raise ToolError(REVOKED_MESSAGE)
         if not current:
-            raise ToolError("BIO CE rejected this connection's credentials. The token was replaced in BIO CE; paste "
-                            "the new settings into this tool.")
+            try:
+                blocked = NOTE_TOKEN_BLOCKED in control.connection_notes(self.connection_id)
+            except (ControlStoreError, sqlite3.Error):
+                blocked = False
+            raise ToolError(TOKEN_BLOCKED_MESSAGE if blocked else TOKEN_REPLACED_MESSAGE)
+        return grant
 
     def writer(self, database: Path, scope: MemoryScope, client: dict[str, Any] | None = None) -> AutoMemoryWriter:
         control = self.control
         if control is None:
             raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
-        self.require_current_token()
+        self.checked()  # before the writer opens any write transaction
         self._connections.require_data()  # D-159: every write opens the memories file anew
         return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client)
 
@@ -305,11 +358,21 @@ class _StrictArgumentsServer(MCPServer):
     argument models ignore unknown keys, so ``spcae`` for ``space`` used to be dropped and the call ran in General.
     ``project`` and ``namespace`` are accepted by every tool even when its schema does not list them (N16)."""
 
-    # v1.2 H2 (owner 2026-12-07): told the MCP client's clientInfo before each tool call (an "Other AI tool"
-    # connection remembers its first client); it never fails a call.
+    # Owner 2026-12-08 (A): the per-call connection check, before every tool call (raises the call's ToolError).
+    check_access: Callable[[], Grant | None] | None = None
+    # v1.2 H2/H7 (owner 2026-12-07; E1 2026-12-08: every connection): told the MCP client's clientInfo before each
+    # tool call, so the connection's card can say which client used it; it never fails a call.
     on_client: Callable[[dict[str, Any] | None], None] | None = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        grant = self.check_access() if self.check_access is not None else None
+        marker = _CHECKED.set(grant)
+        try:
+            return await self._checked_call(name, arguments, context)
+        finally:
+            _CHECKED.reset(marker)
+
+    async def _checked_call(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self.on_client is not None:
             try:
                 self.on_client(_client_info(context))
@@ -608,7 +671,11 @@ def create_mcp_server(
         ),
     )
 
-    if connection_id is not None and grant.host == OTHER_HOST:
+    if connection_id is not None:
+        def check_access() -> Grant | None:
+            with request_activity():  # like a request: the idle release does not close the files meanwhile
+                return access.check()
+        server.check_access = check_access
         server.on_client = _client_noter(access, request_activity)
 
     def guarded_read(name: str, action: Callable[[], _T]) -> _T:
@@ -1489,6 +1556,15 @@ def _list_cursor(value: str | None) -> tuple[str, str] | None:
                     "read. Next: send it again with the next_cursor of the previous page, or without cursor.")
 
 
+def _busy(exc: sqlite3.OperationalError) -> bool:
+    """SQLITE_BUSY or SQLITE_LOCKED (any extended code), or a message that says so."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int) and code & 0xFF in (5, 6):
+        return True
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
 def _require_exact_scope(configured: MemoryScope, project: str | None, namespace: str | None) -> None:
     """Accept an omitted scope (the bound one) or an exact match; refuse anything else."""
     if (project is not None and project != configured.project) or (
@@ -1538,22 +1614,26 @@ def _client_info(ctx: Context | None) -> dict[str, Any] | None:
 
 def _client_noter(access: "_Access", activity: Callable[[], AbstractContextManager[Any]]
                   ) -> Callable[[dict[str, Any] | None], None]:
-    """v1.2 H2 (owner 2026-12-07): an "Other AI tool" connection remembers the first MCP client that used it, and a
-    client with another name once (the card warns; nothing is refused). One check per server process, on its first
-    tool call, so read calls don't write each time; the rows themselves are written once per connection. A revoked
-    connection, or a token that was replaced, notes nothing."""
+    """v1.2 H2/H7 (owner 2026-12-07; E1 2026-12-08: every connection): the connection notes which MCP client uses it
+    (``ControlStore.note_client``: an "Other AI tool" connection its first client and a client with another name once;
+    a built-in tool's connection a client whose name does not fit the tool). The card warns; nothing is refused. One
+    check per server process, on its first tool call, after the per-call check passed (a disconnected connection or
+    a replaced token notes nothing); the store reads before it takes the write lock (E4). BIO CE's own check when it
+    connects a tool (``SELF_CHECK_CLIENT``) is not noted."""
     checked: list[bool] = []
 
     def note(client: dict[str, Any] | None) -> None:
         if checked:
             return
         checked.append(True)
+        if normalized_client_name((client or {}).get("name")) == normalized_client_name(SELF_CHECK_CLIENT):
+            return
         try:
             with activity():  # like a request: the idle release does not close the files meanwhile
                 control = access.control
-                if control is not None and control.grant(access.connection_id).active \
-                        and control.token_matches(access.connection_id, access._token):
-                    control.note_client(access.connection_id, client)
+                grant = _CHECKED.get()
+                if control is not None and grant is not None and grant.connection_id == access.connection_id:
+                    control.note_client(access.connection_id, client, host=grant.host)
         except Exception:  # noqa: BLE001 - a note never fails a call (a full drive opens the control file read-only)
             _logger.warning("BIO CE MCP server could not note this connection's client")
     return note

@@ -59,6 +59,9 @@ ORIGIN_LIMIT = 10  # entries kept in an origin list (metadata stays well under i
 # client_matches is never recorded for it (see ai_author).
 OTHER_HOST = "other"
 AI_HOSTS = ("claude", "codex", "claude_desktop", "chatgpt", OTHER_HOST)
+# The MCP client name of BIO CE's own check when it connects a tool (connections._verify_local_sdk). The MCP server
+# notes no client for it (owner 2026-12-08, E1): it is not the tool.
+SELF_CHECK_CLIENT = "bio-ce-connection-check"
 CLIENT_WORDS = {
     "claude": ("claudecode",),
     "codex": ("codex",),
@@ -329,7 +332,7 @@ def _clip(value: Any, limit: int) -> str:
 
 __all__ = [
     "AI", "AI_HOSTS", "AUTHOR", "CAPTURE", "CLIENT_WORDS", "CURATION", "HANDLED_BY", "IMPORT", "KINDS", "MULTIPLE",
-    "ORIGIN", "ORIGIN_LIMIT", "OTHER_HOST", "REVERT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW",
+    "ORIGIN", "ORIGIN_LIMIT", "OTHER_HOST", "REVERT", "SELF_CHECK_CLIENT", "UNKNOWN", "USER_APP", "VIA_CAPTURE", "VIA_INBOX", "VIA_REVIEW",
     "VIA_SUGGESTION", "ai_author", "author_name", "author_of", "capture_author", "carried", "client_matches",
     "curation_author", "handled",
     "handled_by_of", "import_author", "multiple_author", "normalized_client_name", "origin_list", "origin_of",

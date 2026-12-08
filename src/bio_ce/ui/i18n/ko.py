@@ -1716,6 +1716,8 @@ STRINGS: dict[str, object] = {
     "svc.other.name": "연결 이름을 적어 주세요.",
     "svc.other.name_long": "연결 이름은 60자까지 쓸 수 있습니다.",
     "svc.other.used": "이 연결은 쓰인 적이 있어서 지울 수 없습니다. 대신 해제하세요.",
+    "svc.other.builtin_name": "BIO CE가 직접 연결하는 AI 도구의 이름입니다. 다른 이름을 쓰세요.",
+    "svc.other.name_taken": "같은 이름의 연결이 이미 있습니다. 다른 이름을 쓰세요.",
     "svc.ctrl.review_gone": "그 검토 항목은 더 이상 없습니다.",
     "svc.ctrl.review_handled": "그 검토 항목은 이미 처리되었습니다.",
     "svc.ctrl.space_gone": "그 공간은 더 이상 없습니다.",

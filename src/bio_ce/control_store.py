@@ -373,6 +373,14 @@ UI_LANGUAGE_KEY = "ui_language"  # v0.4.4: app_settings row, no schema change
 UI_LANGUAGES = ("auto", "en", "ko")
 AUTO_BACKUP_KEEP_KEY = "auto_backup_keep"  # v0.4.4 §7.2: app_settings row, no schema change
 AUTO_BACKUP_KEEP = (10, 1, 100)  # default, lowest, highest
+BUSY_TIMEOUT_MS = 5000  # every connection's wait for a lock (PRAGMA busy_timeout below)
+# Owner 2026-12-08 (A): the MCP server's per-call check waits this long per try for a lock (it retries, bounded).
+CHECK_BUSY_MS = 100
+# Connection notes (app_settings "connection.<id>.<name>", v1.2): the clients that used it (E1) and an uninstall's
+# token block (B).
+NOTE_TOKEN_BLOCKED = "token_blocked"
+CLIENT_NOTES = ("first_client", "other_client", "mismatch_client")
+NOTE_USED = "used"  # the client notes were cleared (E2), but the connection had been used
 HUB_VIEW_KEY = "hub_view"  # v0.4.4 F4: the memory screen's filters and sort, an app_settings row (JSON)
 HUB_VIEW = {"source": ("any", "added", "imported", "ai"), "host": ("any", "codex", "claude", "claude_desktop"),
             "period": ("any", "7d", "30d", "1y"), "sensitive": ("any", "only"), "sort": ("changed", "created", "title")}
@@ -539,6 +547,21 @@ class ControlStore:
                 raise ControlStoreError("BIO CE control database is not at this version yet.")
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._open_writable()
+        except BaseException:
+            # Owner 2026-12-08 (A (다)): an open that fails (the file stayed locked past busy_timeout) closes what it
+            # opened, so no handle stays on control.sqlite3 until garbage collection and no session record is left
+            # behind as if a writer still ran.
+            connection = getattr(self, "_connection", None)
+            if connection is not None:
+                connection.close()
+            if self._session is not None:
+                self._session.end()
+                self._session = None
+            raise
+
+    def _open_writable(self) -> None:
         self._connection = sqlite3.connect(
             str(self.path), timeout=5.0, isolation_level=None, check_same_thread=False
         )
@@ -790,9 +813,31 @@ class ControlStore:
             changed = self._connection.execute(
                 "UPDATE connections SET token_sha256 = ?, updated_at = ? WHERE connection_id = ? AND revoked_at IS NULL",
                 (hash_token(token), _now(), connection_id)).rowcount
+            if changed:
+                # Owner 2026-12-08 (B, E2): a new token ends an uninstall's block and starts the client notes anew.
+                self._delete_notes(connection_id, (NOTE_TOKEN_BLOCKED,))
+                self._forget_clients(connection_id)
         if not changed:
             raise AccessDenied("That connection no longer exists or was revoked.")
         return token
+
+    def block_token(self, connection_id: str) -> bool:
+        """The uninstaller's "disconnect all" for an "Other AI tool" connection (owner 2026-12-08, B): its token stops
+        working at once (a running server is refused on its next call) while the connection, its notes and the
+        author of what it wrote stay, so after a reinstall the person reissues the token on the same card. The stored
+        hash becomes that of a random token nobody is ever shown, and the note ``token_blocked`` says so; a reissue
+        clears it. No table or column changes (1.1.0 reads such a row as a connection whose token is wrong). Returns
+        False when the connection is gone or disconnected."""
+        with self._write():
+            changed = self._connection.execute(
+                "UPDATE connections SET token_sha256 = ?, updated_at = ? WHERE connection_id = ? AND revoked_at IS NULL",
+                (hash_token(_new_token()), _now(), connection_id)).rowcount
+            if changed:
+                self._connection.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    (self._note_key(connection_id, NOTE_TOKEN_BLOCKED), _now(), _now()))
+        return bool(changed)
 
     def token_matches(self, connection_id: str, token: str | None) -> bool:
         """Whether ``token`` is this connection's current token (a reissued token makes the old one False)."""
@@ -801,9 +846,31 @@ class ControlStore:
                                            (connection_id,)).fetchone()
         return row is not None and hmac.compare_digest(row[0], hash_token(token or ""))
 
+    def connection_check(self, connection_id: str, token: str | None) -> tuple[Grant | None, bool]:
+        """The MCP server's per-call check (owner 2026-12-08, A): ONE read of the connection's row gives its grant
+        (None when the connection is unknown) and whether ``token`` is its current token.
+
+        It never runs inside a write transaction of this store (RuntimeError: a programming error), so it never holds
+        the control write lock. SQLite waits at most ``CHECK_BUSY_MS`` for a lock here; a file still locked raises
+        ``sqlite3.OperationalError`` (busy), and the caller retries within a bounded time (mcp_server)."""
+        with self._lock:
+            if getattr(self, "_held", 0) or self._connection.in_transaction:
+                raise RuntimeError("the per-call connection check runs outside a write transaction")
+            self._connection.execute(f"PRAGMA busy_timeout = {CHECK_BUSY_MS}")
+            try:
+                row = self._connection.execute("SELECT * FROM connections WHERE connection_id = ?",
+                                               (connection_id,)).fetchone()
+            finally:
+                self._connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        if row is None:
+            return None, False
+        return _grant(row), hmac.compare_digest(row["token_sha256"], hash_token(token or ""))
+
     # Connection notes (v1.2, owner 2026-12-07): app_settings rows "connection.<id>.<name>", no schema change -------
     # An "Other AI tool" connection keeps its display name, the first MCP client that used it (and a different one
-    # when it appears), its token kind and the server program its snippet named. Versions before 1.2 never read them.
+    # when it appears), its token kind, the server program its snippet named, and an uninstall's token block. Every
+    # connection keeps the client notes (owner 2026-12-08, E1: a built-in tool's connection notes a client whose name
+    # does not fit the tool). Versions before 1.2 never read them.
 
     @staticmethod
     def _note_key(connection_id: str, name: str) -> str:
@@ -829,24 +896,56 @@ class ControlStore:
         with self._write():
             self._connection.execute("DELETE FROM app_settings WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
 
-    def note_client(self, connection_id: str, client: Mapping[str, Any] | None) -> str | None:
-        """Remember the MCP client that used this connection first (v1.2 H2, owner 2026-12-07): ``first_client`` is
-        written once; a client with a different name writes ``other_client`` once, so the card can warn. Never
-        refuses anything. Returns "first", "other", or None when nothing was written (the same client again)."""
-        from bio_ce.authorship import normalized_client_name
+    def clear_client_notes(self, connection_id: str) -> None:
+        """Forget which clients used this connection (owner 2026-12-08, E2): the card's client warning goes."""
+        with self._write():
+            self._forget_clients(connection_id)
+
+    def _forget_clients(self, connection_id: str) -> None:
+        """Inside a write: the client notes go; a connection that had been used keeps the note ``used`` (when it was
+        cleared), so it stays a used connection (it can't be deleted, and what it wrote keeps its name)."""
+        keys = [self._note_key(connection_id, name) for name in CLIENT_NOTES]
+        had = self._connection.execute(
+            f"SELECT 1 FROM app_settings WHERE key IN ({', '.join('?' for _ in keys)}) LIMIT 1", keys).fetchone()
+        if had is not None:
+            self._connection.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (self._note_key(connection_id, NOTE_USED), _now(), _now()))
+        self._delete_notes(connection_id, CLIENT_NOTES)
+
+    def _delete_notes(self, connection_id: str, names) -> None:
+        keys = [self._note_key(connection_id, name) for name in names]
+        self._connection.execute(f"DELETE FROM app_settings WHERE key IN ({', '.join('?' for _ in keys)})", keys)
+
+    def note_client(self, connection_id: str, client: Mapping[str, Any] | None, *, host: str | None = None
+                    ) -> str | None:
+        """Remember which MCP client uses this connection, for the card (v1.2 H2/H7; owner 2026-12-08, E1: every
+        connection). Never refuses anything.
+
+        - An "Other AI tool" connection (host ``other``): ``first_client`` is written once; a client with a different
+          name writes ``other_client`` once, so the card can warn. Returns "first" or "other".
+        - A built-in tool's connection (``claude``, ``codex``, ``claude_desktop``): a client whose name does not fit
+          the tool (``authorship.client_matches``; the Claude app has two client names, so the first name seen is no
+          measure) writes ``mismatch_client`` once, and the card says another program uses the connection. Returns
+          "mismatch".
+
+        Returns None when nothing was written. The notes are read first; the write lock is taken only when there is
+        something to write (E4)."""
+        from bio_ce.authorship import OTHER_HOST, client_matches, normalized_client_name
 
         client = client or {}
-        note = json.dumps({"name": _note_text(client.get("name"), 128), "version": _note_text(client.get("version"), 64),
-                           "at": _now()}, ensure_ascii=False, sort_keys=True)
-        first_key, other_key = self._note_key(connection_id, "first_client"), self._note_key(connection_id,
-                                                                                            "other_client")
-        with self._write():
-            rows = dict(self._connection.execute("SELECT key, value FROM app_settings WHERE key IN (?, ?)",
-                                                 (first_key, other_key)).fetchall())
+        if host is None:
+            host = self.grant(connection_id).host
+        first_key, other_key, mismatch_key = (self._note_key(connection_id, name) for name in CLIENT_NOTES)
+
+        def wanted(rows: dict[str, str]) -> str | None:
+            if host != OTHER_HOST:
+                if mismatch_key in rows or client_matches(host, client.get("name")):
+                    return None
+                return mismatch_key
             if first_key not in rows:
-                self._connection.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                                         (first_key, note, _now()))
-                return "first"
+                return first_key
             if other_key in rows:
                 return None
             try:
@@ -855,9 +954,24 @@ class ControlStore:
                 first_name = None
             if normalized_client_name(first_name) == normalized_client_name(client.get("name")):
                 return None
+            return other_key
+
+        def read() -> dict[str, str]:
+            return dict(self._connection.execute("SELECT key, value FROM app_settings WHERE key IN (?, ?, ?)",
+                                                 (first_key, other_key, mismatch_key)).fetchall())
+
+        with self._lock:
+            if wanted(read()) is None:
+                return None
+        note = json.dumps({"name": _note_text(client.get("name"), 128), "version": _note_text(client.get("version"), 64),
+                           "at": _now()}, ensure_ascii=False, sort_keys=True)
+        with self._write():
+            key = wanted(read())  # again inside the write: another server may have written it meanwhile
+            if key is None:
+                return None
             self._connection.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                                     (other_key, note, _now()))
-            return "other"
+                                     (key, note, _now()))
+        return {first_key: "first", other_key: "other", mismatch_key: "mismatch"}[key]
 
     # Audit ------------------------------------------------------------------
 
@@ -2027,6 +2141,11 @@ def _review(row: sqlite3.Row) -> ReviewItem:
 
 __all__ = [
     "AccessDenied",
+    "BUSY_TIMEOUT_MS",
+    "CHECK_BUSY_MS",
+    "CLIENT_NOTES",
+    "NOTE_TOKEN_BLOCKED",
+    "NOTE_USED",
     "CaptureCandidate",
     "INBOX_SETTINGS",
     "SAVE_MODES",

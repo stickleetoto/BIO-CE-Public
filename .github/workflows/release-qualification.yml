@@ -13,9 +13,11 @@ on:
       previous_release:
         # Owner 2026-12-06: a v1.1 candidate is installed over the published v1.0.0 installer and rolled back to it
         # (the installer runs below install on this runner, never on a developer's own Windows account).
-        description: "Published release to upgrade from and roll back to"
+        # Owner 2026-12-08 (after the v1.1.0 release): also upgrade from v1.1.0 and roll back to it. Several releases
+        # are separated by commas; each gets its own upgrade/rollback run.
+        description: "Published releases to upgrade from and roll back to (comma-separated)"
         required: true
-        default: "v1.0.0"
+        default: "v1.1.0,v1.0.0"
 
 permissions:
   contents: read
@@ -149,22 +151,32 @@ jobs:
             'v0.4.3-rc1' = '2db0603da1505971549c1eb49157ecceabb3c38b29e1e883cf0cf7164c52e33c'
             'v0.4.4-rc4' = '72a986fb9daa4bb0e087c3c1b0a3bf3990c93ddd9917871e373a2897aadb7ca7'
             'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'
+            'v1.1.0' = 'e6827658d873fd6645d40a623faab5d108c575b8bc556628a1f481974eaca378'
           }
-          if (-not $pinned.ContainsKey($env:PREVIOUS_RELEASE)) { throw "no pinned SHA-256 for release: $env:PREVIOUS_RELEASE" }
-          $previous = Join-Path $env:RUNNER_TEMP 'previous-release'
-          gh release download $env:PREVIOUS_RELEASE --repo $env:REPOSITORY --dir $previous --pattern '*.exe' --pattern 'SHA256SUMS.txt'
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $sums = (Get-Content (Join-Path $previous 'SHA256SUMS.txt')) -split '\s+'
-          $setup = Join-Path $previous $sums[1].TrimStart('*')
-          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
-          if ($actual -ne $sums[0] -or $actual -ne $pinned[$env:PREVIOUS_RELEASE]) {
-            throw "previous release hash $actual does not match SHA256SUMS.txt and the pinned value"
+          $releases = @($env:PREVIOUS_RELEASE -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          if (-not $releases) { throw "no previous release given" }
+          foreach ($release in $releases) {
+            if (-not $pinned.ContainsKey($release)) { throw "no pinned SHA-256 for release: $release" }
           }
-          & $env:BIO_PYTHON tests\host_harness\release_e2e.py qualification\release-e2e $setup "dist\$env:BIO_VERSION\BIO-CE-Setup-v$env:BIO_VERSION.exe" "build\$env:BIO_VERSION\build-manifest.json"
-          $code = $LASTEXITCODE
-          & $env:BIO_PYTHON tests\host_harness\results_to_junit.py qualification\release-e2e\results.jsonl qualification\junit-release-e2e.xml release-e2e
-          Get-Content qualification\release-e2e\results.jsonl
-          exit $code
+          $failed = 0
+          foreach ($release in $releases) {
+            $previous = Join-Path $env:RUNNER_TEMP "previous-release-$release"
+            gh release download $release --repo $env:REPOSITORY --dir $previous --pattern '*.exe' --pattern 'SHA256SUMS.txt'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $sums = (Get-Content (Join-Path $previous 'SHA256SUMS.txt')) -split '\s+'
+            $setup = Join-Path $previous $sums[1].TrimStart('*')
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
+            if ($actual -ne $sums[0] -or $actual -ne $pinned[$release]) {
+              throw "previous release $release hash $actual does not match SHA256SUMS.txt and the pinned value"
+            }
+            $out = "qualification\release-e2e-$release"
+            "== upgrade from $release, roll back to $release"
+            & $env:BIO_PYTHON tests\host_harness\release_e2e.py $out $setup "dist\$env:BIO_VERSION\BIO-CE-Setup-v$env:BIO_VERSION.exe" "build\$env:BIO_VERSION\build-manifest.json"
+            if ($LASTEXITCODE) { $failed++ }
+            & $env:BIO_PYTHON tests\host_harness\results_to_junit.py "$out\results.jsonl" "qualification\junit-release-e2e-$release.xml" "release-e2e-$release"
+            Get-Content "$out\results.jsonl"
+          }
+          exit $failed
 
       # On a public repository anyone signed in to GitHub can download an artifact. The evidence is kept 7 days;
       # the installer, a development build for the owner's own tests, only 3 (owner 2026-11-24, W2). Names say

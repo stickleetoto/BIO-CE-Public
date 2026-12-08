@@ -31,6 +31,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, Mapping, Sequence
 
+from bio_ce import control_store
 from bio_ce.authorship import OTHER_HOST
 from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
@@ -54,6 +55,10 @@ NOTE_FIRST_CLIENT = "first_client"
 NOTE_OTHER_CLIENT = "other_client"
 NOTE_TOKEN_KIND = "token_kind"
 NOTE_EXE = "exe"
+NOTE_TOKEN_BLOCKED = control_store.NOTE_TOKEN_BLOCKED  # set by the uninstaller, cleared by a reissue (owner 2026-12-08)
+# E3 (owner 2026-12-08): names a connection can't have: the built-in tools' names as the app shows them (English and
+# Korean), compared like the other connections' names (case and spacing ignored).
+BUILT_IN_NAMES = ("Claude Code", "Codex", "Claude", "Claude app", "Claude 앱")
 
 
 # Snippets ----------------------------------------------------------------------------------------------------------
@@ -127,10 +132,12 @@ class OtherConnection:
     other_client: dict[str, str] | None
     exe: str | None
     token_kind: str | None
+    token_blocked: str | None = None  # when the uninstaller blocked the token (owner 2026-12-08, B); a reissue clears it
+    used_before: str | None = None  # the client notes were cleared by a reissue (E2) after the connection was used
 
     @property
     def used(self) -> bool:
-        return self.first_client is not None
+        return self.first_client is not None or self.used_before is not None
 
 
 def clean_name(name: Any) -> str:
@@ -144,13 +151,32 @@ def clean_name(name: Any) -> str:
     return text
 
 
+def _same_name(name: str) -> str:
+    return " ".join(str(name or "").split()).casefold()
+
+
+def check_name(manager, name: Any, *, connection_id: str | None = None) -> str:
+    """E3 (owner 2026-12-08): ``clean_name``, and refused when it is a built-in tool's name or the name of another
+    "Other AI tool" connection that is not disconnected (case and spacing ignored). ``connection_id``: the connection
+    being renamed, whose own name is allowed."""
+    shown = clean_name(name)
+    wanted = _same_name(shown)
+    if wanted in {_same_name(builtin) for builtin in BUILT_IN_NAMES}:
+        raise ControlStoreError("This is the name of an AI tool BIO CE connects itself. Choose another name.")
+    for grant in manager.control.grants():
+        if grant.host == HOST and grant.connection_id != connection_id \
+                and _same_name(manager.control.connection_notes(grant.connection_id).get(NOTE_NAME) or "") == wanted:
+            raise ControlStoreError("Another connection already has this name. Choose another name.")
+    return shown
+
+
 def create(manager, name: str) -> tuple[OtherConnection, Snippets]:
     """Make a connection for another AI tool and return it with its snippets (the only time the token is shown).
 
     Like every new connection it starts in Auto memory (H3) with the default space access (General and the project
     spaces, Personal off). Nothing is written to the other tool, so nothing is checked by starting the server here:
     that would itself be the connection's first use."""
-    shown = clean_name(name)
+    shown = check_name(manager, name)
     command, _args = manager._mcp_server_command()  # the program must be there before a connection is made
     control = manager.control
     grant, token = control.create_grant(HOST, mode=MODE_AUTO_MEMORY, project=DEFAULT_PROJECT,
@@ -177,8 +203,8 @@ def connection(manager, connection_id: str) -> OtherConnection:
 
 def rename(manager, connection_id: str, name: str) -> OtherConnection:
     """Only the display name changes; the author of everything it wrote is the same connection ID."""
-    shown = clean_name(name)
     _active(manager, connection_id)
+    shown = check_name(manager, name, connection_id=connection_id)
     manager.control.set_connection_note(connection_id, NOTE_NAME, shown)
     return connection(manager, connection_id)
 
@@ -190,7 +216,9 @@ def set_mode(manager, connection_id: str, mode: str) -> Grant:
 
 
 def reissue(manager, connection_id: str) -> tuple[OtherConnection, Snippets]:
-    """A new token on the same connection (H4); the old token is refused from now on, by new and running servers."""
+    """A new token on the same connection (H4); the old token is refused from now on, by new and running servers.
+    It also ends an uninstall's block and clears the client notes, so the card's warning about another client goes
+    (owner 2026-12-08, B and E2; ``ControlStore.reissue_token``)."""
     _active(manager, connection_id)
     manager._mcp_server_command()  # the snippets name the program: it must be there
     token = manager.control.reissue_token(connection_id, token_prefix=TOKEN_PREFIX)
@@ -214,6 +242,22 @@ def delete(manager, connection_id: str) -> None:
         raise ControlStoreError("This connection was used, so it can't be deleted. Disconnect it instead.")
     manager.control.revoke(connection_id)
     manager.control.remove_connection_notes(connection_id)
+
+
+def block_for_uninstall(control) -> list[str]:
+    """The uninstaller's "disconnect all" for these connections (owner 2026-12-08, B): every one that is not
+    disconnected gets its token blocked (``ControlStore.block_token``): the old token is refused from now on, also by a
+    running server on its next call. The connection, its name and the author history stay, so after a reinstall its
+    card is still there and the person reissues the token. BIO CE never touches the other tool's settings: the "bio-ce"
+    entry stays there until the person removes it. Returns the names of these connections (blocked now or before),
+    oldest first, for the uninstaller to tell the person."""
+    names = []
+    for grant in control.grants():
+        if grant.host != HOST:
+            continue
+        control.block_token(grant.connection_id)
+        names.append(control.connection_notes(grant.connection_id).get(NOTE_NAME) or grant.connection_id)
+    return names
 
 
 def name_of(control, connection_id: str | None) -> str | None:
@@ -262,7 +306,8 @@ def _connection(control, grant: Grant) -> OtherConnection:
     notes = control.connection_notes(grant.connection_id)
     return OtherConnection(grant.connection_id, notes.get(NOTE_NAME) or "", grant.mode, grant.created_at,
                            _client(notes.get(NOTE_FIRST_CLIENT)), _client(notes.get(NOTE_OTHER_CLIENT)),
-                           notes.get(NOTE_EXE) or None, notes.get(NOTE_TOKEN_KIND) or None)
+                           notes.get(NOTE_EXE) or None, notes.get(NOTE_TOKEN_KIND) or None,
+                           notes.get(NOTE_TOKEN_BLOCKED) or None, notes.get(control_store.NOTE_USED) or None)
 
 
 def _client(raw: str | None) -> dict[str, str] | None:
@@ -278,7 +323,8 @@ def _client(raw: str | None) -> dict[str, str] | None:
 
 
 __all__ = [
-    "HOST", "NAME_LIMIT", "OtherConnection", "SERVER_NAME", "Snippets", "TOKEN_KIND_LOCAL", "TOKEN_PREFIX",
-    "clean_name", "command_line", "connection", "connections", "create", "delete", "disconnect", "install_moved",
+    "BUILT_IN_NAMES", "HOST", "NAME_LIMIT", "OtherConnection", "SERVER_NAME", "Snippets", "TOKEN_KIND_LOCAL",
+    "TOKEN_PREFIX", "block_for_uninstall", "check_name", "clean_name", "command_line", "connection", "connections",
+    "create", "delete", "disconnect", "install_moved",
     "json_snippet", "name_of", "reissue", "rename", "set_mode", "snippets", "toml_snippet",
 ]

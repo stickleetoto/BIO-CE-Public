@@ -34,6 +34,8 @@ NOT_SHOWN: dict[str, str] = {
     "save_mode must be one of {v1}": _PROGRAMMING + " (the saving mode comes from the app's choices)",
     "a connection must be bound to a project and namespace": _PROGRAMMING,
     "invalid review status": _PROGRAMMING,
+    "the per-call connection check runs outside a write transaction":
+        _PROGRAMMING + " (owner 2026-12-08 A: only the MCP server calls it, before any write)",
     "invalid clean-up status": _PROGRAMMING,
     "invalid suggestion status": _PROGRAMMING,
     "a new discard is either pending or being cleaned up": _PROGRAMMING,

@@ -144,11 +144,13 @@ def main(argv: list[str] | None = None) -> int:
         help="for the uninstaller: take BIO CE's setup out of every AI tool that starts this installation",
     )
     disconnect.add_argument("--app-dir", required=True, help="the BIO CE installation folder")
+    disconnect.add_argument("--report", help="a file that receives the names of the \"Other AI tool\" connections "
+                            "whose tokens were blocked (their settings must be cleaned by hand)")
     args = parser.parse_args(argv)
     if args.command == "disconnect-all":
         from bio_ce.host_setup import uninstall_disconnect
 
-        return uninstall_disconnect(Path(args.app_dir))
+        return uninstall_disconnect(Path(args.app_dir), report=Path(args.report) if args.report else None)
     if args.command == "host-check":
         from bio_ce.host_check import main as host_check
 

@@ -36,7 +36,7 @@ import shutil
 import uuid
 
 from bio_ce import claude_desktop, host_hooks
-from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_CURATED
+from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_CURATED, control_database_for
 
 DESKTOP = claude_desktop.HOST
 REGISTER, AUTO_MEMORY, RECALL, SKILL = "register", "auto_memory", "recall", "skill"
@@ -313,10 +313,16 @@ def disconnect_all(manager, host: str, *, approved: bool = False) -> SetupResult
     return SetupResult(host, True, (), changed_meanwhile=tuple(str(path) for path in changed))
 
 
-def uninstall_disconnect(app_dir: Path, env=None) -> int:
+def uninstall_disconnect(app_dir: Path, env=None, *, report: Path | None = None) -> int:
     """For the uninstaller (D22-6): disconnect every AI tool whose settings start this installation's program, as the
     Connections page would. Always returns 0: the uninstall is never blocked (its own check still warns about
-    anything left). Prints nothing. The data folder is never created here."""
+    anything left). Prints nothing. The data folder is never created here.
+
+    Owner 2026-12-08 (B): the "Other AI tool" connections' tokens are blocked too (``other_tools.block_for_uninstall``:
+    refused from now on, also by a running server; the connections, their names and the author history stay, and the
+    person reissues the token after a reinstall). BIO CE does not know those tools' settings files, so it does not
+    touch them: ``report`` (optional) receives their names, one "- name" line each (UTF-8), for the uninstaller to
+    say that their "bio-ce" entries must be removed by hand. Nothing is written there when there are none."""
     from bio_ce import host_check
     from bio_ce.connections import MCPConnectionManager
 
@@ -324,24 +330,40 @@ def uninstall_disconnect(app_dir: Path, env=None) -> int:
     try:
         mask = host_check.references(app_dir, values)
         root = Path(values["LOCALAPPDATA"]) / "BIO-CE"  # the desktop app's AppDataPaths, without its UI imports
+        program = host_check.server_executable(app_dir)
     except Exception:  # noqa: BLE001 - never block the uninstall
         return 0
     database = root / "data" / "memories.sqlite3"
     wanted = [host for host, bits in (("codex", host_check.CODEX_MCP | host_check.CODEX_HOOKS),
                                       ("claude", host_check.CLAUDE_MCP | host_check.CLAUDE_HOOKS),
                                       (DESKTOP, host_check.CLAUDE_DESKTOP_MCP)) if mask & bits]
-    if not wanted or not database.is_file():
+    # The other tools' settings can't be checked: their tokens are blocked when this is a BIO CE installation (its
+    # server program is there) and the data has a control file (never made here).
+    others = program.is_file() and control_database_for(database).is_file()
+    if (not wanted and not others) or not database.is_file():
         return 0
-    manager = MCPConnectionManager(database, root, env=values,
-                                   server_executable=host_check.server_executable(app_dir))
+    manager = MCPConnectionManager(database, root, env=values, server_executable=program)
+    names: list[str] = []
     try:
         for host in wanted:
             try:
                 disconnect_all(manager, host, approved=True)
             except Exception:  # noqa: BLE001 - the next tool still gets disconnected
                 pass
+        if others:
+            try:
+                from bio_ce import other_tools
+
+                names = other_tools.block_for_uninstall(manager.control)
+            except Exception:  # noqa: BLE001 - never block the uninstall
+                names = []
     finally:
         manager.close()
+    if report is not None and names:
+        try:
+            Path(report).write_bytes("".join(f"- {name}\r\n" for name in names).encode("utf-8"))
+        except OSError:
+            pass
     return 0
 
 

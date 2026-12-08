@@ -111,14 +111,34 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     "tests/unit/test_test_sandbox.py": None,
 }
 
+# ``timing`` (D-169, owner 2026-12-08): tests that fail when something takes longer than a wall-clock limit. Side by
+# side with 8 pytest-xdist workers they measure the shared CPU, not the code (a 1,000-entry import preview took 18.8 s
+# there and 1.9 s alone, the same on 1.1.0 and v1.2), so they run one at a time in their own step of the commit gate
+# and of a full run, never left out of either:
+#     python -m pytest -m "not ui and not timing" --numprocesses=8 --dist=load
+#     python -m pytest -m "timing and not ui"
+# Same entries as DATA_SAFETY: a module with None whole, otherwise its tests whose name contains one of the words.
+TIMING: dict[str, tuple[str, ...] | None] = {
+    "tests/integration/test_import.py": ("a_thousand_entries",),  # preview and save within their targets
+    "tests/integration/test_stop_hook_wrapper.py": ("costs_little",),  # cmd.exe adds under 200 ms
+    "tests/integration/test_d164_lock_hold.py": ("holds_the_write_lock_briefly", "the_hold_stays_short"),
+    "tests/integration/test_d158_api_wait.py": ("never_comes", "called_at_once"),
+    "tests/integration/test_hook_contention.py": ("takes_no_write_lock", "while_another_process_writes"),
+    "tests/integration/test_v12_access_check.py": ("refused_as_busy",),
+    "tests/integration/test_v7_ported_checks.py": ("waits_for_the_closing_one",),
+    "tests/unit/test_time_limit.py": ("a_hung_test_ends_the_run",),
+}
+
 MARKERS = {
     "data_safety": "invariant, byte-search, and backup/restore tests (never skipped before a candidate or release)",
     "ui": "tests that open Tk windows; run them one at a time (slow and unstable side by side)",
+    "timing": "tests with a wall-clock limit; run them one at a time in their own step (D-169), never skipped",
 }
 
 # ``ui``: a test module that opens Tk windows, found from its source so a new UI test is never missed. Side by side
 # (pytest-xdist) these ran about five times slower each, so a full run is split (owner test rules, 2026-11-17):
-#     python -m pytest -m "not ui" --numprocesses=8 --dist=load
+#     python -m pytest -m "not ui and not timing" --numprocesses=8 --dist=load
+#     python -m pytest -m "timing and not ui"
 #     python -m pytest -m ui
 _UI_SOURCE = re.compile(r"^\s*(?:import tkinter|from tkinter|import webview|from tests\.tk_support|"
                         r"from tests\.integration\.\S+ import .*\bnew_root\b)|BIOCEDesktop\(", re.MULTILINE)
@@ -144,12 +164,20 @@ def _relative(path: str | Path) -> str:
         return Path(path).as_posix()
 
 
-def in_data_safety(path: str | Path, test_name: str) -> bool:
+def _in(bundle: dict[str, tuple[str, ...] | None], path: str | Path, test_name: str) -> bool:
     key = _relative(path)
-    if key not in DATA_SAFETY:
+    if key not in bundle:
         return False
-    words = DATA_SAFETY[key]
+    words = bundle[key]
     return words is None or any(word in test_name for word in words)
+
+
+def in_data_safety(path: str | Path, test_name: str) -> bool:
+    return _in(DATA_SAFETY, path, test_name)
+
+
+def in_timing(path: str | Path, test_name: str) -> bool:
+    return _in(TIMING, path, test_name)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -161,5 +189,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if in_data_safety(item.path, item.name):
             item.add_marker(pytest.mark.data_safety)
+        if in_timing(item.path, item.name):
+            item.add_marker(pytest.mark.timing)
         if opens_windows(item.path):
             item.add_marker(pytest.mark.ui)

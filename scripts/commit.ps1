@@ -8,11 +8,13 @@ Commit only after the full non-UI tests and the data_safety bundle pass (owner r
 .DESCRIPTION
 Runs, on exactly what will be committed (it refuses unstaged changes and untracked files under src, tests,
 benchmarks, scripts, packaging):
-  1. the full non-UI suite (pytest -m "not ui", side by side), and
-  2. the data_safety bundle (pytest -m data_safety),
+  1. the full non-UI suite without the time-limit tests (pytest -m "not ui and not timing", side by side),
+  2. the time-limit tests, one at a time (pytest -m "timing and not ui"; D-169, owner 2026-12-08: side by side they
+     measured the shared CPU, not the code), and
+  3. the data_safety bundle (pytest -m data_safety),
 in a scratch sandbox (TEMP, TMP, LOCALAPPDATA, USERPROFILE, HOME, CODEX_HOME and CLAUDE_CONFIG_DIR point into it),
 with this checkout's own .venv. Each run leaves JUnit XML in the evidence folder and one row in its README.md.
-Only when both pass does it run "git commit -F <message file>". Otherwise it commits nothing, prints the failing
+Only when all three pass does it run "git commit -F <message file>". Otherwise it commits nothing, prints the failing
 test names, and exits 1.
 
 .EXAMPLE
@@ -93,21 +95,22 @@ function Invoke-Bundle([string]$label, [string[]]$arguments, [string]$note) {
 
 try {
     $subject = (Get-Content -LiteralPath $MessageFile -TotalCount 1 -Encoding utf8)
-    $nonUi = Invoke-Bundle "nonui" (@("-m", "not ui") + $Workers) "before committing: $subject"
+    $nonUi = Invoke-Bundle "nonui" (@("-m", "not ui and not timing") + $Workers) "before committing: $subject"
+    $timing = Invoke-Bundle "timing" @("-m", "timing and not ui") "before committing (time-limit tests, one at a time): $subject"
     $safety = Invoke-Bundle "data-safety" @("-m", "data_safety") "before committing: $subject"
 } finally {
     foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
     if ($savedPath) { $env:PYTHONPATH = $savedPath }
     Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
 }
-if (-not ($nonUi.Ok -and $safety.Ok)) {
+if (-not ($nonUi.Ok -and $timing.Ok -and $safety.Ok)) {
     Write-Host "NOT COMMITTED. Failing tests:"
-    @($nonUi.Failed) + @($safety.Failed) | Sort-Object -Unique | ForEach-Object { Write-Host "  $_" }
+    @($nonUi.Failed) + @($timing.Failed) + @($safety.Failed) | Sort-Object -Unique | ForEach-Object { Write-Host "  $_" }
     exit 1
 }
 git commit -q -F $MessageFile
 if ($LASTEXITCODE) { Write-Host "git commit failed (exit $LASTEXITCODE)"; exit $LASTEXITCODE }
 $commit = (git rev-parse --short HEAD).Trim()
-Add-Content -LiteralPath $readme -Encoding utf8 -Value ("| (commit) | {0} KST | committed | - | {3}commit.ps1: ``{1}`` {2} (non-UI and data_safety above passed on this tree) |" -f $day, $commit, $subject, $retryNote)
+Add-Content -LiteralPath $readme -Encoding utf8 -Value ("| (commit) | {0} KST | committed | - | {3}commit.ps1: ``{1}`` {2} (non-UI, time-limit and data_safety above passed on this tree) |" -f $day, $commit, $subject, $retryNote)
 Write-Host "COMMITTED $commit"
 exit 0

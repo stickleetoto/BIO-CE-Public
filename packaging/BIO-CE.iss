@@ -91,6 +91,7 @@ english.RemoveDataFailed=Some BIO CE data could not be removed because it is in 
 english.DataDirRefused=Choose a program folder outside the BIO CE data folder:%n%n%1
 english.HostsStillConnected=BIO CE could not take its setup out of:%n%n%1%nThey would keep pointing to the removed program and may show start-up errors.%n%nCancel the uninstall so you can disconnect first?%n%nYes: cancel the uninstall.%nNo: uninstall anyway.
 english.DisconnectFirst=Open BIO CE, select Connections, and disconnect each host. Then run the uninstall again.
+english.OtherToolsBlocked=BIO CE blocked the access of these connections made under "Other AI tool":%n%n%1%nTheir settings still have a "bio-ce" entry. BIO CE never changes other tools' settings files, so remove that entry by hand in each tool's settings.%n%nIf you install BIO CE again and want to keep using one of them, reissue its token on its card instead.
 english.HostCodex=Codex (CLI · desktop app)
 english.HostClaude=Claude Code
 english.HostClaudeDesktop=Claude desktop app
@@ -103,6 +104,7 @@ korean.RemoveDataFailed=사용 중인 파일이 있어 일부 BIO CE 데이터�
 korean.DataDirRefused=BIO CE 데이터 폴더 밖의 프로그램 폴더를 선택하세요:%n%n%1
 korean.HostsStillConnected=다음 AI 도구에서 BIO CE 설정을 빼지 못했습니다:%n%n%1%n삭제된 프로그램을 계속 가리켜 시작 오류가 날 수 있습니다.%n%n먼저 연결을 해제할 수 있도록 제거를 취소할까요?%n%n[예]: 제거 취소%n[아니요]: 그래도 제거
 korean.DisconnectFirst=BIO CE를 열고 연결 화면에서 각 AI 도구의 연결을 해제한 뒤 다시 제거하세요.
+korean.OtherToolsBlocked=[다른 AI 도구]로 만든 다음 연결의 접근을 막았습니다:%n%n%1%n그 도구들의 설정에는 "bio-ce" 항목이 아직 남아 있습니다. BIO CE는 다른 도구의 설정 파일을 바꾸지 않으므로, 각 도구의 설정에서 그 항목을 직접 지우세요.%n%nBIO CE를 다시 설치해 그중 하나를 계속 쓰려면, 그 연결 카드에서 [토큰 다시 만들기]를 누르세요.
 korean.HostCodex=Codex (CLI · 데스크톱 앱)
 korean.HostClaude=Claude Code
 korean.HostClaudeDesktop=Claude 앱
@@ -207,17 +209,39 @@ end;
   start it. Exit code 100 + mask: 1 Codex MCP, 2 Codex hooks, 4 Claude MCP, 8 Claude hooks, 16 Claude desktop
   app MCP. Any failure to
   check never blocks the uninstall. Silent uninstalls only log the result. }
+{ Owner 2026-12-08 (B): disconnect-all also blocks the tokens of the "Other AI tool" connections and writes their
+  names (UTF-8, one "- name" line each) to Report. BIO CE never touches those tools' settings files, so the person
+  is told to remove their "bio-ce" entries by hand. Silent uninstalls only log it. }
+procedure TellOtherTools(const Report: String);
+var
+  Raw: AnsiString;
+begin
+  if not FileExists(Report) then
+    Exit;
+  if LoadStringFromFile(Report, Raw) and (Length(Raw) > 0) then
+  begin
+    Log('BIO CE blocked the tokens of "Other AI tool" connections; their settings keep a bio-ce entry.');
+    if not UninstallSilent() then
+      MsgBox(FmtMessage(CustomMessage('OtherToolsBlocked'), [UTF8Decode(Raw)]), mbInformation, MB_OK);
+  end;
+  DeleteFile(Report);
+end;
+
 function InitializeUninstall(): Boolean;
 var
   Code, Mask: Integer;
-  Hosts: String;
+  Hosts, Report: String;
 begin
   Result := True;
   { v0.4.5 (owner decision D22): take BIO CE's setup out of every AI tool that starts this installation first,
     as the Connections page's Disconnect does. It never fails the uninstall; the check below still warns about
     anything left. }
+  Report := ExpandConstant('{tmp}\bio-ce-other-tools.txt');
+  DeleteFile(Report);
   Exec(ExpandConstant('{app}\MCP\BIO-CE-MCP.exe'),
-       'disconnect-all --app-dir "' + ExpandConstant('{app}') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+       'disconnect-all --app-dir "' + ExpandConstant('{app}') + '" --report "' + Report + '"', '', SW_HIDE,
+       ewWaitUntilTerminated, Code);
+  TellOtherTools(Report);
   if not Exec(ExpandConstant('{app}\MCP\BIO-CE-MCP.exe'),
               'host-check --app-dir "' + ExpandConstant('{app}') + '"', '', SW_HIDE,
               ewWaitUntilTerminated, Code) then
