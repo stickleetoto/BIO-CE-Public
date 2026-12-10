@@ -15,6 +15,11 @@ Claude Code and Codex registration plus hook install/remove through the real CLI
 -> revoke -> backup/restore and recovery from the pre-upgrade backup -> uninstall keeping data ->
 reinstall into a folder with Korean letters, spaces, and '#' -> uninstall -> full cleanup.
 
+"Other AI tool" connections (owner 2026-12-08): one made before the upgrade keeps its token through the upgrade, the
+rollbacks and the re-upgrades (only an uninstall blocks it, U1); then, with the candidate installed again, another one
+works with the installed server, a silent uninstall (with its log) blocks its token and names it in the log, and after
+a reinstall a token reissued on the same connection works while the old one is refused (U3).
+
 No keyboard or mouse input is sent: GUI windows are captured (PrintWindow) and closed with WM_CLOSE.
 Every installer run is silent. It refuses to start if BIO CE is installed or a BIO CE data folder exists
 for this user, never touches the user's real Codex/Claude settings, and removes only what it created.
@@ -29,6 +34,7 @@ Usage: python release_e2e.py OUT_DIR PREVIOUS_SETUP CANDIDATE_SETUP CANDIDATE_MA
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -141,6 +147,184 @@ async def mcp_calls(mcp_exe: Path, connection_id: str, token: str) -> dict:
 def calls_ok(calls: dict) -> bool:
     return (calls["search_top"] == "배포 일정" and calls["create"] == "created" and not calls["guess_stored"]
             and calls["proposal"] == [("refused", "needs_user_confirmation")] * 2)
+
+
+# "Other AI tool" connections (owner 2026-12-08, U1 and U3) -----------------------------------------------------------
+# Made with this checkout's code, as the Connections screen does, against the installed data folder; the snippet names
+# the installed MCP\BIO-CE-MCP.exe, and the checks start the server exactly as the snippet says.
+
+OTHER_TOOL_UPGRADE = "Release E2E upgrade tool"  # made before the upgrade: no install over it may block it (U1)
+OTHER_TOOL_UNINSTALL = "Release E2E uninstall tool"  # blocked by the silent uninstall, reissued after a reinstall (U3)
+# The line packaging/BIO-CE.iss (TellOtherTools) writes to the uninstall log for each blocked connection.
+BLOCKED_LOG = 'Blocked the token of the "Other AI tool" connection: '
+OTHER_QUERY = {"query": "배포 금요일"}
+
+
+@contextmanager
+def as_installed_app(app_exe: Path | None):
+    """While it runs, this checkout's code builds snippets as the installed app does (a frozen app names the MCP
+    program with no "-m bio_ce"). ``None``: as it is (a source checkout, for the harness's own tests)."""
+    if app_exe is None:
+        yield
+        return
+    had, frozen, executable = hasattr(sys, "frozen"), getattr(sys, "frozen", None), sys.executable
+    sys.frozen, sys.executable = True, str(app_exe)
+    try:
+        yield
+    finally:
+        sys.executable = executable
+        if had:
+            sys.frozen = frozen
+        else:
+            del sys.frozen
+
+
+def other_tool(action: str, mcp_exe: Path, *, name: str | None = None, connection_id: str | None = None,
+               app_exe: Path | None = None, database: Path = DATABASE, data_root: Path = DATA_ROOT) -> dict:
+    """``action`` "create" (a new "Other AI tool" connection called ``name``) or "reissue" (a new token on
+    ``connection_id``): {"connection_id", "name", "token", "snippet" (the JSON snippet)}."""
+    from bio_ce.connections import MCPConnectionManager
+
+    with as_installed_app(app_exe):
+        manager = MCPConnectionManager(database, data_root, env=dict(os.environ), server_executable=mcp_exe)
+        try:
+            if action == "create":
+                found, made = manager.create_other_connection(name)
+            elif action == "reissue":
+                found, made = manager.reissue_other_token(connection_id)
+            elif action == "disconnect":
+                manager.disconnect_other(connection_id)
+                return {"connection_id": connection_id}
+            else:
+                raise ValueError(action)
+        finally:
+            manager.close()
+    return {"connection_id": found.connection_id, "name": found.name, "token": made.env_value, "snippet": made.json}
+
+
+def snippet_server(snippet: str) -> tuple[str, list[str], dict[str, str]]:
+    """The program, its arguments and its environment from a JSON snippet, as the other tool reads them."""
+    entry = json.loads(snippet)["mcpServers"]["bio-ce"]
+    return str(entry["command"]), [str(arg) for arg in entry["args"]], {str(k): str(v) for k, v in entry["env"].items()}
+
+
+async def snippet_search(snippet: str, arguments: dict = OTHER_QUERY) -> dict:
+    """One search through the server started exactly as the snippet says."""
+    from mcp import Client, StdioServerParameters, stdio_client
+
+    command, args, env = snippet_server(snippet)
+    parameters = StdioServerParameters(command=command, args=args, env={**os.environ, **env})
+    async with Client(stdio_client(parameters)) as client:
+        found = await client.call_tool("bio_memory_search", arguments)
+    if found.is_error:
+        return {"error": str(found.content)[:300], "titles": []}
+    return {"titles": [hit["title"] for hit in found.structured_content["results"]]}
+
+
+def snippet_start(snippet: str) -> dict:
+    """Start the server as the snippet says with nothing on its input: 0 when it accepted the token (and ended at the
+    end of its input), 3 when it refused the connection at the start."""
+    command, args, env = snippet_server(snippet)
+    completed = subprocess.run([command, *args], env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=60)
+    return {"exit": completed.returncode, "stderr": completed.stderr.decode("utf-8", "replace")[-300:]}
+
+
+def token_state(connection_id: str, token: str, *, database: Path = DATABASE) -> dict:
+    """What this checkout's ControlStore says of the connection and the token (the installed server may be gone)."""
+    from bio_ce.control_store import NOTE_TOKEN_BLOCKED, ControlStore, control_database_for
+
+    control = ControlStore(control_database_for(database))
+    try:
+        grant, matches = control.connection_check(connection_id, token)
+        notes = control.connection_notes(connection_id)
+        token_matches = control.token_matches(connection_id, token)
+    finally:
+        control.close()
+    connection = sqlite3.connect(f"file:{control_database_for(database).as_posix()}?mode=ro", uri=True)
+    try:
+        row = connection.execute("SELECT token_sha256 FROM connections WHERE connection_id = ?",
+                                 (connection_id,)).fetchone()
+    finally:
+        connection.close()
+    return {"exists": grant is not None, "active": bool(grant is not None and grant.active), "matches": matches,
+            "token_matches": token_matches, "blocked": NOTE_TOKEN_BLOCKED in notes,
+            "token_sha256": row[0] if row else None}
+
+
+def working(state: dict, token_sha256: str | None = None) -> bool:
+    """The connection is there, not disconnected, takes the token, and is not blocked (with the same stored token)."""
+    return (state["active"] and state["matches"] and state["token_matches"] and not state["blocked"]
+            and (token_sha256 is None or state["token_sha256"] == token_sha256))
+
+
+def blocked(state: dict) -> bool:
+    """Blocked by an uninstall: the connection stays (not disconnected), the token is refused, the note is there."""
+    return state["active"] and not state["matches"] and not state["token_matches"] and state["blocked"]
+
+
+def read_log(path: Path) -> str:
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("mbcs", "replace")
+
+
+def uninstall_log_names(path: Path, wait: float = 10.0) -> list[str] | None:
+    """The names of the "Other AI tool" connections the uninstall log says were blocked (None: no log). The
+    uninstaller may still be finishing its log: it is read again for up to ``wait`` seconds while it names none."""
+    deadline = time.time() + wait
+    while True:
+        names = None
+        if path.is_file():
+            names = [line.split(BLOCKED_LOG, 1)[1].strip().removeprefix("- ").strip()
+                     for line in read_log(path).splitlines() if BLOCKED_LOG in line]
+        if names or time.time() >= deadline:
+            return names
+        time.sleep(1)
+
+
+def other_tool_works(tool: dict, token_sha256: str | None = None) -> tuple[bool, dict]:
+    """The installed server takes the tool's token (search through its snippet) and the store agrees."""
+    state = token_state(tool["connection_id"], tool["token"])
+    search = asyncio.run(asyncio.wait_for(snippet_search(tool["snippet"]), timeout=120))
+    ok = working(state, token_sha256) and "error" not in search and "배포 일정" in search["titles"]
+    return ok, {"state": {k: v for k, v in state.items() if k != "token_sha256"},
+                "same_stored_token": token_sha256 is None or state["token_sha256"] == token_sha256, "search": search}
+
+
+def other_tool_uninstall_and_reissue(run: Run, out: Path, candidate: Path, tag: str) -> None:
+    """U3 (owner 2026-12-08), with the candidate installed in the default folder: an "Other AI tool" connection works
+    with the installed server -> silent uninstall (with its log) blocks the token, keeps the connection, and names it
+    in the log -> reinstall -> a reissued token on the same connection works and the old one is refused."""
+    app_exe, mcp_exe = installed()
+    tool = other_tool("create", mcp_exe, name=OTHER_TOOL_UNINSTALL, app_exe=app_exe)
+    command, _args, _env = snippet_server(tool["snippet"])
+    ok, detail = other_tool_works(tool)
+    run.step(f"{tag}-other-tool-works-with-installed-server", ok and Path(command) == mcp_exe,
+             command=command, **detail)
+    removed = base.uninstall(run, tag)
+    log = out / f"uninstall-{tag}.log"
+    state = token_state(tool["connection_id"], tool["token"])
+    names = uninstall_log_names(log)
+    run.step(f"{tag}-silent-uninstall-blocks-other-tool-token", removed and blocked(state),
+             removed=removed, state={k: v for k, v in state.items() if k != "token_sha256"})
+    run.step(f"{tag}-silent-uninstall-log-names-blocked-tools", bool(names) and OTHER_TOOL_UNINSTALL in names,
+             log=log.name, log_exists=log.is_file(), names=names)
+    ok = base.install(run, candidate, f"{tag}-reinstall")
+    app_exe, mcp_exe = installed()
+    run.step(f"{tag}-reinstall-candidate", ok and mcp_exe.is_file() and blocked(token_state(tool["connection_id"],
+                                                                                          tool["token"])))
+    again = other_tool("reissue", mcp_exe, connection_id=tool["connection_id"], app_exe=app_exe)
+    ok, detail = other_tool_works(again)
+    run.step(f"{tag}-reissued-token-works-on-same-connection",
+             ok and again["connection_id"] == tool["connection_id"] and again["token"] != tool["token"],
+             same_connection=again["connection_id"] == tool["connection_id"], **detail)
+    old = token_state(tool["connection_id"], tool["token"])
+    refused = snippet_start(tool["snippet"])
+    run.step(f"{tag}-old-token-refused-after-reissue", refused["exit"] == 3 and not old["matches"]
+             and not old["blocked"], **refused)
 
 
 def host_registration(run: Run, root: Path, app_exe: Path, tag: str) -> None:
@@ -300,6 +484,12 @@ def main(argv: list[str]) -> int:
             content="The user might prefer a quiet room for calls.", review_reason="inferred",
             metadata={"category": "preference", "confidence": "medium", "evidence": "inferred"})}
         control.close()
+        # U1 (owner 2026-12-08): an "Other AI tool" connection made before the upgrade (this checkout's code; earlier
+        # releases ignore such a row). No install over this installation (upgrade, rollback, re-upgrade) may block its
+        # token: only the uninstall does. Made before the per-file records are taken away below.
+        app_exe, previous_mcp = installed()
+        upgrade_tool = other_tool("create", previous_mcp, name=OTHER_TOOL_UPGRADE, app_exe=app_exe)
+        upgrade_tool_hash = token_state(upgrade_tool["connection_id"], upgrade_tool["token"])["token_sha256"]
         # The rows above were written with this checkout's code, which keeps per-file records (runtime/db-sessions)
         # that v0.4.4 never writes. Take them away so the folder is as v0.4.4 leaves it: with them, the -wal the
         # previous server leaves when Setup closes it by force is (rightly) refused as another version's over a file
@@ -345,6 +535,8 @@ def main(argv: list[str]) -> int:
         launched = base.launch_and_capture(run, gui_env, "gui-after-upgrade")
         run.step("candidate-gui-opens-upgraded-data", launched["window"] and launched["exit"] == 0
                  and snapshot(user_backup) == before, **launched)
+        ok, detail = other_tool_works(upgrade_tool, upgrade_tool_hash)
+        run.step("upgrade-keeps-other-tool-token-working", ok, **detail)
 
         # 3. installed MCP server and hook ------------------------------------------------------
         _gui, mcp_exe = installed()
@@ -532,6 +724,8 @@ def main(argv: list[str]) -> int:
         run.step("re-upgrade-after-migration-not-asked-again", ok and launched["window"] and launched["exit"] == 0
                  and not any(again.values()) and bool(still)
                  and everything()["memories"] == migrated["memories"], counts=again, **launched)
+        ok, detail = other_tool_works(upgrade_tool, upgrade_tool_hash)
+        run.step("rollbacks-and-re-upgrades-keep-other-tool-token-working", ok, **detail)
 
         # 4. host registration and hooks through the real CLIs (isolated profiles) ---------------
         app_exe, _mcp = installed()
@@ -547,6 +741,11 @@ def main(argv: list[str]) -> int:
                                  capture_output=True, timeout=60)
         run.step("revoked-grant-gets-nothing", revoked["exit"] == 0 and revoked["context"] == ""
                  and refused.returncode == 3, server_exit=refused.returncode)
+        # The upgrade's "Other AI tool" connection is disconnected here, so the uninstall below (which keeps the data)
+        # has none to block and its snapshot is unchanged; section 8 checks what an uninstall does to one.
+        other_tool("disconnect", mcp_exe, connection_id=upgrade_tool["connection_id"], app_exe=installed()[0])
+        disconnected = snippet_start(upgrade_tool["snippet"])
+        run.step("disconnected-other-tool-gets-nothing", disconnected["exit"] == 3, **disconnected)
 
         # 6. backup, restore, and recovery from the pre-upgrade backup ----------------------------
         service = DesktopMemoryService(DATABASE)
@@ -590,6 +789,11 @@ def main(argv: list[str]) -> int:
         removed = base.uninstall(run, "special")
         run.step("uninstall-from-special-folder", removed and not special_gui.exists()
                  and snapshot(user_backup)["memories"] == kept["memories"])
+
+        # 8. U3: an "Other AI tool" connection through a silent uninstall and a reinstall ---------------------------
+        ok = base.install(run, candidate, "other-tool-install")
+        run.step("install-candidate-for-other-tool", ok and installed()[1].is_file())
+        other_tool_uninstall_and_reissue(run, out, candidate, "other-tool")
     except Exception:
         run.step("unexpected-error", False, traceback=traceback.format_exc())
     finally:

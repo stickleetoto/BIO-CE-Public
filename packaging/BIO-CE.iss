@@ -211,18 +211,41 @@ end;
   check never blocks the uninstall. Silent uninstalls only log the result. }
 { Owner 2026-12-08 (B): disconnect-all also blocks the tokens of the "Other AI tool" connections and writes their
   names (UTF-8, one "- name" line each) to Report. BIO CE never touches those tools' settings files, so the person
-  is told to remove their "bio-ce" entries by hand. Silent uninstalls only log it. }
+  is told to remove their "bio-ce" entries by hand.
+  U2 (owner 2026-12-08): the names always go to the uninstall log, one line each; that is all a silent uninstall
+  (/SILENT or /VERYSILENT) gives: it never shows the message box, which would wait for a click (and hang CI). The box
+  is also a SuppressibleMsgBox answered OK, so /SUPPRESSMSGBOXES never waits on it either. Only the uninstall reaches
+  this (InitializeUninstall); installing over an installation never runs disconnect-all (U1). }
 procedure TellOtherTools(const Report: String);
 var
   Raw: AnsiString;
+  Names, Rest, Line: String;
+  P: Integer;
 begin
   if not FileExists(Report) then
     Exit;
   if LoadStringFromFile(Report, Raw) and (Length(Raw) > 0) then
   begin
+    Names := UTF8Decode(Raw);
     Log('BIO CE blocked the tokens of "Other AI tool" connections; their settings keep a bio-ce entry.');
+    Rest := Names;
+    while Rest <> '' do
+    begin
+      P := Pos(#13#10, Rest);
+      if P = 0 then
+      begin
+        Line := Rest;
+        Rest := '';
+      end else
+      begin
+        Line := Copy(Rest, 1, P - 1);
+        Delete(Rest, 1, P + 1);
+      end;
+      if Line <> '' then
+        Log('Blocked the token of the "Other AI tool" connection: ' + Line);
+    end;
     if not UninstallSilent() then
-      MsgBox(FmtMessage(CustomMessage('OtherToolsBlocked'), [UTF8Decode(Raw)]), mbInformation, MB_OK);
+      SuppressibleMsgBox(FmtMessage(CustomMessage('OtherToolsBlocked'), [Names]), mbInformation, MB_OK, IDOK);
   end;
   DeleteFile(Report);
 end;
