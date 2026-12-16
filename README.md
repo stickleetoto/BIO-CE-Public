@@ -163,10 +163,11 @@ as the same Windows user, which can open the SQLite files directly. Details: [MC
 
 ## Tests and benchmarks
 
-Run the Windows regression suite (windows tests one at a time, the rest side by side):
+Run the Windows regression suite (window tests and tests with a time limit one at a time, the rest side by side):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -m "not ui" --numprocesses=8 --dist=load tests
+.\.venv\Scripts\python.exe -m pytest -m "not ui and not timing" --numprocesses=8 --dist=load tests
+.\.venv\Scripts\python.exe -m pytest -m "timing and not ui" tests
 .\.venv\Scripts\python.exe -m pytest -m ui tests
 ```
 
