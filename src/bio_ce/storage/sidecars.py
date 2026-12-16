@@ -387,6 +387,21 @@ def _state(path: Path) -> dict:
             "page1": hashlib.sha256(first).hexdigest()}
 
 
+def _accepted_cut_checkpoint(path: Path, base: dict | None) -> dict | None:
+    """D-172: the file's state now, when ``base`` is a "pending" record (a checkpoint cut off, or failed, before it
+    recorded the state after) of this very file that ``_matches_base`` accepts now: the file changed after "since",
+    or is still the state before. None otherwise (no record, not pending, another file, or what the check refuses).
+    Called under the checkpoint lock."""
+    if not base or not base.get("pending"):
+        return None
+    if base.get("state", {}).get("identity") != identity(path).__dict__:
+        return None
+    now = _state(path)
+    if now["mtime_ns"] >= int(base.get("since", 0)) or now == base.get("before"):
+        return now
+    return None
+
+
 def _matches_base(path: Path, current: Identity) -> bool:
     base = _read_json(sessions_folder(path) / f"{path.name}.base.json")
     if not base or base.get("state", {}).get("identity") != current.__dict__:
@@ -474,16 +489,9 @@ class Session:
             with _Lock(self.folder, self.name):
                 if not has_frames(self.database):
                     return
-                base = _read_json(target)
-                if not base or not base.get("pending"):
-                    return
-                current = identity(self.database)
-                if base.get("state", {}).get("identity") != current.__dict__:
-                    return
-                now = _state(self.database)
-                if not (now["mtime_ns"] >= int(base.get("since", 0)) or now == base.get("before")):
-                    return
-                _write_json(target, {"pending": False, "state": now})
+                now = _accepted_cut_checkpoint(self.database, _read_json(target))
+                if now is not None:
+                    _write_json(target, {"pending": False, "state": now})
         except (OSError, ValueError, TypeError):
             pass
 
@@ -522,7 +530,11 @@ class Session:
         try:
             with _Lock(self.folder, self.name):
                 known = _read_json(self.folder / f"{self.name}.base.json") or {}
-                if not self._record_base(pending=True, before=known.get("state") or _state(self.database)):
+                # D-172 (owner review of 1.1.1, 2026-12-16): a session that was already open when another checkpoint
+                # was cut off never passed through _adopt_cut_checkpoint; its own "before" must not be that stale
+                # record either. When the record is a cut-off checkpoint the check accepts now, the file as it is.
+                before = _accepted_cut_checkpoint(self.database, known) or known.get("state") or _state(self.database)
+                if not self._record_base(pending=True, before=before):
                     return False  # item B: no change to the file it couldn't record (a full drive); frames stay
                 previous = int(connection.execute("PRAGMA busy_timeout").fetchone()[0])
                 if not wait:

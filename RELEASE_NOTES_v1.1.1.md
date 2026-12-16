@@ -23,13 +23,20 @@ the ...-wal file beside it was written for another file that had this name befor
 
 ## What 1.1.1 changes
 
-When BIO CE opens a data file whose record shows an interrupted fold that the check already accepts, it now updates the
-record to the file as it is, under the same lock the fold uses. Everything the check refuses is still refused: another
-file copied over it, the same file changed in place outside BIO CE, another file's `-wal`.
+When BIO CE folds the `-wal` into a data file, or opens a data file for writing, and its record shows an earlier
+fold that was interrupted and that the check already accepts, it now records the file as it actually is, under the same
+lock the fold uses: when a connection opens, and again at the start of every fold, so a BIO CE process that was already
+running when the other one was interrupted does not carry the old record forward either. Everything the check refuses is
+still refused: another file copied over it, the same file changed in place outside BIO CE (see Known limits), another
+file's `-wal`.
 
 1.1.1 does not open a folder that is already in the refused state by itself.
 
 ## If you saw that message
+
+Use these steps only if you have never copied, restored or synced your data folder (for example with OneDrive, a backup
+tool, or by copying files back by hand) and the message still appeared. If you have, follow what the BIO CE app says
+instead: there the `-wal` may really belong to another file.
 
 Do not choose "move the -wal and -shm out of the folder" yet: in this case the `-wal` is BIO CE's own, and moving it
 out loses the last changes (for example the memory saved last).
@@ -44,6 +51,15 @@ out loses the last changes (for example the memory saved last).
 4. Start BIO CE again.
 
 If anything is unclear, keep the copy from step 2 and do not delete any file.
+
+If these steps are too hard, keep the copy from step 2 and tell us in an issue on this repository.
+
+## Known limits
+
+- While the record still shows an interrupted fold, a program other than BIO CE that rewrites the data file in place
+  (the same file, not a copy put in its place) is not noticed when the file's modified time is later than the
+  interrupted fold; the next fold then records that file as the current one. This is as in 1.1.0 (where it was accepted
+  at every start instead); 1.1.1 does not change it.
 
 ## Checked for 1.1.1
 

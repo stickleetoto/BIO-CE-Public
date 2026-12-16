@@ -113,6 +113,10 @@ else:
 for index in range(3):
     write(f"{role}{index}")
     print("WROTE", flush=True)
+if len(sys.argv) > 5 and sys.argv[5] == "wait":
+    # Its writable session stays open (as a long-lived server's) until the test lets it go on.
+    print("READY", flush=True)
+    sys.stdin.readline()
 # Another connection (as another server's reader) keeps a snapshot from before the last write: the checkpoint folds
 # in only what that snapshot allows, so the file changes and frames stay in the -wal.
 reader = sqlite3.connect(str(db), timeout=0.1)
@@ -153,6 +157,36 @@ class _Scratch(unittest.TestCase):
                               creationflags=_FLAGS)
         self.assertNotIn("Traceback", done.stderr, done.stderr[-2000:])
         return done.stdout.count("WROTE")
+
+    def open_child(self, path: Path, kind: str, role: str, point: str) -> subprocess.Popen:
+        """A writer that opens its session, writes, and waits (session open) until ``go_on``."""
+        process = subprocess.Popen([PYTHON, str(self.script), str(path), kind, role, point, "wait"],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   env=dict(os.environ, PYTHONPATH=PYTHONPATH), creationflags=_FLAGS)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        lines = []
+        while True:
+            line = process.stdout.readline()
+            if not line or line.strip() == "READY":
+                break
+            lines.append(line)
+        self.assertEqual(line.strip(), "READY", process.stderr.read()[-2000:] if not line else "")
+        process._wrote = sum(1 for item in lines if item.strip() == "WROTE")  # type: ignore[attr-defined]
+        return process
+
+    def go_on(self, process: subprocess.Popen) -> int:
+        out, err = process.communicate("go\n", timeout=120)
+        self.assertNotIn("Traceback", err, err[-2000:])
+        return process._wrote + out.count("WROTE")  # type: ignore[attr-defined]
+
+    def cut_while_open(self, kind: str, a: str = "after-checkpoint", b: str = "after-pending") -> tuple[Path, int]:
+        """B opens its writable session and writes first; A is cut (``a``) while B's session is open; then B is cut
+        (``b``) in its own checkpoint."""
+        path = self.fresh(kind)
+        early = self.open_child(path, kind, "B", b)
+        wrote = self.child(path, kind, "A", a)
+        wrote += self.go_on(early)
+        return path, wrote
 
     @staticmethod
     def verdict(path: Path) -> str:
@@ -200,6 +234,16 @@ class CutTwiceTests(_Scratch):
         self.assertEqual(self.verdict(path), "accepted")
         self.assertEqual(self.committed(path, "memories"), wrote)
 
+    def test_a_session_open_before_the_first_cut_then_cut_itself_leaves_the_file_openable(self) -> None:
+        """Owner review of c3099ec: the fix at open (B) does not help a session that was already open when the
+        first checkpoint was cut; its own checkpoint (A) must not copy the stale record either."""
+        for kind in ("control", "memories"):
+            with self.subTest(kind=kind):
+                path, wrote = self.cut_while_open(kind)
+                self.assertTrue(sidecars.has_frames(path))
+                self.assertEqual(self.verdict(path), "accepted")
+                self.assertEqual(self.committed(path, kind), wrote)
+
 
 # 2. Real MCP servers ------------------------------------------------------------------------------------------------
 
@@ -239,7 +283,17 @@ sys.exit(main())
 
 
 class RealServersTests(_Scratch):
+    long_lived = False
+
     def test_a_third_server_finds_every_memory_after_two_servers_were_cut_in_their_checkpoints(self) -> None:
+        self.long_lived = False
+        self.servers()
+
+    def test_a_long_lived_server_cut_after_another_one_was_cut_leaves_the_data_openable(self) -> None:
+        self.long_lived = True
+        self.servers()
+
+    def servers(self) -> None:
         from mcp import Client, StdioServerParameters, stdio_client
 
         from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
@@ -285,12 +339,39 @@ class RealServersTests(_Scratch):
                 pass
 
         before = os.stat(control).st_mtime_ns
-        asyncio.run(asyncio.wait_for(cut("after-checkpoint", "first", reader=True), timeout=120))
-        for held in readers:
-            held.close()
-        self.assertTrue(sidecars.has_frames(control))
-        self.assertNotEqual(os.stat(control).st_mtime_ns, before, "the first cut checkpoint must change the file")
-        asyncio.run(asyncio.wait_for(cut("after-pending", "second"), timeout=120))
+        checks: dict[str, bool] = {}
+
+        async def long_lived() -> None:
+            # A server that was already running (its control session open) when another one was cut; it is cut
+            # itself in its own checkpoint afterwards.
+            try:
+                async with Client(stdio_client(params("after-pending"))) as server:
+                    # Its control session opens with its first call (a search: one small commit, below the
+                    # checkpoint), and stays open while the other server is cut.
+                    await server.call_tool("bio_memory_search", {"query": "fact"})
+                    await cut("after-checkpoint", "first", reader=True)
+                    for held in readers:
+                        held.close()
+                    checks["frames"] = sidecars.has_frames(control)
+                    checks["changed"] = os.stat(control).st_mtime_ns != before
+                    await server.call_tool("bio_memory_create", create("second 0"))
+                    for index in (1, 2):
+                        await server.call_tool("bio_memory_create",
+                                               {**create(f"second {index}"), "evidence": "inferred"})
+            except Exception:  # noqa: BLE001 - cut in its checkpoint
+                pass
+
+        if self.long_lived:
+            asyncio.run(asyncio.wait_for(long_lived(), timeout=180))
+            self.assertTrue(checks.get("frames") and checks.get("changed"),
+                            f"the first cut must change the file and leave frames: {checks}")
+        else:
+            asyncio.run(asyncio.wait_for(cut("after-checkpoint", "first", reader=True), timeout=120))
+            for held in readers:
+                held.close()
+            self.assertTrue(sidecars.has_frames(control))
+            self.assertNotEqual(os.stat(control).st_mtime_ns, before, "the first cut checkpoint must change the file")
+            asyncio.run(asyncio.wait_for(cut("after-pending", "second"), timeout=120))
         self.assertTrue(sidecars.has_frames(control))
 
         async def search() -> dict:
@@ -376,6 +457,24 @@ class EveryRecordPointTests(_Scratch):
                         # Changed in place (same file and token, a later page and its time differ): always refused.
                         status = os.stat(path)
                         with open(path, "r+b") as stream:
+                            stream.seek(status.st_size - 64)
+                            stream.write(os.urandom(64))
+                        os.utime(path, ns=(status.st_atime_ns, 978307200 * 10**9))
+                        self.assertEqual(self.verdict(path), sidecars.FILE_CHANGED)
+
+    def test_with_the_second_session_open_before_the_first_cut_too(self) -> None:
+        """The same matrix with B's session opened (and written to) before A runs and is cut; B is cut in its own
+        checkpoint afterwards. ("during-adopt" does not apply: B opened before there was anything to adopt.)"""
+        for kind in ("control", "memories"):
+            for a in A_POINTS:
+                for b in A_POINTS:
+                    with self.subTest(kind=kind, a=a, b=b):
+                        path, wrote = self.cut_while_open(kind, a, b)
+                        self.assertTrue(sidecars.has_frames(path), "frames must stay (else nothing is judged)")
+                        self.assertEqual(self.verdict(path), "accepted")
+                        self.assertEqual(self.committed(path, kind), wrote)
+                        status = os.stat(path)
+                        with open(path, "r+b") as stream:  # changed in place, its time set far back: refused
                             stream.seek(status.st_size - 64)
                             stream.write(os.urandom(64))
                         os.utime(path, ns=(status.st_atime_ns, 978307200 * 10**9))
