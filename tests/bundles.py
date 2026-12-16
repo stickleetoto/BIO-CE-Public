@@ -52,6 +52,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # D-152 (owner 2026-11-28): an ended process (its handle still held, or exit code 259), one that can't be checked,
     # and a reused process ID are never taken for a running writer
     "tests/integration/test_process_liveness.py": None,
+    # D-172 (owner 2026-12-16, 1.1.1): two cut checkpoints never refuse BIO CE's own file; real risks still are
+    "tests/integration/test_d172_cut_checkpoint.py": None,
     # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
     "tests/integration/test_disk_full.py": None,
     # BIO CE checkpoints itself (owner 2026-11-24): the -wal stays bounded; rc4 and other programs on the same file

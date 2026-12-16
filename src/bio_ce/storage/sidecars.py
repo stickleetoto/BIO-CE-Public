@@ -454,8 +454,38 @@ class Session:
             pass
         if self._at_start is not None:
             self.note_wal(self._at_start)  # the log it opened over (a live one, or its own after a crash)
+            self._adopt_cut_checkpoint()  # D-172
         elif not has_frames(self.database):
             self._record_base(quick=True)  # the file the frames of this session will be written for
+
+    def _adopt_cut_checkpoint(self) -> None:
+        """D-172 (owner 2026-12-16, 1.1.1): a checkpoint cut off after it changed the file, before it recorded the
+        file's new state, leaves a "pending" record. The check accepts that (the file changed after "since", or is
+        still the state before), but the next checkpoint used to copy the recorded state as its "before", and if it
+        was cut off too, the next start refused this very file as another file's.
+
+        So when this connection opens over frames and the record is such a pending one, and the check accepts it
+        now, the record becomes the file as it is. Under the checkpoint lock: a checkpoint in progress holds it from
+        its pending record to the state after, so a pending record seen here is one whose checkpoint was cut off or
+        failed. Only for the same file (identity) and only when the check accepts it, so nothing the check refuses
+        is ever taken in. A record that can't be written is left as it is (the check stays as cautious as before)."""
+        target = self.folder / f"{self.name}.base.json"
+        try:
+            with _Lock(self.folder, self.name):
+                if not has_frames(self.database):
+                    return
+                base = _read_json(target)
+                if not base or not base.get("pending"):
+                    return
+                current = identity(self.database)
+                if base.get("state", {}).get("identity") != current.__dict__:
+                    return
+                now = _state(self.database)
+                if not (now["mtime_ns"] >= int(base.get("since", 0)) or now == base.get("before")):
+                    return
+                _write_json(target, {"pending": False, "state": now})
+        except (OSError, ValueError, TypeError):
+            pass
 
     def _record_base(self, *, pending: bool = False, before: dict | None = None, quick: bool = False) -> bool:
         """Write the file's state now (``pending``: a checkpoint is about to change it). Under the lock. ``quick``:
