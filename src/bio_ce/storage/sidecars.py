@@ -269,6 +269,9 @@ class _Lock:
     def __init__(self, folder: Path, name: str) -> None:
         self.path = folder / f"{name}.lock"
         self.stream = None
+        # Whether the byte lock was taken: after about one second it goes on without it (as since 1.0.0), so a step
+        # that is only safe under the lock checks this (owner review 3 of 1.1.1). Elsewhere than Windows: True.
+        self.held = sys.platform != "win32"
 
     def __enter__(self) -> "_Lock":
         _THREADS.acquire()
@@ -284,6 +287,7 @@ class _Lock:
                 try:
                     self.stream.seek(0)
                     msvcrt.locking(self.stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    self.held = True
                     break
                 except OSError:
                     time.sleep(0.02)
@@ -390,15 +394,18 @@ def _state(path: Path) -> dict:
 def _accepted_cut_checkpoint(path: Path, base: dict | None) -> dict | None:
     """D-172: the file's state now, when ``base`` is a "pending" record (a checkpoint cut off, or failed, before it
     recorded the state after) of this very file that ``_matches_base`` accepts now: the file changed after "since",
-    or is still the state before. None otherwise (no record, not pending, another file, or what the check refuses).
-    Called under the checkpoint lock."""
-    if not base or not base.get("pending"):
-        return None
-    if base.get("state", {}).get("identity") != identity(path).__dict__:
-        return None
-    now = _state(path)
-    if now["mtime_ns"] >= int(base.get("since", 0)) or now == base.get("before"):
-        return now
+    or is still the state before. None otherwise (no record, not pending, another file, what the check refuses, or a
+    record whose values are not of the expected types). Called under the checkpoint lock."""
+    try:
+        if not base or not base.get("pending"):
+            return None
+        if base.get("state", {}).get("identity") != identity(path).__dict__:
+            return None
+        now = _state(path)
+        if now["mtime_ns"] >= int(base.get("since", 0)) or now == base.get("before"):
+            return now
+    except (ValueError, TypeError, AttributeError):
+        pass  # as 1.1.0, which never read these values here
     return None
 
 
@@ -480,14 +487,16 @@ class Session:
         was cut off too, the next start refused this very file as another file's.
 
         So when this connection opens over frames and the record is such a pending one, and the check accepts it
-        now, the record becomes the file as it is. Under the checkpoint lock: a checkpoint in progress holds it from
-        its pending record to the state after, so a pending record seen here is one whose checkpoint was cut off or
-        failed. Only for the same file (identity) and only when the check accepts it, so nothing the check refuses
-        is ever taken in. A record that can't be written is left as it is (the check stays as cautious as before)."""
+        now, the record becomes the file as it is. Only when it really holds the checkpoint lock: a checkpoint in
+        progress holds it from its pending record to the state after, so a pending record seen under the lock is one
+        whose checkpoint was cut off or failed. When the lock could not be taken (``_Lock`` goes on without it after
+        about one second), the record may be one still being written: nothing is written (owner review 3 of 1.1.1).
+        Only for the same file (identity) and only when the check accepts it, so nothing the check refuses is ever
+        taken in. A record that can't be written is left as it is (the check stays as cautious as before)."""
         target = self.folder / f"{self.name}.base.json"
         try:
-            with _Lock(self.folder, self.name):
-                if not has_frames(self.database):
+            with _Lock(self.folder, self.name) as lock:
+                if not lock.held or not has_frames(self.database):
                     return
                 now = _accepted_cut_checkpoint(self.database, _read_json(target))
                 if now is not None:

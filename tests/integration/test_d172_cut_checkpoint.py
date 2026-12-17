@@ -481,5 +481,75 @@ class EveryRecordPointTests(_Scratch):
                         self.assertEqual(self.verdict(path), sidecars.FILE_CHANGED)
 
 
+# 9. The fix at open only writes under the lock it really holds ------------------------------------------------------
+
+@unittest.skipUnless(sys.platform == "win32", "the checkpoint lock is a Windows byte lock")
+class LockNotHeldTests(_Scratch):
+    """Owner review 3 of 1.1.1 (2026-12-17): ``_Lock`` gives up after about one second and goes on without the lock
+    (the checkpoint side, as since 1.0.0). A checkpoint in progress can hold it that long, so the pending record the
+    fix at open sees then may be one still being written: the fix at open writes nothing unless it holds the lock."""
+
+    def held_lock(self, path: Path):
+        """Hold ``<name>.lock``'s byte from another handle (as a checkpoint in another process holds it)."""
+        import msvcrt
+
+        stream = open(sidecars.sessions_folder(path) / f"{path.name}.lock", "a+b")
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+
+        def release() -> None:
+            if not stream.closed:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                stream.close()
+        self.addCleanup(release)
+        return release
+
+    def test_the_fix_at_open_writes_nothing_without_the_lock_and_the_checkpoint_records_the_real_state(self) -> None:
+        from bio_ce.control_store import ControlStore
+
+        path = self.fresh("control")
+        self.child(path, "control", "A", "after-checkpoint")  # a cut checkpoint: a pending record the check accepts
+        self.assertTrue(sidecars.has_frames(path))
+        base = sidecars.sessions_folder(path) / f"{path.name}.base.json"
+        recorded = json.loads(base.read_text(encoding="utf-8"))
+        self.assertTrue(recorded["pending"])
+        self.assertIsNotNone(sidecars._accepted_cut_checkpoint(path, recorded), "the case the fix at open takes in")
+        before_bytes = base.read_bytes()
+        release = self.held_lock(path)
+        store = ControlStore(path)  # a writable connection over the frames, the lock held elsewhere for longer
+        self.addCleanup(store.close)
+        self.assertEqual(base.read_bytes(), before_bytes, "the fix at open wrote the record without the lock")
+        release()
+        # Once the lock is free, the checkpoint (fix A) records the file as it is as its "before".
+        seen: dict = {}
+        sidecars._AFTER_CHECKPOINT = lambda: seen.update(json.loads(base.read_text(encoding="utf-8")))
+        self.addCleanup(setattr, sidecars, "_AFTER_CHECKPOINT", None)
+        now = sidecars._state(path)
+        self.assertNotEqual(now, recorded["state"], "the file changed in the cut checkpoint (else nothing is shown)")
+        store._session.checkpoint(store._connection, "PASSIVE")
+        self.assertTrue(seen["pending"])
+        self.assertEqual(seen["before"], now)
+
+    def test_a_pending_record_with_values_of_the_wrong_type_never_raises_from_the_checkpoint(self) -> None:
+        from bio_ce.control_store import ControlStore
+
+        path = self.fresh("control")
+        store = ControlStore(path)
+        self.addCleanup(store.close)
+        base = sidecars.sessions_folder(path) / f"{path.name}.base.json"
+        same = {"identity": sidecars.identity(path).__dict__}
+        for name, record in (("since not a number", {"pending": True, "since": "soon", "before": None, "state": same}),
+                             ("since null", {"pending": True, "since": None, "before": None, "state": same}),
+                             ("state a string", {"pending": True, "since": 0, "before": None, "state": "x"}),
+                             ("state a list", {"pending": True, "since": 0, "before": None, "state": [1]})):
+            with self.subTest(name):
+                store.record(host="codex", connection_id=None, action="probe", outcome="noted", detail={})
+                self.assertTrue(sidecars.has_frames(path))
+                base.write_text(json.dumps(record), encoding="utf-8")
+                self.assertIsNone(sidecars._accepted_cut_checkpoint(path, record))
+                store._session.checkpoint(store._connection, "PASSIVE")  # 1.1.0 did not raise here either
+
+
 if __name__ == "__main__":
     unittest.main()

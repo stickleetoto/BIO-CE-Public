@@ -25,7 +25,8 @@ the ...-wal file beside it was written for another file that had this name befor
 
 When BIO CE folds the `-wal` into a data file, or opens a data file for writing, and its record shows an earlier
 fold that was interrupted and that the check already accepts, it now records the file as it actually is, under the same
-lock the fold uses: when a connection opens, and again at the start of every fold, so a BIO CE process that was already
+lock the fold uses: when a connection opens (only when it gets that lock; otherwise it leaves the record to the next
+fold), and again at the start of every fold, so a BIO CE process that was already
 running when the other one was interrupted does not carry the old record forward either. Everything the check refuses is
 still refused: another file copied over it, the same file changed in place outside BIO CE (see Known limits), another
 file's `-wal`.
