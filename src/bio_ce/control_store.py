@@ -369,7 +369,6 @@ CURATION_DISCARDED = "discarded"
 CURATION_FAILED = "failed"
 RESTORE_KEEP_DAYS = 7
 PERSONAL_ENABLED_KEY = "personal_enabled"
-UPKEEP_DAILY_KEY = "upkeep.last_daily"  # D-170: the day whose upkeep was done (app_settings, no schema change)
 UI_LANGUAGE_KEY = "ui_language"  # v0.4.4: app_settings row, no schema change
 UI_LANGUAGES = ("auto", "en", "ko")
 AUTO_BACKUP_KEEP_KEY = "auto_backup_keep"  # v0.4.4 §7.2: app_settings row, no schema change
@@ -1593,23 +1592,6 @@ class ControlStore:
     def personal_space(self) -> Space | None:
         """The built-in Personal space while it is on, else None."""
         return PERSONAL_SPACE if self.personal_enabled() else None
-
-    # Daily upkeep (D-170, owner 2026-12-15) -----------------------------------------------------------------------
-
-    def claim_daily_upkeep(self, day: str) -> bool:
-        """True for the first caller of ``day`` (one app_settings row ``upkeep.last_daily``, no schema change): of
-        the servers and the app that run the upkeep on one day, only one does the day's work. The read and the write
-        are in one write transaction, so two processes never both get True for the same day."""
-        with self._write():
-            row = self._connection.execute("SELECT value FROM app_settings WHERE key = ?",
-                                           (UPKEEP_DAILY_KEY,)).fetchone()
-            if row is not None and str(row[0]) == day:
-                return False
-            self._connection.execute(
-                "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                (UPKEEP_DAILY_KEY, day, _now()))
-            return True
 
     # One-time notices (v0.4.5) ---------------------------------------------------
 

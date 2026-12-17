@@ -51,7 +51,6 @@ from bio_ce.auto_memory import AutoMemoryWriter, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration, running as running_servers
 from bio_ce.control_store import (
-    MODE_PAUSED,
     NOTE_TOKEN_BLOCKED,
     AccessDenied,
     ControlStore,
@@ -1422,24 +1421,17 @@ def run_mcp_stdio(
     token = os.environ.get(TOKEN_ENVIRONMENT_VARIABLE) if connection_id else None
     release: list[Callable[[], None]] = []
     registration: list[ServerRegistration] = []  # v0.4.4: this server's record in the data folder
-    cleanup_retry: list[Callable[[], None]] = []  # D-170: after the idle release, a waiting clean-up is retried
 
     def unregister() -> None:
         if registration:
             registration[0].remove()
-
-    def released() -> None:
-        if release:
-            release[0]()
-        if cleanup_retry:
-            cleanup_retry[0]()
 
     lifetime = ServerLifetime(
         lambda _reason: (unregister(), _end_process(close)),
         idle_seconds=idle_seconds_from(os.environ),
         parent_pid=parent_process_id(),
         release_seconds=release_seconds_from(os.environ),
-        on_release=released,
+        on_release=lambda: release[0]() if release else None,
     )
 
     @contextmanager
@@ -1469,17 +1461,7 @@ def run_mcp_stdio(
         # server still starts, so the AI tool sees why: every tool gives this as its error; nothing is opened.
         _logger.error("%s", exc)
         server, close = _refusing_server(str(exc)), (lambda: None)
-        connection_id = None  # D-170: no upkeep either
     data_folder = Path(database).expanduser().resolve().parent
-    if connection_id is not None:
-        # D-170 (owner 2026-12-15): the app's daily upkeep also without the app: in the background when the server
-        # starts and when the day changes, the clean-up retry after the idle release. Not for a read-only v0.2
-        # server (no connection) nor while the connection is paused.
-        from bio_ce import upkeep
-
-        allowed = _upkeep_allowed(Path(database).expanduser().resolve(), connection_id)
-        upkeep.start_background(Path(database).expanduser().resolve(), allowed=allowed)
-        cleanup_retry.append(upkeep.CleanupRetry(Path(database).expanduser().resolve(), allowed=allowed))
     try:
         # Owner 2026-11-25: hosts start a server for a status check and kill it at once, so its record stays. Each
         # start retires the records of servers that are gone (counts, if any, move to ``ended`` for the app).
@@ -1495,19 +1477,6 @@ def run_mcp_stdio(
         unregister()
         close()
     return 0
-
-
-def _upkeep_allowed(database: Path, connection_id: str) -> Callable[[], bool]:
-    """D-170: the upkeep runs for a connection that is there and not paused (read each time, a short read-only
-    look at the control file; any doubt skips the pass)."""
-    def allowed() -> bool:
-        try:
-            with ControlStore(control_database_for(database), read_only=True) as control:
-                grant = control.grant(connection_id)
-            return bool(grant.active and grant.mode != MODE_PAUSED)
-        except Exception:  # noqa: BLE001
-            return False
-    return allowed
 
 
 def _utf8_stderr() -> None:

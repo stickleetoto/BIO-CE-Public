@@ -257,7 +257,7 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 # v1.2 (2026-12-17): where the cut falls is set up directly, not by counting commits. Only the thread that saved a
 # memory is cut, at its first control checkpoint after that save: from the save on, one commit is enough, so the
 # save's own control commit checkpoints (as 1.1.1's server did at its count of 2). The server's other commits before
-# it (v1.2: the client note on the first call, the daily upkeep's thread) checkpoint and record as usual, never cut.
+# it (v1.2: the client note on the first call) checkpoint and record as usual, never cut.
 SAVE = os.environ.get("D172_SAVED_MARK")
 saved = {"thread": None}
 original_add = SQLiteMemoryStore.add
