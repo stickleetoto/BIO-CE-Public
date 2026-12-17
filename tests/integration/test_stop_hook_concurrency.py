@@ -27,9 +27,14 @@ from bio_ce.control_store import MODE_AUTO_MEMORY, SAVE_COLLECT, ControlStore, c
 from bio_ce.host_hooks import STOP, STOP_EXTRACT_ENV, HookRequest, run_hook
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
+# D-167 follow-up: the base interpreter (not the virtual environment's launcher) with this environment's packages.
+PYTHON = getattr(sys, "_base_executable", sys.executable)
+PYTHONPATH = os.pathsep.join(entry for entry in sys.path if entry)
+
 WORKER = r"""
-import io, json, sys, time
+import io, json, os, sys, time
 from pathlib import Path
+print("PID", os.getpid(), flush=True)  # D-167 follow-up: the test checks this is the process it will kill
 from bio_ce import host_hooks
 from bio_ce.host_hooks import STOP, HookRequest, stop_decision, record_stop_timing
 database, connection, token, session, rounds = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
@@ -73,9 +78,22 @@ class StopHookConcurrencyTests(unittest.TestCase):
         self.temp.cleanup()
 
     def worker(self, session: str, rounds: int, signal: str = "") -> subprocess.Popen:
-        return subprocess.Popen([sys.executable, str(self.script), str(self.database), self.grant.connection_id,
-                                 self.token, session, str(rounds), signal], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(os.environ))
+        """D-167 follow-up (owner 2026-12-15, measured): a virtual environment's python.exe is a launcher that runs the
+        real interpreter as its child in a job that kills it when the launcher ends (job flags 0x3000). kill() then
+        ended only the launcher and wait() returned while the real worker was still being torn down (up to 18 ms in
+        80 trials), with its file still held: the read after the kill failed with PermissionError. So the base
+        interpreter is started directly, with this environment's packages (as test_mcp_server_lifetime does), and
+        the worker's own process ID must be the one this test kills and waits for."""
+        process = subprocess.Popen([PYTHON, str(self.script), str(self.database), self.grant.connection_id,
+                                    self.token, session, str(rounds), signal], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   env=dict(os.environ, PYTHONPATH=PYTHONPATH))
+        first = process.stdout.readline().strip()
+        if first != f"PID {process.pid}":
+            process.kill()
+            process.wait(timeout=30)
+            self.fail(f"the worker is not the process this test kills: {first!r} (Popen pid {process.pid})")
+        return process
 
     def wait_for_line(self, process: subprocess.Popen, line: str, timeout: float = 120.0) -> None:
         """D-167: block until the worker prints ``line`` (a condition, not a time); the timeout is only a guard

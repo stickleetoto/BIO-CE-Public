@@ -56,6 +56,8 @@ DATA_SAFETY: dict[str, tuple[str, ...] | None] = {
     # waiting forget; a v0.2 or paused server changes nothing
     "tests/integration/test_d170_upkeep_without_app.py": ("expires_old_candidate", "finishes_a_waiting_forget",
                                                           "change_nothing"),
+    # D-172 (owner 2026-12-16, 1.1.1): two cut checkpoints never refuse BIO CE's own file; real risks still are
+    "tests/integration/test_d172_cut_checkpoint.py": None,
     # A full drive (owner 2026-11-24 item 6): clear errors, nothing lost, works again once there is room
     "tests/integration/test_disk_full.py": None,
     # BIO CE checkpoints itself (owner 2026-11-24): the -wal stays bounded; rc4 and other programs on the same file
