@@ -204,6 +204,18 @@ class RankedTogetherTests(_Data):
             ids.add(revision.memory_id)
         return ids
 
+    def test_the_answer_without_space_names_no_space_and_says_every_readable_one(self) -> None:
+        late = self.control.create_space("Zzz")
+        self.add(GENERAL, "Kitchen shelf", "A tin of oolong tea sits on the shelf.")
+        self.add(late.curated, "Oolong tea", "Oolong tea is the user's favourite tea.")
+        without = self.search(query="oolong tea")
+        self.assertIsNone(without["space"])
+        self.assertEqual(without["space_resolution"], "all_readable")
+        self.assertEqual({hit["space"] for hit in without["results"]}, {"General", "Zzz"})
+        named = self.search(query="oolong tea", space="General")
+        self.assertEqual(named["space"]["name"], "General")
+        self.assertEqual(named["space_resolution"], "exact")
+
 
 class NamedSpaceTests(_Data):
     def setUp(self) -> None:

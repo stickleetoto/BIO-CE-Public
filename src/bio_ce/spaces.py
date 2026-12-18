@@ -45,6 +45,8 @@ SLUG_LIMIT = 64
 RESOLVED_EXACT = "exact"
 RESOLVED_DEFAULT = "default"
 RESOLVED_FALLBACK = "fallback_general"
+# v1.2 (owner 2026-12-18): a search without space covered every space the connection may read (Personal only when named).
+RESOLVED_ALL_READABLE = "all_readable"
 REASON_AMBIGUOUS = "ambiguous"
 REASON_UNKNOWN = "unknown"
 
@@ -274,6 +276,7 @@ __all__ = [
     "RESOLVED_DEFAULT",
     "RESOLVED_EXACT",
     "RESOLVED_FALLBACK",
+    "RESOLVED_ALL_READABLE",
     "Resolution",
     "Space",
     "folder_chain",

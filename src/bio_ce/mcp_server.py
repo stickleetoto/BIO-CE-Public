@@ -75,6 +75,7 @@ from bio_ce.spaces import (
     PERSONAL_NAMESPACE,
     PERSONAL_SPACE,
     REASON_AMBIGUOUS,
+    RESOLVED_ALL_READABLE,
     RESOLVED_EXACT,
     RESOLVED_FALLBACK,
     Resolution,
@@ -776,8 +777,9 @@ def create_mcp_server(
         """Search the user's current memories by keywords. Use before creating a memory to avoid duplicates.
 
         Without space, every space this connection may read except Personal is searched and the results are ranked
-        together; each result names its space. With space, only that space is searched; when nothing matches there,
-        matches_in_other_spaces says how many memories in the other spaces match (none of them is returned).
+        together; each result names its space, and the answer's space is empty with space_resolution 'all_readable'.
+        With space, only that space is searched; when nothing matches there, matches_in_other_spaces says how many
+        memories in the other spaces match (none of them is returned).
 
         Each result names its author ("codex", "claude", "claude_desktop", "user_app", "import", "capture", "revert",
         "curation" for a text BIO CE put together, or "unknown"); bio_memory_read and bio_memory_history give the
@@ -812,7 +814,11 @@ def create_mcp_server(
         with_dates(results)
         # v1.1 D (N9): a connection with spaces gets no project/namespace (it never needs them); a fixed scope does.
         head = {} if has_spaces else {"project": target.project, "namespace": target.namespace}
-        answer = {**head, **_space_fields(resolution, access), "today": dates.today(), "results": results}
+        # v1.2 (owner 2026-12-18): a search without space does not say "General": space is empty and space_resolution
+        # says every readable space was searched; each result names its own space.
+        searched = ({"space": None, "space_resolution": RESOLVED_ALL_READABLE}
+                    if not named and resolution.space.space_id != "bound" else _space_fields(resolution, access))
+        answer = {**head, **searched, "today": dates.today(), "results": results}
         if not results:  # v1.1 (owner 2026-12-05): a search that found nothing says what to try next
             answer["next_step"] = NO_RESULTS_NEXT_STEP
             if named and resolution.space.space_id != "bound":

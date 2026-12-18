@@ -142,7 +142,11 @@ class MCPScopeBindingTests(unittest.TestCase):
                 self.assertFalse(result.is_error, result)
                 # Rule change, v1.1 D (N9): a connection with spaces answers with its space, not project/namespace.
                 self.assertNotIn("project", result.structured_content)
-                self.assertEqual(result.structured_content["space"]["name"], "General")
+                if label == "exact":
+                    self.assertEqual(result.structured_content["space"]["name"], "General")
+                else:  # rule change, v1.2 (owner 2026-12-18): without space, every readable space (before: General)
+                    self.assertIsNone(result.structured_content["space"])
+                    self.assertEqual(result.structured_content["space_resolution"], "all_readable")
                 self.assertEqual([hit["memory_id"] for hit in result.structured_content["results"]],
                                  [self.mine.memory_id])
         for label in ("other_project", "other_namespace", "guessed_default", "create_other"):

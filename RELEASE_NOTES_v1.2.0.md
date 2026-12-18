@@ -37,8 +37,10 @@ changes how search picks its results across spaces. It includes the 1.1.1 fix. Y
   title counted more than the text, a small boost for recent changes). Before, results were filled space by space:
   General first, then the "always" spaces, then the others by name, so a better match in a later space could be left
   out. Personal is still searched only when the AI names it; spaces a connection may not read are never searched.
-  Each result names its space.
-- **With a space, only that space.** Before, a search in one space went on into other spaces when it found fewer
+  Each result names its space, and the answer no longer says it searched General: its `space` is empty and
+  `space_resolution` is `all_readable`.
+- **With a space, only that space.** A search that names a space (also the older way, with `project` and
+  `namespace`) searches only that space. Before, a search in one space went on into other spaces when it found fewer
   results than asked for. Now it stays in that space. When nothing matches there, the answer contains nothing from
   other spaces, only how many memories in the other spaces match (`matches_in_other_spaces`), so the AI can search
   again without a space.

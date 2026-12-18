@@ -93,8 +93,10 @@ class SpaceTests(_SpaceFixture):
         self.assertEqual(exact.structured_content["space_resolution"], "exact")
         self.assertEqual([hit["title"] for hit in exact.structured_content["results"]], ["Alpha build"])
         self.assertEqual(by_slug.structured_content["space"]["id"], self.alpha.space_id)
-        self.assertEqual(omitted.structured_content["space"]["name"], "General")
-        self.assertEqual(omitted.structured_content["space_resolution"], "default")
+        # Rule change, v1.2 (owner 2026-12-18): a search without space covers every readable space, so its answer
+        # no longer names General (before: space General, space_resolution "default").
+        self.assertIsNone(omitted.structured_content["space"])
+        self.assertEqual(omitted.structured_content["space_resolution"], "all_readable")
         self.assertNotIn("stage", omitted.structured_content)  # rule change, V4 (§9.4): results carry no stage
         # Rule change, v0.5 V2 (owner 2026-11-24): an unknown name is refused with close spaces, never General.
         self.assertTrue(unknown.is_error)
