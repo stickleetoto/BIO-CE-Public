@@ -132,6 +132,10 @@ OptionalNamespace = Annotated[str | None, Field(description="Namespace. " + _SCO
 OptionalSpace = Annotated[str | None, Field(description=(
     "Optional space name (bio_space_list); omit it for General. An unknown name is refused, never replaced. "
     "'Personal' only for personal matters."))]
+# v1.2 (owner 2026-12-18): bio_memory_search's own space argument; without it the search covers every readable space.
+SearchSpace = Annotated[str | None, Field(description=(
+    "Optional space (bio_space_list); omit it to rank all readable spaces but Personal together. An unknown name is "
+    "refused. 'Personal' only for personal matters."))]
 # Owner 2026-12-06: since v1.1 D a search or list result has no revision_id; it comes from bio_memory_read (the text
 # used to say "from the latest read or search"). tests/unit/test_ai_texts_name_result_fields.py keeps it so.
 REVISION_FROM_READ = "revision_id from the latest bio_memory_read (search and list results have none)"
@@ -645,10 +649,11 @@ def create_mcp_server(
         "no space is "
         "refused (BIO CE does not use General instead): pass space='General' when no space fits. When no space fits "
         "and the memory clearly belongs to a new project or a large, lasting topic, you may create a space with "
-        "bio_space_create; when you are not sure, use General. Searching and "
-        "reading without space use General." if listed else
+        "bio_space_create; when you are not sure, use General. Searching without space covers every space you "
+        "may read except Personal, ranked together; reading without space uses General." if listed else
         " Spaces this connection can use: " + ", ".join(repr(name) for name in names) + ". Pass space with one of "
-        "these names; a name that matches no space is refused. Searching and reading without space use General."
+        "these names; a name that matches no space is refused. Searching without space covers every space you may "
+        "read except Personal, ranked together; reading without space uses General."
         if len(names) > 1 else ""
     )
     if PERSONAL_SPACE.display_name in names:
@@ -761,11 +766,14 @@ def create_mcp_server(
     def bio_memory_search(
         query: str,
         limit: Annotated[int, Field(ge=1, le=50)] = 10,
-        space: OptionalSpace = None,
+        space: SearchSpace = None,
         project: OptionalProject = None,
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
         """Search the user's current memories by keywords. Use before creating a memory to avoid duplicates.
+
+        Without space, every space this connection may read except Personal is searched and the results are ranked
+        together; each result names its space.
 
         Each result names its author ("codex", "claude", "claude_desktop", "user_app", "import", "capture", "revert",
         "curation" for a text BIO CE put together, or "unknown"); bio_memory_read and bio_memory_history give the
@@ -776,13 +784,28 @@ def create_mcp_server(
         # LLM-only stage 1: a memory the person marked wrong is recalled by no connection until it is fixed. v1.2 (owner
         # 2026-12-18): left out before the limit, so any number of them never takes a place.
         flagged = flagged_ids(access.control, store)
-        hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit, exclude=flagged))
-        mark = {"personal": True} if resolution.space.is_personal else {}
-        here = _hit_space(resolution.space)
-        results = [{**_search_hit_dict(hit), **mark, **here} for hit in hits]
-        # v0.5 V2 (owner 2026-11-24; §6.1): then the "always" spaces, then every other space this connection may
-        # read, Personal only when named; each hit names its space.
-        if resolution.space.space_id != "bound" and len(results) < limit:
+        named = space is not None or project is not None or namespace is not None
+        if not named and resolution.space.space_id != "bound":
+            # v1.2 (owner 2026-12-18; replaces v0.5 V2's order of spaces): without space, General and every other
+            # space this connection may read (never Personal) are ranked together, by the same score as always
+            # (bm25 with its weights and the recency boost; no per-space normalisation, no bonus for a kind of
+            # space). Ties: the later last change, then the memory id, so the order never depends on space names.
+            pooled = []
+            for item in guarded_read("bio_memory_search", lambda: _searched_without_space(resolution.space)):
+                found = guarded_read("bio_memory_search", lambda o=item: store.search(
+                    o.curated, query, limit=limit, exclude=flagged))
+                pooled.extend((hit, item) for hit in found)
+            pooled.sort(key=lambda pair: _ranked_together(pair[0]))
+            results = [{**_search_hit_dict(hit), **_hit_space(item)} for hit, item in pooled[:limit]]
+        else:
+            hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit,
+                                                                          exclude=flagged))
+            mark = {"personal": True} if resolution.space.is_personal else {}
+            here = _hit_space(resolution.space)
+            results = [{**_search_hit_dict(hit), **mark, **here} for hit in hits]
+        # v0.5 V2 (owner 2026-11-24): a named space, then the "always" spaces, then every other space this connection
+        # may read, Personal only when named; each hit names its space.
+        if named and resolution.space.space_id != "bound" and len(results) < limit:
             seen = {item["memory_id"] for item in results}
             for other in guarded_read("bio_memory_search", lambda: _further_spaces(resolution.space)):
                 if len(results) >= limit:
@@ -1178,6 +1201,11 @@ def create_mcp_server(
                  "from": name(row["from_project"], row["from_namespace"]),
                  "to": name(row["to_project"], row["to_namespace"]),
                  **({"undoes": row["undoes"]} if row["undoes"] else {})} for row in rows]
+
+    def _searched_without_space(general: Space) -> list[Space]:
+        """v1.2 (owner 2026-12-18): what bio_memory_search covers without space: General and every other space this
+        connection may read; never Personal (it is searched only when named)."""
+        return [general, *(item for item in _further_spaces(general) if not item.is_personal)]
 
     def _further_spaces(first: Space) -> list[Space]:
         """After ``first``: the "always" spaces, then the other project spaces, that this connection may read;
@@ -1648,6 +1676,16 @@ def _client_noter(access: "_Access", activity: Callable[[], AbstractContextManag
 
 def _curated(resolution: Resolution, bound: MemoryScope) -> MemoryScope:
     return bound if resolution.space.space_id == "bound" else resolution.space.curated
+
+
+def _ranked_together(hit: SearchHit) -> tuple[float, int, str]:
+    """v1.2 (owner 2026-12-18): the order of hits from several spaces ranked together: the higher score first; on a
+    tie, the later last change (its day), then the memory id."""
+    try:
+        day = date.fromisoformat(str(hit.recorded_at)[:10]).toordinal()
+    except ValueError:
+        day = 0
+    return -hit.score, -day, hit.memory_id
 
 
 def _hit_space(space: Space) -> dict[str, Any]:

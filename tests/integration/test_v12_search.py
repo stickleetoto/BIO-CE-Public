@@ -5,6 +5,8 @@
 
 1. A memory the person marked wrong is left out before the limit: however many flagged memories rank first, the
    search still returns ``limit`` unflagged ones. The prompt hook and the session-start choice search the same way.
+2. Without space, General and every other space the connection may read (never Personal) are ranked together by the
+   same score; ties go to the later last change, then the memory id, so space names never decide the order.
 """
 
 from __future__ import annotations
@@ -125,6 +127,37 @@ class FlaggedBeforeTheLimitTests(_Data):
             return sorted(flagged_ids(self.control, store))
         finally:
             store.close()
+
+
+class RankedTogetherTests(_Data):
+    def test_the_best_memory_of_a_space_named_last_comes_first(self) -> None:
+        early = self.control.create_space("Aaa")
+        late = self.control.create_space("Zzz")
+        self.add(GENERAL, "Kitchen shelf", "A tin of oolong tea sits on the shelf.")
+        self.add(early.curated, "Shopping", "Buy oolong tea some day.")
+        best = self.add(late.curated, "Oolong tea", "Oolong tea is the user's favourite tea.").memory_id
+        results = self.search(query="oolong tea", limit=10)["results"]
+        self.assertEqual(results[0]["memory_id"], best)
+        self.assertEqual(results[0]["space"], "Zzz")
+        self.assertEqual({hit["space"] for hit in results}, {"General", "Aaa", "Zzz"})
+        self.assertEqual([hit["rank"] for hit in results], [1, 2, 3])
+
+    def test_renaming_every_space_keeps_the_order(self) -> None:
+        spaces = [self.control.create_space(name) for name in ("Alpha", "Beta", "Gamma")]
+        self.control.set_space_recall(spaces[2].space_id, "always")
+        for number, item in enumerate(spaces):
+            self.add(item.curated, "Tea note", "The user drinks oolong tea.")  # the same score in every space
+            self.add(item.curated, f"Oolong tea {number}", "Oolong tea " * (number + 1))
+        self.add(GENERAL, "Tea note", "The user drinks oolong tea.")
+        before = [hit["memory_id"] for hit in self.search(query="oolong tea", limit=10)["results"]]
+        for item, name in zip(spaces, ("Zulu", "Yankee", "Xray")):
+            self.control.rename_space(item.space_id, name)
+        after = [hit["memory_id"] for hit in self.search(query="oolong tea", limit=10)["results"]]
+        self.assertEqual(len(before), 7)
+        self.assertEqual(after, before)
+        ties = [hit for hit in self.search(query="oolong tea", limit=10)["results"] if hit["title"] == "Tea note"]
+        self.assertEqual([hit["memory_id"] for hit in ties], sorted(hit["memory_id"] for hit in ties),
+                         "equal scores on the same day: by memory id")
 
 
 if __name__ == "__main__":

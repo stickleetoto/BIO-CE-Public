@@ -33,7 +33,7 @@ One question per line; lines starting with `#` are ignored.
 | `id` | yes | Your name for the question (`q01`) |
 | `question` | yes | The question as a person would ask it |
 | `expected` | yes | List of memory ids (`mem_…`) that answer it; any one of them counts |
-| `space` | no | A space name to search in (omit: General first, then the other spaces, as the tools do) |
+| `space` | no | A space name to search in (omit: every space the connection may read except Personal, ranked together, as the tools do) |
 | `other_words` | no | List of other wordings; the first one is the "search again with other words" step |
 | `kind` | no | Your label for grouping: `exact`, `spelling` (English/Korean spelling of a name), `wording` (same meaning, other words), `question` (a natural question), or your own |
 

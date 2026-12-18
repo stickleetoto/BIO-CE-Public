@@ -81,11 +81,18 @@ class SearchOrderTests(unittest.TestCase):
         self.assertEqual(spaces["Beta tea"], "Beta")
         self.assertEqual(spaces["Alpha tea"], "Alpha")
 
-    def test_without_a_space_general_and_the_always_spaces_come_first(self):
-        titles = [hit["title"] for hit in self.search()["results"]]
-        self.assertEqual(titles[0], "General tea")
-        self.assertEqual(titles[1], "Prefs tea")
-        self.assertEqual(set(titles[2:]), {"Alpha tea", "Beta tea"})
+    def test_without_a_space_every_readable_space_is_ranked_together(self):
+        """Rule change, v1.2 (owner 2026-12-18): no order of spaces; one ranking over every space the connection may
+        read, Personal left out. (Before: General first, then the "always" spaces, then the rest.)"""
+        result = self.search()["results"]
+        titles = [hit["title"] for hit in result]
+        self.assertEqual(sorted(titles), ["Alpha tea", "Beta tea", "General tea", "Prefs tea"])
+        self.assertEqual({hit["title"]: hit["space"] for hit in result},
+                         {"Alpha tea": "Alpha", "Beta tea": "Beta", "General tea": "General", "Prefs tea": "Preferences"})
+        self.assertEqual([hit["rank"] for hit in result], [1, 2, 3, 4])
+
+    def test_without_a_space_the_limit_holds(self):
+        self.assertEqual(len(self.search(limit=2)["results"]), 2)
 
     def test_personal_only_when_named(self):
         titles = [hit["title"] for hit in self.search(space="Personal")["results"]]
