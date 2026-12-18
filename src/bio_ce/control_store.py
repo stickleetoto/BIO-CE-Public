@@ -403,6 +403,10 @@ class ControlStoreError(RuntimeError):
     """The control database could not be used safely."""
 
 
+class ControlStoreBusy(ControlStoreError):
+    """Another connection holds the control file write-locked, and this write did not wait (v1.2: note_client)."""
+
+
 class AccessDenied(ControlStoreError):
     """The caller's connection is unknown, revoked, paused, or lacks permission."""
 
@@ -931,7 +935,10 @@ class ControlStore:
           "mismatch".
 
         Returns None when nothing was written. The notes are read first; the write lock is taken only when there is
-        something to write (E4)."""
+        something to write (E4). v1.2 (owner 2026-12-18): that write never waits for the lock. When another
+        connection holds the control file write-locked it raises ``ControlStoreBusy`` at once and writes nothing, so
+        the caller can try again on a later call; before, it waited busy_timeout, and the call that followed
+        waited a second time."""
         from bio_ce.authorship import OTHER_HOST, client_matches, normalized_client_name
 
         client = client or {}
@@ -965,12 +972,26 @@ class ControlStore:
                 return None
         note = json.dumps({"name": _note_text(client.get("name"), 128), "version": _note_text(client.get("version"), 64),
                            "at": _now()}, ensure_ascii=False, sort_keys=True)
-        with self._write():
-            key = wanted(read())  # again inside the write: another server may have written it meanwhile
-            if key is None:
-                return None
-            self._connection.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                                     (key, note, _now()))
+        try:
+            # v1.2 (owner 2026-12-18): busy_timeout 0 for this write only, put back afterwards (as
+            # Session.checkpoint(wait=False) does); inside the store's lock, so no other write of this connection
+            # runs meanwhile.
+            with self._lock:
+                previous = int(self._connection.execute("PRAGMA busy_timeout").fetchone()[0])
+                self._connection.execute("PRAGMA busy_timeout = 0")
+                try:
+                    with self._write():
+                        key = wanted(read())  # again inside the write: another server may have written it meanwhile
+                        if key is None:
+                            return None
+                        self._connection.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                                                 (key, note, _now()))
+                finally:
+                    self._connection.execute(f"PRAGMA busy_timeout = {previous}")
+        except sqlite3.OperationalError as exc:
+            if str(getattr(exc, "sqlite_errorname", "") or "").startswith(("SQLITE_BUSY", "SQLITE_LOCKED")):
+                raise ControlStoreBusy from None  # never shown: the MCP server swallows it
+            raise
         return {first_key: "first", other_key: "other", mismatch_key: "mismatch"}[key]
 
     # Audit ------------------------------------------------------------------
@@ -2160,6 +2181,7 @@ __all__ = [
     "CURATION_CLEANUP_PENDING",
     "AuditEntry",
     "ControlStore",
+    "ControlStoreBusy",
     "ControlStoreError",
     "DEFAULT_NAMESPACE",
     "DEFAULT_PROJECT",

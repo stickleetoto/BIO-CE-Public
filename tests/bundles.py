@@ -127,6 +127,7 @@ TIMING: dict[str, tuple[str, ...] | None] = {
     "tests/integration/test_d158_api_wait.py": ("never_comes", "called_at_once"),
     "tests/integration/test_hook_contention.py": ("takes_no_write_lock", "while_another_process_writes"),
     "tests/integration/test_v12_access_check.py": ("refused_as_busy",),
+    "tests/integration/test_v12_note_client_busy.py": None,  # note_client doesn't wait for the lock (v1.2)
     "tests/integration/test_v7_ported_checks.py": ("waits_for_the_closing_one",),
     "tests/unit/test_time_limit.py": ("a_hung_test_ends_the_run",),
 }

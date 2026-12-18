@@ -54,6 +54,7 @@ from bio_ce.control_store import (
     NOTE_TOKEN_BLOCKED,
     AccessDenied,
     ControlStore,
+    ControlStoreBusy,
     ControlStoreError,
     Grant,
     control_database_for,
@@ -1619,14 +1620,18 @@ def _client_noter(access: "_Access", activity: Callable[[], AbstractContextManag
     a built-in tool's connection a client whose name does not fit the tool). The card warns; nothing is refused. One
     check per server process, on its first tool call, after the per-call check passed (a disconnected connection or
     a replaced token notes nothing); the store reads before it takes the write lock (E4). BIO CE's own check when it
-    connects a tool (``SELF_CHECK_CLIENT``) is not noted."""
+    connects a tool (``SELF_CHECK_CLIENT``) is not noted.
+
+    v1.2 (owner 2026-12-18): the note never waits for the control file's write lock. When another connection holds
+    it, ``note_client`` writes nothing at once (``ControlStoreBusy``); the client stays not noted and the next call
+    tries again. Once a check went through, this process does not check again, as before."""
     checked: list[bool] = []
 
     def note(client: dict[str, Any] | None) -> None:
         if checked:
             return
-        checked.append(True)
         if normalized_client_name((client or {}).get("name")) == normalized_client_name(SELF_CHECK_CLIENT):
+            checked.append(True)
             return
         try:
             with activity():  # like a request: the idle release does not close the files meanwhile
@@ -1634,8 +1639,11 @@ def _client_noter(access: "_Access", activity: Callable[[], AbstractContextManag
                 grant = _CHECKED.get()
                 if control is not None and grant is not None and grant.connection_id == access.connection_id:
                     control.note_client(access.connection_id, client, host=grant.host)
+        except ControlStoreBusy:
+            return  # write-locked: not noted yet, the next call tries again
         except Exception:  # noqa: BLE001 - a note never fails a call (a full drive opens the control file read-only)
             _logger.warning("BIO CE MCP server could not note this connection's client")
+        checked.append(True)
     return note
 
 
