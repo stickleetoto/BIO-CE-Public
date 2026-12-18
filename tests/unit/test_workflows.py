@@ -70,10 +70,12 @@ class WorkflowTests(unittest.TestCase):
     def test_a_candidate_upgrades_from_and_rolls_back_to_the_v110_and_v100_release_installers(self):
         # Owner 2026-12-06: real install checks run here (a clean runner), from the published v1.0.0 installer,
         # pinned to the SHA-256 the v1.0.0 release qualification built (run 47490295081). Owner 2026-12-08, after the
-        # v1.1.0 release: also from v1.1.0 (run 47759444230), each release its own upgrade/rollback run.
-        self.assertRegex(self.rq, r'default: "v1\.1\.0,v1\.0\.0"')
+        # v1.1.0 release: also from v1.1.0 (run 47759444230), each release its own upgrade/rollback run. Owner
+        # 2026-12-17, v1.1.1 release (run 49973529965): also from v1.1.1 in v1.2.
+        self.assertRegex(self.rq, r'default: "v1\.1\.1,v1\.1\.0,v1\.0\.0"')
         self.assertIn("'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'", self.rq)
         self.assertIn("'v1.1.0' = 'e6827658d873fd6645d40a623faab5d108c575b8bc556628a1f481974eaca378'", self.rq)
+        self.assertIn("'v1.1.1' = '63dbe35efa868267603404b295587809746c40acc38768ebc6d8da787bbaaef4'", self.rq)
         self.assertIn("foreach ($release in $releases)", self.rq)
         self.assertIn("release_e2e.py $out $setup", self.rq)  # install, upgrade, roll back
         self.assertIn('$out = "qualification\\release-e2e-$release"', self.rq)

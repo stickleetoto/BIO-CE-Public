@@ -15,9 +15,10 @@ on:
         # (the installer runs below install on this runner, never on a developer's own Windows account).
         # Owner 2026-12-08 (after the v1.1.0 release): also upgrade from v1.1.0 and roll back to it. Several releases
         # are separated by commas; each gets its own upgrade/rollback run.
+        # Owner 2026-12-17 (v1.1.1 release) for v1.2: also from v1.1.1.
         description: "Published releases to upgrade from and roll back to (comma-separated)"
         required: true
-        default: "v1.1.0,v1.0.0"
+        default: "v1.1.1,v1.1.0,v1.0.0"
 
 permissions:
   contents: read
@@ -152,6 +153,7 @@ jobs:
             'v0.4.4-rc4' = '72a986fb9daa4bb0e087c3c1b0a3bf3990c93ddd9917871e373a2897aadb7ca7'
             'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'
             'v1.1.0' = 'e6827658d873fd6645d40a623faab5d108c575b8bc556628a1f481974eaca378'
+            'v1.1.1' = '63dbe35efa868267603404b295587809746c40acc38768ebc6d8da787bbaaef4'
           }
           $releases = @($env:PREVIOUS_RELEASE -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
           if (-not $releases) { throw "no previous release given" }
