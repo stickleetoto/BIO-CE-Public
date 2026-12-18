@@ -79,11 +79,20 @@ def identity_patterns(repo: Path) -> dict[str, bytes]:
     # Shared account names (hosted CI runners) are not a personal identity: third-party wheels built on
     # hosted runners already contain C:\Users\runneradmin.
     shared = {"runneradmin", "user", "admin"}
+    # Owner 2026-12-18: the user name counts only as a whole word (no ASCII letter or digit just before or after), and
+    # the profile path only when the name in it ends there, so a longer word that starts with the user name (a public
+    # handle in a copyright line) is not the build machine's identity. Case is matched as before.
+    word_start, word_end = rb"(?<![A-Za-z0-9])", rb"(?![A-Za-z0-9])"
     patterns = {}
     for name, value in values.items():
         if value and len(value) >= 4 and value.lower() not in shared and \
                 PureWindowsPath(value).name.lower() not in shared:
-            patterns[name] = re.escape(value.encode("utf-8"))
+            pattern = re.escape(value.encode("utf-8"))
+            if name == "user name":
+                pattern = word_start + pattern + word_end
+            elif name == "profile path":
+                pattern = pattern + word_end
+            patterns[name] = pattern
     return patterns
 
 
