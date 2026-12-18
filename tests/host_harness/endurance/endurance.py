@@ -225,10 +225,17 @@ class McpDriver:
         self.counter = 0
 
     def note(self, **record) -> None:
-        append_line(self.ledger, {"at": now(), "cycle": self.cycle, "writer": self.host, **record})
+        # Owner 2026-12-18: each line carries how long the tool call before it took ("ms"), for the latency summary.
+        timed = {"ms": self.last_ms} if getattr(self, "last_ms", None) is not None else {}
+        self.last_ms = None
+        append_line(self.ledger, {"at": now(), "cycle": self.cycle, "writer": self.host, **record, **timed})
 
     async def call(self, client, tool: str, **arguments) -> tuple[bool, object]:
-        result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=90)
+        started = time.perf_counter()
+        try:
+            result = await asyncio.wait_for(client.call_tool(tool, arguments), timeout=90)
+        finally:
+            self.last_ms = round((time.perf_counter() - started) * 1000, 1)
         texts = [getattr(item, "text", "") for item in (result.content or [])]
         text = texts[0] if texts else ""
         try:
@@ -342,6 +349,22 @@ class McpDriver:
                 await asyncio.sleep(0.5)
 
 
+# Owner 2026-12-18: the write calls whose time the summary reports (each ledger line carries its call's "ms").
+WRITE_OPS = frozenset({"create", "update", "retract", "move", "space_create", "revert", "app_retract", "restore",
+                       "flag", "clear_flag"})
+
+
+def latency_summary(values: list[float]) -> dict:
+    """Median, p95, maximum and how many took over one second (ms), for the summary."""
+    if not values:
+        return {"n": 0}
+    ordered = sorted(values)
+    return {"n": len(ordered), "median": ordered[len(ordered) // 2] if len(ordered) % 2 else
+            round((ordered[len(ordered) // 2 - 1] + ordered[len(ordered) // 2]) / 2, 1),
+            "p95": ordered[max(0, round(0.95 * len(ordered)) - 1)], "max": ordered[-1],
+            "over_1s": sum(1 for value in ordered if value > 1000)}
+
+
 def do_mcp(args) -> None:
     install_sandbox()
     asyncio.run(McpDriver(Path(args.work), Path(args.code), args.host, args.seed, args.cycle).run())
@@ -360,8 +383,20 @@ def do_app(args) -> None:
     ledger = work / "ledger" / "app.jsonl"
     database = work / "data" / "memories.sqlite3"
 
+    last = {"ms": None}
+
     def note(**record) -> None:
-        append_line(ledger, {"at": now(), "cycle": args.cycle, "writer": "app", **record})
+        timed = {"ms": last["ms"]} if last["ms"] is not None else {}
+        last["ms"] = None
+        append_line(ledger, {"at": now(), "cycle": args.cycle, "writer": "app", **record, **timed})
+
+    def timed(call, *call_args, **call_kwargs):
+        """Owner 2026-12-18: how long one service call took, for the latency summary."""
+        started = time.perf_counter()
+        try:
+            return call(*call_args, **call_kwargs)
+        finally:
+            last["ms"] = round((time.perf_counter() - started) * 1000, 1)
 
     service = DesktopMemoryService(database)
     control = ControlStore(control_database_for(database))
@@ -371,7 +406,7 @@ def do_app(args) -> None:
             pick = rng.random()
             try:
                 if pick < 0.35:
-                    found = service.search(f"{rng.choice(WORDS)} {rng.choice(THINGS)}", limit=20)
+                    found = timed(service.search, f"{rng.choice(WORDS)} {rng.choice(THINGS)}", limit=20)
                     note(op="search", ack=True, hits=len(found))
                 elif pick < 0.5:
                     total = service.count()
@@ -388,8 +423,9 @@ def do_app(args) -> None:
                                  and r.kind.value != "retraction"]
                         if older:
                             target = rng.choice(older)
-                            revision = service.revert_to(current.memory_id, expected_revision_id=current.revision_id,
-                                                         target_revision_id=target.revision_id)
+                            revision = timed(service.revert_to, current.memory_id,
+                                             expected_revision_id=current.revision_id,
+                                             target_revision_id=target.revision_id)
                             note(op="revert", ack=True, memory_id=current.memory_id,
                                  revision_id=revision.revision_id)
                         else:
@@ -397,21 +433,21 @@ def do_app(args) -> None:
                             note(op="read", ack=True)
                     elif pick < 0.8:
                         current = rng.choice(rows)
-                        revision = service.retract(current, control=control)
+                        revision = timed(service.retract, current, control=control)
                         retracted.append(current.memory_id)
                         note(op="app_retract", ack=True, memory_id=current.memory_id,
                              revision_id=revision.revision_id)
                     elif pick < 0.9 and retracted:
                         memory_id = retracted.pop(rng.randrange(len(retracted)))
-                        revision = service.restore_retracted(memory_id)
+                        revision = timed(service.restore_retracted, memory_id)
                         note(op="restore", ack=True, memory_id=memory_id, revision_id=revision.revision_id)
                     else:
                         current = rng.choice(rows)
                         if service.flag_of(control, current.memory_id):
-                            service.clear_flag(control, current.memory_id)
+                            timed(service.clear_flag, control, current.memory_id)
                             note(op="clear_flag", ack=True, memory_id=current.memory_id)
                         else:
-                            service.flag_wrong(control, current.memory_id)
+                            timed(service.flag_wrong, control, current.memory_id)
                             note(op="flag", ack=True, memory_id=current.memory_id)
             except MemoryNotFoundError:
                 note(op="not_found", ack=False)
@@ -667,14 +703,20 @@ class Orchestrator:
     def write_summary(self, verdict: str) -> None:
         ops: dict[str, int] = {}
         cut = 0
+        latencies: dict[str, list[float]] = {}
         for ledger in sorted((self.work / "ledger").glob("*.jsonl")):
             records, broken = read_lines(ledger)
             cut += broken
             for record in records:
                 key = f"{record.get('op')}:{'ok' if record.get('ack') else 'no'}"
                 ops[key] = ops.get(key, 0) + 1
+                if isinstance(record.get("ms"), (int, float)) and record.get("op") in WRITE_OPS:
+                    latencies.setdefault(str(record["op"]), []).append(float(record["ms"]))
+        latencies["all writes"] = [value for values in list(latencies.values()) for value in values]
         summary = {"verdict": verdict, "seed": self.seed, "minutes": self.minutes, **self.stats, "ops": ops,
-                   "ledger_cut_lines": cut, "finished": now()}
+                   "ledger_cut_lines": cut, "write_latency_ms": {op: latency_summary(values)
+                                                                 for op, values in sorted(latencies.items())},
+                   "finished": now()}
         (self.work / "SUMMARY.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
         self.say(f"SUMMARY {json.dumps(summary, ensure_ascii=False)}")
 
