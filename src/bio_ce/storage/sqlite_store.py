@@ -1056,6 +1056,35 @@ class SQLiteMemoryStore:
             )
         return hits
 
+    def search_scopes(
+        self,
+        scopes: Sequence[MemoryScope],
+        query: str,
+        *,
+        limit: int = 10,
+        valid_at: str | datetime | None = None,
+        exclude: Collection[str] = (),
+    ) -> tuple[tuple[MemoryScope, SearchHit], ...]:
+        """``search`` over several scopes, ranked together in one query (v1.2; see ``FTS5Retriever.search_scopes``).
+        Each hit comes with its scope."""
+        for scope in scopes:
+            _validate_scope(scope)
+        if not isinstance(query, str) or len(query) > 8192:
+            raise ValidationError("query must be text of at most 8192 characters")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValidationError("limit must be an integer from 1 to 50")
+        timestamp = normalize_timestamp(valid_at, "valid_at") or utc_now()
+        with self._read_transaction():
+            found = FTS5Retriever(self._connection).search_scopes(
+                tuple(scopes), query, limit=limit, valid_at=timestamp, exclude=frozenset(map(str, exclude))
+            )
+        by_scope: dict[MemoryScope, list[tuple[str, str]]] = {}
+        for scope, hit in found:
+            by_scope.setdefault(scope, []).append((hit.memory_id, hit.revision_id))
+        for scope, pairs in by_scope.items():
+            self._verify_active_snapshot(scope, tuple(pairs))
+        return found
+
     def count_matches(
         self,
         scope: MemoryScope,

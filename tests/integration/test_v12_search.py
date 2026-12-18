@@ -6,7 +6,8 @@
 1. A memory the person marked wrong is left out before the limit: however many flagged memories rank first, the
    search still returns ``limit`` unflagged ones. The prompt hook and the session-start choice search the same way.
 2. Without space, General and every other space the connection may read (never Personal) are ranked together by the
-   same score; ties go to the later last change, then the memory id, so space names never decide the order.
+   same score; ties go to the later last change, then the memory id, so space names never decide the order. They are
+   found with one query (``SQLiteMemoryStore.search_scopes``), with the pool and recency rules of one space.
 3. A named space is searched alone. When it has nothing, the answer has no memory of another space, only
    ``matches_in_other_spaces``: how many match in the spaces a search without space covers (never Personal, never a
    space the connection may not read).
@@ -162,6 +163,46 @@ class RankedTogetherTests(_Data):
         ties = [hit for hit in self.search(query="oolong tea", limit=10)["results"] if hit["title"] == "Tea note"]
         self.assertEqual([hit["memory_id"] for hit in ties], sorted(hit["memory_id"] for hit in ties),
                          "equal scores on the same day: by memory id")
+
+    def test_one_query_gives_what_merging_each_space_gives(self) -> None:
+        """The one-query search (owner 2026-12-18) against the per-space search merged by the same order."""
+        spaces = [self.control.create_space(name) for name in ("North", "South", "West")]
+        scopes = [GENERAL] + [item.curated for item in spaces]
+        words = ("oolong", "tea", "kettle", "leaf", "cup")
+        for number in range(40):
+            scope = scopes[number % len(scopes)]
+            picked = " ".join(words[(number + step) % len(words)] for step in range(1 + number % 4))
+            self.add(scope, f"Note {number} {picked}", f"{picked} {'tea ' * (number % 5)}".strip())
+        store = SQLiteMemoryStore(self.database, read_only=True)
+        self.addCleanup(store.close)
+        for query in ("oolong tea", "kettle", "cup leaf tea"):
+            for limit in (1, 5, 10):
+                with self.subTest(query=query, limit=limit):
+                    together = store.search_scopes(scopes, query, limit=limit)
+                    merged = sorted(((scope, hit) for scope in scopes for hit in store.search(scope, query, limit=limit)),
+                                    key=lambda pair: (-pair[1].score, pair[1].memory_id))[:limit]
+                    self.assertEqual([(scope, hit.memory_id) for scope, hit in together],
+                                     [(scope, hit.memory_id) for scope, hit in merged])
+                    self.assertEqual([hit.rank for _scope, hit in together], list(range(1, len(together) + 1)))
+
+    def test_one_query_leaves_flagged_out_and_keeps_the_limit(self) -> None:
+        other = self.control.create_space("Other")
+        flagged = self.flag_many_in(other.curated, 12)
+        kept = {self.add(GENERAL, f"Drink note {n}", "Once the user mentioned oolong tea.").memory_id for n in range(3)}
+        store = SQLiteMemoryStore(self.database, read_only=True)
+        self.addCleanup(store.close)
+        found = store.search_scopes([GENERAL, other.curated], "oolong tea", limit=3, exclude=flagged)
+        self.assertEqual({hit.memory_id for _scope, hit in found}, kept)
+        self.assertEqual({scope for scope, _hit in found}, {GENERAL})
+
+    def flag_many_in(self, scope: MemoryScope, count: int) -> set[str]:
+        ids = set()
+        for index in range(count):
+            revision = self.add(scope, f"oolong tea oolong tea flagged {index}", "The user drinks oolong tea.")
+            self.control.flag_wrong(revision.memory_id, revision.revision_id, project=scope.project,
+                                    namespace=scope.namespace)
+            ids.add(revision.memory_id)
+        return ids
 
 
 class NamedSpaceTests(_Data):

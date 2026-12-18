@@ -794,13 +794,13 @@ def create_mcp_server(
             # space this connection may read (never Personal) are ranked together, by the same score as always
             # (bm25 with its weights and the recency boost; no per-space normalisation, no bonus for a kind of
             # space). Ties: the later last change, then the memory id, so the order never depends on space names.
-            pooled = []
-            for item in guarded_read("bio_memory_search", lambda: _searched_without_space(resolution.space)):
-                found = guarded_read("bio_memory_search", lambda o=item: store.search(
-                    o.curated, query, limit=limit, exclude=flagged))
-                pooled.extend((hit, item) for hit in found)
-            pooled.sort(key=lambda pair: _ranked_together(pair[0]))
-            results = [{**_search_hit_dict(hit), **_hit_space(item)} for hit, item in pooled[:limit]]
+            # One FTS query over all of them (owner 2026-12-18), with the same pool and recency rules as one space.
+            covered = guarded_read("bio_memory_search", lambda: _searched_without_space(resolution.space))
+            by_scope = {(item.curated.project, item.curated.namespace): item for item in covered}
+            found = guarded_read("bio_memory_search", lambda: store.search_scopes(
+                [item.curated for item in covered], query, limit=limit, exclude=flagged))
+            results = [{**_search_hit_dict(hit), **_hit_space(by_scope[(where.project, where.namespace)])}
+                       for where, hit in found]
         else:
             hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit,
                                                                           exclude=flagged))
@@ -1690,16 +1690,6 @@ def _client_noter(access: "_Access", activity: Callable[[], AbstractContextManag
 
 def _curated(resolution: Resolution, bound: MemoryScope) -> MemoryScope:
     return bound if resolution.space.space_id == "bound" else resolution.space.curated
-
-
-def _ranked_together(hit: SearchHit) -> tuple[float, int, str]:
-    """v1.2 (owner 2026-12-18): the order of hits from several spaces ranked together: the higher score first; on a
-    tie, the later last change (its day), then the memory id."""
-    try:
-        day = date.fromisoformat(str(hit.recorded_at)[:10]).toordinal()
-    except ValueError:
-        day = 0
-    return -hit.score, -day, hit.memory_id
 
 
 def _hit_space(space: Space) -> dict[str, Any]:

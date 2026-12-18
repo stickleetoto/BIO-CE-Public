@@ -15,7 +15,8 @@ Ranking (night 2026-11-19, query time only; the index and what is stored are unc
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from dataclasses import replace
 from datetime import datetime
 import heapq
 import math
@@ -142,6 +143,52 @@ class FTS5Retriever:
         ).fetchall()
         return _hits(rows, [float(row["raw_score"]) for row in rows], limit=limit, valid_at=valid_at)
 
+    def search_scopes(
+        self,
+        scopes: Sequence[MemoryScope],
+        query: str,
+        *,
+        limit: int,
+        valid_at: str,
+        exclude: Collection[str] = (),
+    ) -> tuple[tuple[MemoryScope, SearchHit], ...]:
+        """``search`` over several scopes at once (v1.2, owner 2026-12-18): one FTS query, ranked together by the same
+        rules as one scope (the bm25 pool of ``limit * 4`` rows, at least 20 and at most 200, then the recency boost).
+        Ties: the later last change (its day), then the memory id. Each hit comes with the scope it is in."""
+        terms = search_terms(query)
+        if not terms or not scopes:
+            return ()
+        expression = " OR ".join(terms)
+        pool = min(200, max(limit * 4, 20)) if RECENCY_WEIGHT > 0 else limit
+        pairs = list(dict.fromkeys((scope.project, scope.namespace) for scope in scopes))
+        where = " OR ".join("(m.project = ? AND m.namespace = ?)" for _ in pairs)
+        left_out = "AND m.memory_id NOT IN (SELECT value FROM json_each(?))" if exclude else ""
+        extra = (json.dumps(sorted(exclude)),) if exclude else ()
+        rows = self._connection.execute(
+            f"""SELECT m.memory_id, r.revision_id, r.title, r.content,
+                      r.source_type, r.source_ref, r.source_metadata_json,
+                      r.recorded_at, r.valid_from, r.valid_until, m.project, m.namespace,
+                      bm25(memory_fts, 0.0, 0.0, 0.0, 0.0, {float(TITLE_WEIGHT)!r}, {float(CONTENT_WEIGHT)!r})
+                          AS raw_score
+               FROM memory_fts
+               JOIN memories AS m ON m.memory_id = memory_fts.memory_id
+               JOIN revisions AS r ON r.revision_id = m.current_revision_id
+               WHERE memory_fts MATCH ?
+                 AND memory_fts.revision_id = m.current_revision_id
+                 AND ({where})
+                 AND r.kind IN ('assertion', 'revision')
+                 AND (r.valid_from IS NULL OR r.valid_from <= ?)
+                 AND (r.valid_until IS NULL OR r.valid_until > ?)
+                 {left_out}
+               ORDER BY raw_score ASC, m.memory_id COLLATE BINARY ASC
+               LIMIT ?""",
+            (expression, *(value for pair in pairs for value in pair), valid_at, valid_at, *extra, pool),
+        ).fetchall()
+        scope_of = {str(row["memory_id"]): MemoryScope(str(row["project"]), str(row["namespace"])) for row in rows}
+        hits = _hits(rows, [float(row["raw_score"]) for row in rows], limit=len(rows), valid_at=valid_at)
+        ranked = sorted(hits, key=_together)[:limit]
+        return tuple((scope_of[hit.memory_id], replace(hit, rank=rank)) for rank, hit in enumerate(ranked, start=1))
+
     def count(self, scope: MemoryScope, query: str, *, valid_at: str, exclude: Collection[str] = ()) -> int:
         """How many current memories of ``scope`` match ``query`` (v1.2, owner 2026-12-18): the rows ``search`` ranks,
         counted without a limit; ``exclude`` as in ``search``."""
@@ -242,6 +289,16 @@ class FTS5Retriever:
             results.append(_hits([rows_by_id[memory_id] for _raw, memory_id in ranked],
                                  [raw for raw, _memory_id in ranked], limit=limit, valid_at=valid_at))
         return results
+
+
+def _together(hit: SearchHit) -> tuple[float, int, str]:
+    """The order of hits from several scopes: the higher score; on a tie, the later last change (its day), then the
+    memory id (v1.2, owner 2026-12-18)."""
+    try:
+        day = datetime.fromisoformat(str(hit.recorded_at)[:10]).toordinal()
+    except ValueError:
+        day = 0
+    return -hit.score, -day, hit.memory_id
 
 
 def _hits(rows, raw_scores: list[float], *, limit: int, valid_at: str) -> tuple[SearchHit, ...]:
