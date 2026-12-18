@@ -1,0 +1,131 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""v1.2 search (owner 2026-12-18; replaces the v0.5 V2b search order). Synthetic data only.
+
+1. A memory the person marked wrong is left out before the limit: however many flagged memories rank first, the
+   search still returns ``limit`` unflagged ones. The prompt hook and the session-start choice search the same way.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from mcp import Client
+
+from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_database_for
+from bio_ce.host_hooks import USER_PROMPT, HookRequest, build_context
+from bio_ce.core.models import MemoryScope, SourceProvenance
+from bio_ce.mcp_server import create_mcp_server
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+GENERAL = MemoryScope("bio-ce-personal", "default")
+USER = SourceProvenance("user-entered", "test")
+
+
+def payload(result) -> dict:
+    if getattr(result, "structured_content", None):
+        return dict(result.structured_content)
+    return json.loads(result.content[0].text)
+
+
+class _Data(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="bio-ce-v12-search-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.database = self.root / "data" / "memories.sqlite3"
+        self.control = ControlStore(control_database_for(self.database))
+        self.addCleanup(self.control.close)
+        self.store = SQLiteMemoryStore(self.database)
+        self.addCleanup(self.store.close)
+        self.grant, self.token = self.control.create_grant("codex")
+        self.control.set_mode(self.grant.connection_id, MODE_AUTO_MEMORY)
+
+    def add(self, scope: MemoryScope, title: str, content: str):
+        return self.store.add(scope, title=title, content=content, source=USER)
+
+    def search(self, **arguments) -> dict:
+        server, close = create_mcp_server(self.database, connection_id=self.grant.connection_id, token=self.token)
+        self.addCleanup(close)
+
+        async def run():
+            async with Client(server, raise_exceptions=True) as client:
+                return payload(await client.call_tool("bio_memory_search", arguments))
+        return asyncio.run(run())
+
+
+class FlaggedBeforeTheLimitTests(_Data):
+    def test_more_flagged_memories_than_the_limit_ranking_first_still_leave_limit_unflagged_ones(self) -> None:
+        flagged = []
+        for index in range(45):  # the words in the title: these rank above every unflagged one
+            revision = self.add(GENERAL, f"oolong tea oolong tea note {index}", "The user drinks oolong tea.")
+            self.control.flag_wrong(revision.memory_id, revision.revision_id, project=GENERAL.project,
+                                    namespace=GENERAL.namespace)
+            flagged.append(revision.memory_id)
+        kept = [self.add(GENERAL, f"Drink note {index}", "Once the user mentioned oolong tea.").memory_id
+                for index in range(12)]
+        result = self.search(query="oolong tea", limit=10)
+        ids = [hit["memory_id"] for hit in result["results"]]
+        self.assertEqual(len(ids), 10, "flagged memories took places before the limit")
+        self.assertFalse(set(ids) & set(flagged))
+        self.assertTrue(set(ids) <= set(kept))
+
+    def test_the_largest_limit_with_more_flagged_than_fifty(self) -> None:
+        for index in range(60):
+            revision = self.add(GENERAL, f"oolong tea oolong tea note {index}", "The user drinks oolong tea.")
+            self.control.flag_wrong(revision.memory_id, revision.revision_id, project=GENERAL.project,
+                                    namespace=GENERAL.namespace)
+        for index in range(55):
+            self.add(GENERAL, f"Drink note {index}", "Once the user mentioned oolong tea.")
+        self.assertEqual(len(self.search(query="oolong tea", limit=50)["results"]), 50)
+
+    def flag_many(self, count: int) -> list[str]:
+        titles = []
+        for index in range(count):
+            title = f"oolong tea oolong tea flagged {index}"
+            revision = self.add(GENERAL, title, "The user drinks oolong tea.")
+            self.control.flag_wrong(revision.memory_id, revision.revision_id, project=GENERAL.project,
+                                    namespace=GENERAL.namespace)
+            titles.append(title)
+        return titles
+
+    def test_the_prompt_hook_leaves_flagged_memories_out_before_its_limit(self):
+        flagged = self.flag_many(60)  # before: 3 + 60 asked of a search that takes at most 50
+        self.add(GENERAL, "Drink note", "Once the user mentioned oolong tea.")
+        context = build_context(HookRequest(USER_PROMPT, "claude", self.database, self.grant.connection_id,
+                                            self.token), {"cwd": str(self.root), "prompt": "oolong tea"})
+        self.assertIn("Drink note", context)
+        self.assertFalse([title for title in flagged if title in context])
+
+    def test_the_session_start_choice_leaves_flagged_memories_out_before_its_limit(self):
+        from bio_ce.host_hooks import _recent
+
+        kept = self.add(GENERAL, "Drink note", "Once the user mentioned oolong tea.").memory_id  # the oldest
+        self.flag_many(60)
+        for index in range(10):  # newer, without the folder's words: what the newest-first list adds
+            self.add(GENERAL, f"Plain note {index}", "Nothing about drinks.")
+        store = SQLiteMemoryStore(self.database, read_only=True)
+        self.addCleanup(store.close)
+        skip = set(self.flagged_ids())
+        chosen = _recent(store, GENERAL, {"cwd": str(self.root / "oolong" / "tea")}, limit=5, skip=skip, window=0)
+        self.assertEqual(list(chosen)[0], kept, "the folder's words find the unflagged memory first")
+        self.assertEqual(len(chosen), 5)
+        self.assertFalse(set(chosen) & skip)
+
+    def flagged_ids(self) -> list[str]:
+        from bio_ce.flags import flagged_ids
+
+        store = SQLiteMemoryStore(self.database, read_only=True)
+        try:
+            return sorted(flagged_ids(self.control, store))
+        finally:
+            store.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

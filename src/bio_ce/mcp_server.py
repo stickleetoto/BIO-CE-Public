@@ -773,11 +773,10 @@ def create_mcp_server(
         called("bio_memory_search")
         resolution = guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False))
         target = _curated(resolution, scope)
-        # LLM-only stage 1: a memory the person marked wrong is recalled by no connection until it is fixed.
+        # LLM-only stage 1: a memory the person marked wrong is recalled by no connection until it is fixed. v1.2 (owner
+        # 2026-12-18): left out before the limit, so any number of them never takes a place.
         flagged = flagged_ids(access.control, store)
-        hits = guarded_read("bio_memory_search", lambda: store.search(target, query,
-                                                                      limit=min(50, limit + len(flagged))))
-        hits = [hit for hit in hits if hit.memory_id not in flagged][:limit]
+        hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit, exclude=flagged))
         mark = {"personal": True} if resolution.space.is_personal else {}
         here = _hit_space(resolution.space)
         results = [{**_search_hit_dict(hit), **mark, **here} for hit in hits]
@@ -789,9 +788,9 @@ def create_mcp_server(
                 if len(results) >= limit:
                     break
                 more = guarded_read("bio_memory_search", lambda o=other: store.search(
-                    o.curated, query, limit=min(50, limit - len(results) + len(flagged))))
+                    o.curated, query, limit=limit - len(results), exclude=flagged))
                 for hit in more:
-                    if hit.memory_id in flagged or hit.memory_id in seen or len(results) >= limit:
+                    if hit.memory_id in seen or len(results) >= limit:
                         continue
                     seen.add(hit.memory_id)
                     results.append({**_search_hit_dict(hit), **_hit_space(other)})

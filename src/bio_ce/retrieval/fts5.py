@@ -15,6 +15,7 @@ Ranking (night 2026-11-19, query time only; the index and what is stored are unc
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 import heapq
 import math
@@ -106,13 +107,18 @@ class FTS5Retriever:
         *,
         limit: int,
         valid_at: str,
+        exclude: Collection[str] = (),
     ) -> tuple[SearchHit, ...]:
+        """The best ``limit`` current memories of ``scope`` for ``query``. ``exclude`` (v1.2, owner 2026-12-18): memory
+        ids left out before the limit (the ones the person marked wrong), so they never take a place."""
         terms = search_terms(query)
         if not terms:
             return ()
         expression = " OR ".join(terms)
         # A few more rows than asked for, so the recency boost can lift a newer memory that bm25 put just below.
         pool = min(200, max(limit * 4, 20)) if RECENCY_WEIGHT > 0 else limit
+        left_out = "AND m.memory_id NOT IN (SELECT value FROM json_each(?))" if exclude else ""
+        extra = (json.dumps(sorted(exclude)),) if exclude else ()
         rows = self._connection.execute(
             f"""SELECT m.memory_id, r.revision_id, r.title, r.content,
                       r.source_type, r.source_ref, r.source_metadata_json,
@@ -129,9 +135,10 @@ class FTS5Retriever:
                  AND r.kind IN ('assertion', 'revision')
                  AND (r.valid_from IS NULL OR r.valid_from <= ?)
                  AND (r.valid_until IS NULL OR r.valid_until > ?)
+                 {left_out}
                ORDER BY raw_score ASC, m.memory_id COLLATE BINARY ASC
                LIMIT ?""",
-            (expression, scope.project, scope.namespace, valid_at, valid_at, pool),
+            (expression, scope.project, scope.namespace, valid_at, valid_at, *extra, pool),
         ).fetchall()
         return _hits(rows, [float(row["raw_score"]) for row in rows], limit=limit, valid_at=valid_at)
 

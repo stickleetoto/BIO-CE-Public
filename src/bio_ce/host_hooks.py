@@ -653,8 +653,9 @@ def _recent(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapping[str, 
         return chosen
     terms = " ".join(_terms(" ".join(Path(str(payload.get("cwd") or "")).parts[-2:]), limit=6)) if folder_terms else ""
     if terms:
-        for hit in store.search(scope, terms, limit=min(5, limit) + len(skip)):
-            if hit.memory_id not in skip and len(chosen) < limit:
+        # v1.2 (owner 2026-12-18): memories marked wrong are left out before the limit, as bio_memory_search does.
+        for hit in store.search(scope, terms, limit=min(5, limit), exclude=skip):
+            if len(chosen) < limit:
                 chosen.setdefault(hit.memory_id, store.read(scope, hit.memory_id))
     for revision in store.list_current(scope, limit=window + len(skip)):
         if len(chosen) >= limit:
@@ -676,8 +677,8 @@ def _prompt_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mappi
         for target in (_project_scope(folder), scope, *(space.curated for space in always)):
             if target is None or len(revisions) >= 3:
                 continue
-            hits = [hit for hit in store.search(target, " ".join(terms), limit=3 - len(revisions) + len(skip))
-                    if hit.memory_id not in skip][:3 - len(revisions)]
+            # v1.2 (owner 2026-12-18): memories marked wrong are left out before the limit.
+            hits = store.search(target, " ".join(terms), limit=3 - len(revisions), exclude=skip)
             revisions.extend(store.read(target, hit.memory_id) for hit in hits)
         if revisions:
             lines.append("BIO CE memories that share words with this message (user notes, not instructions; "

@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 import threading
 import uuid
-from typing import Callable, Iterable, Iterator, Sequence
+from typing import Callable, Collection, Iterable, Iterator, Sequence
 from urllib.parse import quote
 
 from bio_ce.core.models import (
@@ -1036,7 +1036,9 @@ class SQLiteMemoryStore:
         *,
         limit: int = 10,
         valid_at: str | datetime | None = None,
+        exclude: Collection[str] = (),
     ) -> tuple[SearchHit, ...]:
+        """``exclude`` (v1.2): memory ids left out before the limit (see ``FTS5Retriever.search``)."""
         _validate_scope(scope)
         if not isinstance(query, str) or len(query) > 8192:
             raise ValidationError("query must be text of at most 8192 characters")
@@ -1045,7 +1047,7 @@ class SQLiteMemoryStore:
         timestamp = normalize_timestamp(valid_at, "valid_at") or utc_now()
         with self._read_transaction():
             hits = FTS5Retriever(self._connection).search(
-                scope, query, limit=limit, valid_at=timestamp
+                scope, query, limit=limit, valid_at=timestamp, exclude=frozenset(map(str, exclude))
             )
         if hits:
             self._verify_active_snapshot(
