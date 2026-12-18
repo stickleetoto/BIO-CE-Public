@@ -1056,6 +1056,24 @@ class SQLiteMemoryStore:
             )
         return hits
 
+    def count_matches(
+        self,
+        scope: MemoryScope,
+        query: str,
+        *,
+        valid_at: str | datetime | None = None,
+        exclude: Collection[str] = (),
+    ) -> int:
+        """How many current memories of ``scope`` ``search`` would find for ``query``, without a limit (v1.2)."""
+        _validate_scope(scope)
+        if not isinstance(query, str) or len(query) > 8192:
+            raise ValidationError("query must be text of at most 8192 characters")
+        timestamp = normalize_timestamp(valid_at, "valid_at") or utc_now()
+        with self._read_transaction():
+            return FTS5Retriever(self._connection).count(
+                scope, query, valid_at=timestamp, exclude=frozenset(map(str, exclude))
+            )
+
     def search_many(
         self,
         scope: MemoryScope,

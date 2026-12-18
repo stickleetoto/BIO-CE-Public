@@ -7,6 +7,9 @@
    search still returns ``limit`` unflagged ones. The prompt hook and the session-start choice search the same way.
 2. Without space, General and every other space the connection may read (never Personal) are ranked together by the
    same score; ties go to the later last change, then the memory id, so space names never decide the order.
+3. A named space is searched alone. When it has nothing, the answer has no memory of another space, only
+   ``matches_in_other_spaces``: how many match in the spaces a search without space covers (never Personal, never a
+   space the connection may not read).
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_databas
 from bio_ce.host_hooks import USER_PROMPT, HookRequest, build_context
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.mcp_server import create_mcp_server
+from bio_ce.spaces import PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
@@ -158,6 +162,49 @@ class RankedTogetherTests(_Data):
         ties = [hit for hit in self.search(query="oolong tea", limit=10)["results"] if hit["title"] == "Tea note"]
         self.assertEqual([hit["memory_id"] for hit in ties], sorted(hit["memory_id"] for hit in ties),
                          "equal scores on the same day: by memory id")
+
+
+class NamedSpaceTests(_Data):
+    def setUp(self) -> None:
+        super().setUp()
+        self.alpha = self.control.create_space("Alpha")
+        self.beta = self.control.create_space("Beta")
+        self.control.set_personal_enabled(True)
+        self.control.set_personal_access(self.grant.connection_id, can_read=True, can_write=False)
+
+    def test_a_named_space_mixes_in_nothing_from_another_space(self) -> None:
+        self.add(GENERAL, "General oolong", "Oolong tea in General.")
+        self.add(self.alpha.curated, "Alpha oolong", "Oolong tea in Alpha.")
+        beta = {self.add(self.beta.curated, f"Beta oolong {n}", "Oolong tea in Beta.").memory_id for n in range(2)}
+        self.add(PERSONAL_SPACE.curated, "Personal oolong", "Oolong tea in Personal.")
+        result = self.search(query="oolong tea", space="Beta", limit=10)
+        self.assertEqual({hit["memory_id"] for hit in result["results"]}, beta)
+        self.assertEqual({hit["space"] for hit in result["results"]}, {"Beta"})
+        self.assertNotIn("matches_in_other_spaces", result, "only when the space has nothing")
+
+    def test_a_named_space_with_nothing_gives_only_how_many_match_elsewhere(self) -> None:
+        self.add(GENERAL, "General oolong 1", "Oolong tea in General.")
+        self.add(GENERAL, "General oolong 2", "More oolong tea in General.")
+        self.add(self.alpha.curated, "Alpha note", "Nothing about drinks.")
+        self.add(self.beta.curated, "Beta oolong", "Oolong tea in Beta.")
+        self.add(PERSONAL_SPACE.curated, "Personal oolong", "Oolong tea in Personal.")  # never counted
+        result = self.search(query="oolong tea", space="Alpha", limit=10)
+        self.assertEqual(result["results"], [])
+        self.assertEqual(result["matches_in_other_spaces"], 3)
+        text = json.dumps(result)
+        self.assertFalse([word for word in ("General oolong", "Beta oolong", "Personal oolong") if word in text])
+        self.assertIn("other words", result["next_step"])
+
+    def test_spaces_the_connection_may_not_read_are_not_counted(self) -> None:
+        self.control.set_connection_settings(self.grant.connection_id, all_projects=False)
+        self.add(self.beta.curated, "Beta oolong", "Oolong tea in Beta.")  # Beta can't be read now
+        self.add(PERSONAL_SPACE.curated, "Personal oolong", "Oolong tea in Personal.")
+        result = self.search(query="oolong tea", space="General", limit=10)
+        self.assertEqual(result["results"], [])
+        self.assertEqual(result["matches_in_other_spaces"], 0)
+        self.assertNotIn("search without space", result["next_step"])
+        named_personal = self.search(query="oolong tea", space="Personal", limit=10)
+        self.assertEqual([hit["title"] for hit in named_personal["results"]], ["Personal oolong"])
 
 
 if __name__ == "__main__":

@@ -142,6 +142,31 @@ class FTS5Retriever:
         ).fetchall()
         return _hits(rows, [float(row["raw_score"]) for row in rows], limit=limit, valid_at=valid_at)
 
+    def count(self, scope: MemoryScope, query: str, *, valid_at: str, exclude: Collection[str] = ()) -> int:
+        """How many current memories of ``scope`` match ``query`` (v1.2, owner 2026-12-18): the rows ``search`` ranks,
+        counted without a limit; ``exclude`` as in ``search``."""
+        terms = search_terms(query)
+        if not terms:
+            return 0
+        left_out = "AND m.memory_id NOT IN (SELECT value FROM json_each(?))" if exclude else ""
+        extra = (json.dumps(sorted(exclude)),) if exclude else ()
+        row = self._connection.execute(
+            f"""SELECT COUNT(DISTINCT m.memory_id)
+               FROM memory_fts
+               JOIN memories AS m ON m.memory_id = memory_fts.memory_id
+               JOIN revisions AS r ON r.revision_id = m.current_revision_id
+               WHERE memory_fts MATCH ?
+                 AND memory_fts.revision_id = m.current_revision_id
+                 AND m.project = ?
+                 AND m.namespace = ?
+                 AND r.kind IN ('assertion', 'revision')
+                 AND (r.valid_from IS NULL OR r.valid_from <= ?)
+                 AND (r.valid_until IS NULL OR r.valid_until > ?)
+                 {left_out}""",
+            (" OR ".join(terms), scope.project, scope.namespace, valid_at, valid_at, *extra),
+        ).fetchone()
+        return int(row[0])
+
     def search_many(
         self,
         scope: MemoryScope,

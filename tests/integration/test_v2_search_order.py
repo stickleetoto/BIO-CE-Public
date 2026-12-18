@@ -1,9 +1,9 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
 
-"""v0.5 V2b (owner 2026-11-24; BIO_CE_V05_MODEL.md §6.1): search goes named space → "always" spaces → every other
-space the connection may read (Personal only when named), and every hit names its space. The prompt hook recalls
-from the folder's space, then the "always" spaces. Synthetic data only.
+"""Search and spaces. v1.2 (owner 2026-12-18; replaces v0.5 V2b's order of spaces): a named space is searched alone;
+without space, every space the connection may read (never Personal) is ranked together, and every hit names its
+space. The prompt hook still recalls from the folder's space, then the "always" spaces. Synthetic data only.
 """
 
 from __future__ import annotations
@@ -70,16 +70,12 @@ class SearchOrderTests(unittest.TestCase):
                 return payload(await client.call_tool("bio_memory_search", {"query": "oolong tea", **arguments}))
         return asyncio.run(run())
 
-    def test_named_space_then_always_then_the_rest_and_personal_left_out(self):
+    def test_a_named_space_is_searched_alone(self):
+        """Rule change, v1.2 (owner 2026-12-18): a named space is searched alone. (Before: the named space, then the
+        "always" spaces, then the rest.)"""
         result = self.search(space="Alpha")
-        titles = [hit["title"] for hit in result["results"]]
-        self.assertEqual(titles[0], "Alpha tea")
-        self.assertEqual(set(titles[1:3]), {"General tea", "Prefs tea"}, "the always spaces come next")
-        self.assertEqual(titles[3:], ["Beta tea"])
-        self.assertNotIn("Personal tea", titles)
-        spaces = {hit["title"]: hit["space"] for hit in result["results"]}  # rule change, v1.1 D: its name
-        self.assertEqual(spaces["Beta tea"], "Beta")
-        self.assertEqual(spaces["Alpha tea"], "Alpha")
+        self.assertEqual([hit["title"] for hit in result["results"]], ["Alpha tea"])
+        self.assertEqual(result["results"][0]["space"], "Alpha")  # rule change, v1.1 D: its name
 
     def test_without_a_space_every_readable_space_is_ranked_together(self):
         """Rule change, v1.2 (owner 2026-12-18): no order of spaces; one ranking over every space the connection may
@@ -95,9 +91,11 @@ class SearchOrderTests(unittest.TestCase):
         self.assertEqual(len(self.search(limit=2)["results"]), 2)
 
     def test_personal_only_when_named(self):
-        titles = [hit["title"] for hit in self.search(space="Personal")["results"]]
-        self.assertEqual(titles[0], "Personal tea")
-        self.assertIn("General tea", titles)
+        """Rule change, v1.2: space='Personal' gives Personal's memories only. (Before: Personal first, then the other
+        spaces, General among them.) Without space Personal is never searched (the ranking test above)."""
+        result = self.search(space="Personal")
+        self.assertEqual([hit["title"] for hit in result["results"]], ["Personal tea"])
+        self.assertTrue(result["results"][0]["personal"])
 
     def test_spaces_the_connection_may_not_read_are_left_out(self):
         self.control.set_connection_settings(self.grant.connection_id, all_projects=False)
@@ -105,7 +103,18 @@ class SearchOrderTests(unittest.TestCase):
         self.assertEqual(titles, ["General tea"])
 
     def test_the_limit_holds(self):
-        self.assertEqual(len(self.search(space="Alpha", limit=2)["results"]), 2)
+        """Rule change, v1.2: the named space alone fills the limit, so it gets more memories here. (Before: Alpha's one
+        memory and one from another space made the two.)"""
+        store = SQLiteMemoryStore(self.database)
+        try:
+            for number in (2, 3):
+                store.add(self.alpha.curated, title=f"Alpha tea {number}",
+                          content=f"Alpha tea {number}: the user drinks oolong tea.", source=USER)
+        finally:
+            store.close()
+        result = self.search(space="Alpha", limit=2)["results"]
+        self.assertEqual(len(result), 2)
+        self.assertEqual({hit["space"] for hit in result}, {"Alpha"})
 
     def test_the_prompt_hook_uses_the_folder_space_then_the_always_spaces(self):
         context = build_context(HookRequest(USER_PROMPT, "claude", self.database, self.grant.connection_id,
