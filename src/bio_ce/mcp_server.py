@@ -785,19 +785,25 @@ def create_mcp_server(
         "curation" for a text BIO CE put together, or "unknown"); bio_memory_read and bio_memory_history give the
         details. If BIO CE's start context is not in this conversation yet, call bio_memory_start first."""
         called("bio_memory_search")
-        resolution = guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False))
+        # v1.2 review (owner 2026-12-19): an empty or blank space is no space, as resolve_space has always read it.
+        space = space if space is not None and space.strip() else None
+        named = space is not None or project is not None or namespace is not None
+        # v1.2 review (owner 2026-12-19): without space, the spaces this connection may read, General only when it may
+        # read General. Only when it may read none is the search resolved as before (and refused for General).
+        covered = _readable_or_none() if not named and has_spaces else []
+        resolution = (Resolution(covered[0], RESOLVED_ALL_READABLE) if covered else
+                      guarded_read("bio_memory_search", lambda: resolve(space, project, namespace, write=False)))
         target = _curated(resolution, scope)
         # LLM-only stage 1: a memory the person marked wrong is recalled by no connection until it is fixed. v1.2 (owner
         # 2026-12-18): left out before the limit, so any number of them never takes a place.
         flagged = flagged_ids(access.control, store)
-        named = space is not None or project is not None or namespace is not None
         if not named and resolution.space.space_id != "bound":
             # v1.2 (owner 2026-12-18; replaces v0.5 V2's order of spaces): without space, General and every other
             # space this connection may read (never Personal) are ranked together, by the same score as always
             # (bm25 with its weights and the recency boost; no per-space normalisation, no bonus for a kind of
             # space). Ties: the later last change, then the memory id, so the order never depends on space names.
             # One FTS query over all of them (owner 2026-12-18), with the same pool and recency rules as one space.
-            covered = guarded_read("bio_memory_search", lambda: _searched_without_space(resolution.space))
+            covered = covered or guarded_read("bio_memory_search", lambda: _searched_without_space(resolution.space))
             by_scope = {(item.curated.project, item.curated.namespace): item for item in covered}
             found = guarded_read("bio_memory_search", lambda: store.search_scopes(
                 [item.curated for item in covered], query, limit=limit, exclude=flagged))
@@ -831,8 +837,10 @@ def create_mcp_server(
                     o.curated, query, exclude=flagged)) for item in elsewhere)
                 answer["matches_in_other_spaces"] = found
                 if found:
-                    answer["next_step"] = (f"{NO_RESULTS_NEXT_STEP} {found} memories in other spaces match these "
-                                           "words: search without space to see them ranked together.")
+                    counted = ("1 memory in another space matches" if found == 1 else
+                               f"{found} memories in other spaces match")
+                    answer["next_step"] = (f"{NO_RESULTS_NEXT_STEP} {counted} these words: search without space to "
+                                           "see them ranked together.")
         return answer
 
     @server.tool()
@@ -1221,6 +1229,14 @@ def create_mcp_server(
             return []
         covered = _searched_without_space(general)
         return covered if control_store.space_access(connection_id, general)[0] else covered[1:]
+
+    def _readable_or_none() -> list[Space]:
+        """``_readable_without_space``, or none when the control file can't be read: the search is then resolved as
+        before, which says so."""
+        try:
+            return _readable_without_space()
+        except (ControlStoreError, sqlite3.Error):
+            return []
 
     def _searched_without_space(general: Space) -> list[Space]:
         """v1.2 (owner 2026-12-18): what bio_memory_search covers without space: General and every other space this

@@ -11,13 +11,18 @@
 3. A named space is searched alone. When it has nothing, the answer has no memory of another space, only
    ``matches_in_other_spaces``: how many match in the spaces a search without space covers (never Personal, never a
    space the connection may not read).
+4. Review of the release candidate (owner 2026-12-19): an empty or blank space is no space; a connection that may not
+   read General still searches, without space, every space it may read (refused only when it may read none); one
+   match elsewhere is "1 memory in another space".
 """
 
 from __future__ import annotations
 
 import asyncio
+from contextlib import closing
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 
@@ -27,7 +32,7 @@ from bio_ce.control_store import MODE_AUTO_MEMORY, ControlStore, control_databas
 from bio_ce.host_hooks import USER_PROMPT, HookRequest, build_context
 from bio_ce.core.models import MemoryScope, SourceProvenance
 from bio_ce.mcp_server import create_mcp_server
-from bio_ce.spaces import PERSONAL_SPACE
+from bio_ce.spaces import GENERAL_SPACE_ID, PERSONAL_SPACE
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 GENERAL = MemoryScope("bio-ce-personal", "default")
@@ -56,14 +61,17 @@ class _Data(unittest.TestCase):
     def add(self, scope: MemoryScope, title: str, content: str):
         return self.store.add(scope, title=title, content=content, source=USER)
 
-    def search(self, **arguments) -> dict:
+    def call(self, **arguments):
         server, close = create_mcp_server(self.database, connection_id=self.grant.connection_id, token=self.token)
         self.addCleanup(close)
 
         async def run():
             async with Client(server, raise_exceptions=True) as client:
-                return payload(await client.call_tool("bio_memory_search", arguments))
+                return await client.call_tool("bio_memory_search", arguments)
         return asyncio.run(run())
+
+    def search(self, **arguments) -> dict:
+        return payload(self.call(**arguments))
 
 
 class FlaggedBeforeTheLimitTests(_Data):
@@ -258,6 +266,69 @@ class NamedSpaceTests(_Data):
         self.assertNotIn("search without space", result["next_step"])
         named_personal = self.search(query="oolong tea", space="Personal", limit=10)
         self.assertEqual([hit["title"] for hit in named_personal["results"]], ["Personal oolong"])
+
+
+    def test_one_match_elsewhere_is_said_in_the_singular(self) -> None:
+        self.add(self.beta.curated, "Beta oolong", "Oolong tea in Beta.")
+        one = self.search(query="oolong tea", space="Alpha", limit=10)
+        self.assertEqual(one["matches_in_other_spaces"], 1)
+        self.assertIn("1 memory in another space matches these words", one["next_step"])
+        self.assertNotIn("memories", one["next_step"])
+        self.add(GENERAL, "General oolong", "Oolong tea in General.")
+        two = self.search(query="oolong tea", space="Alpha", limit=10)
+        self.assertIn("2 memories in other spaces match these words", two["next_step"])
+
+
+class ReviewOfTheCandidateTests(_Data):
+    """Review of the release candidate (owner 2026-12-19)."""
+
+    def test_an_empty_or_blank_space_is_the_same_as_no_space(self) -> None:
+        alpha = self.control.create_space("Alpha")
+        self.add(GENERAL, "General oolong", "Oolong tea in General.")
+        self.add(alpha.curated, "Alpha oolong", "Oolong tea in Alpha.")
+        without = self.search(query="oolong tea")
+        self.assertIsNone(without["space"])
+        self.assertEqual(without["space_resolution"], "all_readable")
+        self.assertEqual({hit["space"] for hit in without["results"]}, {"General", "Alpha"})
+        for blank in ("", "  "):
+            self.assertEqual(self.search(query="oolong tea", space=blank), without, repr(blank))
+
+    def _general_closed_and_only(self, *opened) -> None:
+        """General may not be read; of the other spaces, only ``opened`` (project spaces off, one row each)."""
+        self.control.set_connection_settings(self.grant.connection_id, all_projects=False)
+        with closing(sqlite3.connect(self.control.path)) as raw:
+            raw.execute("UPDATE connection_spaces SET can_read = 0, can_write = 0 WHERE connection_id = ? AND "
+                        "space_id = ?", (self.grant.connection_id, GENERAL_SPACE_ID))
+            for space in opened:
+                raw.execute("INSERT INTO connection_spaces VALUES (?, ?, 1, 0)",
+                            (self.grant.connection_id, space.space_id))
+            raw.commit()
+
+    def test_without_general_a_search_without_space_gives_only_the_space_it_may_read(self) -> None:
+        alpha = self.control.create_space("Alpha")
+        beta = self.control.create_space("Beta")
+        self.add(GENERAL, "General oolong", "Oolong tea in General.")
+        alpha_id = self.add(alpha.curated, "Alpha oolong", "Oolong tea in Alpha.").memory_id
+        self.add(beta.curated, "Beta oolong", "Oolong tea in Beta.")
+        self._general_closed_and_only(alpha)
+        result = self.search(query="oolong tea", limit=10)
+        self.assertEqual([hit["memory_id"] for hit in result["results"]], [alpha_id])
+        self.assertEqual([hit["space"] for hit in result["results"]], ["Alpha"])
+        self.assertIsNone(result["space"])
+        self.assertEqual(result["space_resolution"], "all_readable")
+        self.assertNotIn("General oolong", json.dumps(result))
+        named = self.call(query="oolong tea", space="General")
+        self.assertTrue(named.is_error, "naming General is still refused")
+        self.assertIn("no read access", named.content[0].text)
+
+    def test_without_any_readable_space_a_search_without_space_is_refused_as_before(self) -> None:
+        self.control.create_space("Alpha")
+        self.add(GENERAL, "General oolong", "Oolong tea in General.")
+        self._general_closed_and_only()
+        refused = self.call(query="oolong tea")
+        self.assertTrue(refused.is_error)
+        self.assertIn("no read access to the BIO CE space 'General'", refused.content[0].text)
+        self.assertNotIn("General oolong", refused.content[0].text)
 
 
 if __name__ == "__main__":
