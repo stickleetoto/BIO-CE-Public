@@ -18,10 +18,14 @@ connection, or if you archived a space, and you have marked a memory wrong.
    or a memory in an archived space. The question includes the memory's title and text (the MCP tools the whole text,
    the hooks the first 220 characters) and its ID. The tool's own model provider received it as part of the
    conversation. BIO CE also noted that connection as having asked about it.
-2. **A memory's move history named spaces the connection may not read.** `bio_memory_history` listed the names of
-   the spaces a memory had been moved from or to, including spaces hidden from that connection.
+2. **A memory's move history showed moves from or to spaces the connection may not read**, with those spaces' names.
 3. **The start of a conversation recalled General even for a connection not allowed to read it.** The app cannot set
    this up; it could only happen with a control file edited by hand.
+4. **Some answers told a connection about spaces it may not read.** Resolving a mark (`bio_memory_resolve_flag`) on a
+   memory in such a space named that space; a space name that matched nothing suggested such spaces' names; creating a
+   space named or listed similar ones among them; and naming such a space (by its name, id or project value) was
+   refused differently from a space that does not exist, which showed that it exists (and, through the project value,
+   its name).
 
 Searching, listing and reading a memory by its ID already followed each connection's access, and still do.
 
@@ -31,11 +35,21 @@ Searching, listing and reading a memory by its ID already followed each connecti
   spaces that connection may read before it chooses one, so a memory it may not read is never offered, is not noted as
   asked, and does not use up the conversation's one question. If BIO CE cannot tell what a connection may read, it
   asks nothing.
-- A move history names a space only when the connection may read it; otherwise it says "a space this connection can't
-  read".
+- A move history lists a move only when the connection may read both spaces; any other move is left out entirely.
 - The start of a conversation and the message hook recall the connection's own space (General for most) only when
   that connection may read it.
+- A space a connection may not read now answers exactly as a space that does not exist, however it is named, in every
+  tool: the refusal is the same "space_unknown" one, and close names are only spaces the connection may read.
+  Resolving a mark on a memory there answers as for a memory without a mark. A space the connection may read but not
+  write still says it has no write access, and General and Personal, which are built in, still name themselves.
+  Nothing is read or written in a space a connection may not use, and nothing goes to General instead, as before.
 - A memory marked wrong is still left out of every connection's recall until you resolve it, as before.
+
+## Known limitations
+
+- Creating a space with a name that a space this connection may not read already has is refused as
+  `name_unavailable` (names are unique), so the connection can tell the name is in use. See
+  [Known limitations](docs/known-limitations.md).
 
 ## What you need to do
 
