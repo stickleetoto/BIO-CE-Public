@@ -67,12 +67,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("dist/", installer["path"])
         self.assertEqual(rq, {}, "no other artifact")
 
-    def test_a_candidate_upgrades_from_and_rolls_back_to_the_v100_release_installer(self):
+    def test_a_candidate_upgrades_from_and_rolls_back_to_the_v110_and_v100_release_installers(self):
         # Owner 2026-12-06: real install checks run here (a clean runner), from the published v1.0.0 installer,
-        # pinned to the SHA-256 the v1.0.0 release qualification built (run 47490295081).
-        self.assertRegex(self.rq, r'default: "v1\.0\.0"')
+        # pinned to the SHA-256 the v1.0.0 release qualification built (run 47490295081). Owner 2026-12-08, after the
+        # v1.1.0 release: also from v1.1.0 (run 47759444230), each release its own upgrade/rollback run. Owner
+        # 2026-12-17, v1.1.1 release (run 49973529965): also from v1.1.1 in v1.2.
+        self.assertRegex(self.rq, r'default: "v1\.1\.1,v1\.1\.0,v1\.0\.0"')
         self.assertIn("'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'", self.rq)
-        self.assertIn("release_e2e.py qualification\\release-e2e $setup", self.rq)  # install, upgrade, roll back
+        self.assertIn("'v1.1.0' = 'e6827658d873fd6645d40a623faab5d108c575b8bc556628a1f481974eaca378'", self.rq)
+        self.assertIn("'v1.1.1' = '63dbe35efa868267603404b295587809746c40acc38768ebc6d8da787bbaaef4'", self.rq)
+        self.assertIn("foreach ($release in $releases)", self.rq)
+        self.assertIn("release_e2e.py $out $setup", self.rq)  # install, upgrade, roll back
+        self.assertIn('$out = "qualification\\release-e2e-$release"', self.rq)
 
     def test_nothing_is_left_from_the_private_mirror(self):
         self.assertNotIn("stickleetoto/", self.rq)
@@ -80,6 +86,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("mirror", self.ci.lower())
         self.assertIn("--repo $env:REPOSITORY", self.rq)
         self.assertIn("REPOSITORY: ${{ github.repository }}", self.rq)
+
+    def upgrade_step(self) -> str:
+        return next(step for step in re.split(r"\n      - ", self.rq) if step.startswith("name: Installer upgrade"))
+
+    def test_previous_releases_come_only_from_the_source_policy(self):
+        # Owner 2026-12-19 (v1.2.0rc1): the source of previous releases is chosen by
+        # scripts/previous_release_source.py (a public repository: always its own; a private one: its own or the one
+        # approved public repository). The variable reaches the script as data, never spliced into the script.
+        step = self.upgrade_step()
+        self.assertIn("PREVIOUS_RELEASE_REPOSITORY: ${{ vars.PREVIOUS_RELEASE_REPOSITORY }}", step)
+        self.assertIn("REPOSITORY_PRIVATE: ${{ github.event.repository.private }}", step)
+        self.assertEqual(self.rq.count("${{ vars."), 1, "the variable is read in one place only")
+        run = step.split("\n        run: |\n", 1)[1]
+        self.assertNotIn("${{", run, "no expression is spliced into the script")
+        choose = run.index(r"scripts\previous_release_source.py --repo $env:REPOSITORY")
+        download = run.index("gh release download $release --repo $source ")
+        self.assertLess(choose, download)
+        self.assertEqual(run.count("gh release download"), 1, "one download, from the chosen source only")
+        self.assertIn("if ($LASTEXITCODE) { exit $LASTEXITCODE }", run[choose:download])
+
+    def test_the_pinned_sha256_check_still_applies_to_every_previous_release(self):
+        run = self.upgrade_step().split("\n        run: |\n", 1)[1]
+        pinned_check = run.index("if (-not $pinned.ContainsKey($release)) { throw")
+        download = run.index("gh release download")
+        hash_check = run.index("if ($actual -ne $sums[0] -or $actual -ne $pinned[$release]) {")
+        e2e = run.index("release_e2e.py $out $setup")
+        self.assertLess(pinned_check, download)
+        self.assertLess(download, hash_check)
+        self.assertLess(hash_check, e2e)
 
 
 if __name__ == "__main__":
