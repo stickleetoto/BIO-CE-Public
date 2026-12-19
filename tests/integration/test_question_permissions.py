@@ -519,6 +519,32 @@ class RecallPermissionTests(_Data):
                 "session-start": self.hook(database, name, SESSION_START, session + "-s"),
                 "user-prompt": self.hook(database, name, USER_PROMPT, session + "-p", TOPIC["general"])}
 
+    def test_session_start_hides_unreadable_folder_links_and_keeps_readable_ones(self):
+        unlinked, linked = self.copy(), self.copy()
+        with ControlStore(control_database_for(linked)) as control:
+            control.link_folder(self.spaces["beta"].space_id, "C:/work/sample")
+        for name in ("lim_off", "lim_row", "ro_row", "other"):
+            with self.subTest(connection=name):
+                expected = self.hook(unlinked, name, SESSION_START, "unlinked")
+                self.assertIn("This folder isn't linked", expected)
+                self.assertEqual(self.hook(linked, name, SESSION_START, "linked"), expected)
+        self.assertIn("BIO CE space for this folder: 'Beta Vault'", self.hook(linked, "full", SESSION_START, "full"))
+
+    def test_hidden_link_does_not_turn_a_folder_into_an_ambiguous_one(self):
+        database = self.copy()
+        with ControlStore(control_database_for(database)) as control:
+            control.link_folder(self.spaces["alpha"].space_id, "C:/work/sample")
+        expected = {"lim_off": self.hook(self.copy(), "lim_off", SESSION_START, "none"),
+                    "lim_row": self.hook(database, "lim_row", SESSION_START, "one")}
+        self.assertIn("This folder isn't linked", expected["lim_off"])
+        self.assertIn("BIO CE space for this folder: 'Alpha App'", expected["lim_row"])
+        with ControlStore(control_database_for(database)) as control:
+            control.link_folder(self.spaces["beta"].space_id, "C:/work/sample")
+        for name, context in expected.items():
+            with self.subTest(connection=name):
+                self.assertEqual(self.hook(database, name, SESSION_START, "both"), context)
+        self.assertIn("couldn't decide", self.hook(database, "full", SESSION_START, "visible"))
+
     def test_a_connection_that_may_not_read_general_gets_nothing_from_it(self):
         database = self.copy()
         for surface, text in self.recalled(database, "lim_nogen", "nogen").items():

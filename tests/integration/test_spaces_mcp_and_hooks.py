@@ -189,7 +189,10 @@ class SpaceTests(_SpaceFixture):
                                    else self.control.folder_links()[1][1])
         self.control.set_connection_settings(self.grant.connection_id, all_projects=False)
         limited = self.hook("session-start", self.project_folder)
-        self.assertIn("uses BIO CE's General space", limited)
+        unlinked = self.hook("session-start", self.project_folder.parent)
+        self.assertEqual(limited, unlinked)
+        self.assertIn("This folder isn't linked to a BIO CE project space, so BIO CE uses General.", limited)
+        self.assertIn("Units", limited)
         self.assertNotIn("Alpha build", limited)
 
     def test_hooks_never_mix_in_memories_from_a_space_the_host_may_not_read(self):
