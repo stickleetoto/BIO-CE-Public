@@ -2,8 +2,24 @@
 # BIO CE v1.2.0 — Release Notes
 
 v1.2.0 lets any AI tool that starts a stdio MCP server use BIO CE, makes uninstalling safe for those tools, and
-changes how search picks its results across spaces. It includes the 1.1.1 fix. Your data files keep their format;
-1.1.1 and 1.1.0 still open what 1.2.0 writes. These notes cover everything since v1.1.1.
+changes how search picks its results across spaces. It includes the 1.1.1 fix and the 1.1.2 security fix. Your data
+files keep their format; 1.1.2, 1.1.1 and 1.1.0 still open what 1.2.0 writes. These notes cover everything since
+v1.1.1.
+
+## Security (the same fix as 1.1.2)
+
+- **The "marked wrong" question follows each connection's read access.** Before, a memory you marked wrong was offered
+  to every connected AI tool as its one question (in `bio_memory_start`, `bio_memory_pending` and both hooks), with
+  its title, text and ID, even when that connection may not read its space: a Personal memory for a connection
+  without Personal access, a project space for a connection with "all project spaces" off, or an archived space. Now
+  the marked memories are narrowed to the spaces the connection may read before one is chosen; a memory it may not
+  read is never offered, is not noted as asked, and does not use up the conversation's one question. If BIO CE cannot
+  tell what a connection may read, it asks nothing.
+- **A move history names only spaces the connection may read**; any other is "a space this connection can't read".
+- **The start of a conversation and the message hook recall the connection's own space only when it may read it**
+  (before, a connection not allowed to read General still got General's memories there; the app cannot set this up,
+  only a control file edited by hand could).
+- A memory marked wrong is still left out of every connection's recall until you resolve it.
 
 ## Other AI tools
 
@@ -56,14 +72,14 @@ changes how search picks its results across spaces. It includes the 1.1.1 fix. Y
   another BIO CE process holds it; it notes it on a later call instead. Before, the first call could wait twice as long
   before it got an answer.
 
-## Coming from 1.1.1
+## Coming from 1.1.2 or 1.1.1
 
-- Nothing to do: connections made by 1.1.1, 1.1.0 and 1.0.0 keep working without reconnecting.
+- Nothing to do: connections made by 1.1.2, 1.1.1, 1.1.0 and 1.0.0 keep working without reconnecting.
 - An AI tool that searched without a space may now get results from more spaces, in a different order; one that
   searched in a space now gets only that space.
-- Going back to 1.1.1 opens what 1.2.0 wrote. 1.1.1 does not show a card for an "Other AI tool" connection (the
+- Going back to 1.1.2 opens what 1.2.0 wrote. 1.1.2 does not show a card for an "Other AI tool" connection (the
   connection keeps working, "Pause all AI access" stops it, and its author reads "other"), and searches again in the
-  1.1.1 order.
+  1.1.x order. Go back to 1.1.2, not to 1.1.1 or earlier: those do not have the security fix above.
 
 ## Known limitations
 
@@ -90,8 +106,10 @@ Checked for 1.2.0 on the developer's PC (the numbers are in the candidate report
 
 ## Not verified
 
-- The installer: upgrade from the v1.1.1 and v1.1.0 installers, going back, uninstall and reinstall (release
-  qualification has the steps for 1.2.0; not run yet).
+- The installer: upgrade from the v1.1.1, v1.1.0 and v1.0.0 installers (and from 1.1.2 once it is published), going
+  back, uninstall and reinstall (release qualification has the steps; not run yet for this candidate).
+- The security fix on a built installer and in the desktop app's screens (checked from source, on both SQLite
+  versions).
 - "Other AI tool" connections with real AI tools other than Grok Build 1.0.104.
 - A search evaluation on real memories.
 - An endurance run of hours on 1.2.0.

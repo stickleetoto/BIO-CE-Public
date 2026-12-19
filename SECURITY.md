@@ -3,12 +3,14 @@
 
 ## Supported versions
 
-BIO CE is a pre-release project. Only the latest release candidate on the default branch receives security fixes.
+Security fixes go to the latest release. Please update to it.
 
 | Version | Supported |
 |---|---|
-| 0.3.0-rc1 (current) | Yes |
-| 0.2.0-rc1 and earlier previews | No; please update |
+| 1.2.0 (current) | Yes |
+| 1.1.2 | Security fixes only |
+| 1.1.1, 1.1.0, 1.0.0 | No; please update |
+| 0.x previews and release candidates | No; please update |
 
 ## Reporting a vulnerability
 
