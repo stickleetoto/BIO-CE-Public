@@ -1,0 +1,367 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+
+"""The "marked wrong" question and a memory's move history follow each connection's read rights (v1.2, owner
+2026-12-19).
+
+A connection is asked only about a memory it may read the ordinary way (bio_memory_read): the candidates are narrowed
+to the spaces it may read before one is chosen, so a memory it may not read leaves nothing behind: no title, text, id,
+count or space name in bio_memory_start, bio_memory_pending or the two hooks, no "asked" note on the flag, and no use
+of the conversation's one question. A move history names only the spaces the connection may read. Anything unclear
+gives no question. Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from unittest import mock
+
+from bio_ce import flags
+from bio_ce.control_store import (MODE_AUTO_MEMORY, MODE_PAUSED, MODE_READ_ONLY, PERSONAL_ENABLED_KEY, ControlStore,
+                                  ControlStoreError, control_database_for)
+from bio_ce.core.models import SourceProvenance
+from bio_ce.host_hooks import SESSION_START, USER_PROMPT, HookRequest, build_context
+from bio_ce.mcp_server import create_mcp_server
+from bio_ce.space_moves import move_memories
+from bio_ce.spaces import PERSONAL_SPACE
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+
+USER = SourceProvenance("user-entered", "test")
+# key -> (memory id, title, content); each text has its own made-up words, found nowhere else.
+MEMORIES = {
+    "general": ("mem_" + "0" * 31 + "1", "Units qxgentitle", "The user prefers metric units qxgenbody for recipes."),
+    "alpha": ("mem_" + "0" * 31 + "2", "Alpha build qxalphatitle", "Alpha App builds with the script qxalphabody."),
+    "beta": ("mem_" + "0" * 31 + "3", "Beta ledger qxbetatitle", "The Beta budget note qxbetabody stays in Beta."),
+    "personal": ("mem_" + "0" * 31 + "4", "Clinic visit qxperstitle", "A clinic appointment qxpersbody next month."),
+    "roadmap": ("mem_" + "0" * 31 + "5", "Beta roadmap qxroadtitle", "The Beta roadmap qxroadbody has milestones."),
+    "old": ("mem_" + "0" * 31 + "6", "Old plan qxoldtitle", "The old garden plan qxoldbody from last year."),
+}
+# words a user might type that match each memory, never one of the made-up words
+TOPIC = {"general": "which units for the recipes", "alpha": "how does the script build", "beta": "the budget note",
+         "personal": "when is the clinic appointment", "roadmap": "the roadmap milestones", "old": "the garden plan"}
+QUESTION_WORDS = "marked this BIO CE memory wrong"
+HIDDEN_SPACE = "a space this connection can't read"
+
+
+def leaked(text: str, key: str) -> list[str]:
+    memory_id, title, content = MEMORIES[key]
+    marks = {"title": title.split()[-1], "content": next(word for word in content.split() if word.startswith("qx")),
+             "memory_id": memory_id}
+    return [what for what, value in marks.items() if value in text]
+
+
+class _Data(unittest.TestCase):
+    """One synthetic database, copied for each case; the copies differ in which memories carry an open mark."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.folder = tempfile.TemporaryDirectory(prefix="bio-ce-question-permissions-")
+        cls.root = Path(cls.folder.name)
+        base = cls.root / "base" / "memories.sqlite3"
+        base.parent.mkdir(parents=True)
+        cls.copies = 0
+        with ControlStore(control_database_for(base)) as control:
+            general = control.space("general")
+            alpha, beta, old = (control.create_space(name) for name in ("Alpha App", "Beta Vault", "Old Space"))
+            control.set_personal_enabled(True)
+            cls.spaces = {"general": general, "alpha": alpha, "beta": beta, "personal": PERSONAL_SPACE,
+                          "roadmap": beta, "old": old}
+            with closing(SQLiteMemoryStore(base)) as store:
+                cls.revisions = {key: store.add(cls.spaces[key].curated, title=title, content=content, source=USER,
+                                                memory_id=memory_id, recorded_at="2026-12-01T00:00:00Z").revision_id
+                                 for key, (memory_id, title, content) in MEMORIES.items()}
+            cls.connections: dict[str, tuple[str, str, str]] = {}
+
+            def connect(name: str, host: str = "claude", mode: str = MODE_AUTO_MEMORY, **bound) -> str:
+                grant, token = control.create_grant(host, mode=mode, **bound)
+                cls.connections[name] = (grant.connection_id, token, host)
+                return grant.connection_id
+            control.set_personal_access(connect("full"), can_read=True, can_write=True)
+            connect("lim_row", "codex")  # Beta Vault denied below
+            control.set_connection_settings(connect("lim_off"), all_projects=False)  # General only
+            connect("lim_nogen", "codex")  # General denied below
+            connect("bound", "codex", MODE_READ_ONLY, project=alpha.curated.project, namespace=alpha.curated.namespace)
+            connect("ro_row", "claude", MODE_READ_ONLY)  # read-only, Beta Vault denied below
+            control.set_connection_settings(connect("other", "other"), all_projects=False)  # an "Other AI tool"
+            connect("paused", "claude", MODE_PAUSED)
+            control.set_personal_access(connect("revoked"), can_read=True, can_write=True)
+            control.revoke(cls.connections["revoked"][0])
+            control.archive_space(old.space_id)
+            control_path = control.path
+        with closing(sqlite3.connect(control_path)) as raw:  # as test_spaces_mcp_and_hooks does: per-space rows
+            for name, space in (("lim_row", beta), ("lim_nogen", general), ("ro_row", beta)):
+                raw.execute("INSERT INTO connection_spaces (connection_id, space_id, can_read, can_write) "
+                            "VALUES (?, ?, 0, 0) ON CONFLICT(connection_id, space_id) DO UPDATE SET can_read = 0, "
+                            "can_write = 0", (cls.connections[name][0], space.space_id))
+            raw.commit()
+        cls.base = base
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.folder.cleanup()
+
+    def copy(self, *marked: str, move: bool = False, personal_off: bool = False) -> Path:
+        """A copy of the base with open marks on ``marked`` (oldest first)."""
+        type(self).copies += 1
+        folder = self.root / f"copy-{self.copies}"
+        shutil.copytree(self.base.parent, folder)
+        database = folder / "memories.sqlite3"
+        with ControlStore(control_database_for(database)) as control:
+            for number, key in enumerate(marked):
+                scope = self.spaces[key].curated
+                with mock.patch("bio_ce.control_store._now", return_value=f"2026-12-0{number + 2}T00:00:00Z"):
+                    control.flag_wrong(MEMORIES[key][0], self.revisions[key], project=scope.project,
+                                       namespace=scope.namespace)
+            if move:  # the person moves Beta roadmap from Beta Vault to Alpha App
+                with closing(SQLiteMemoryStore(database)) as store:
+                    move_memories(store, control, connection_id=None, source=self.spaces["beta"],
+                                  target=self.spaces["alpha"], memory_ids=[MEMORIES["roadmap"][0]])
+            path = control.path
+        if personal_off:  # Personal turned off while a connection's Personal row is still there (a hand-made file)
+            with closing(sqlite3.connect(path)) as raw:
+                raw.execute("UPDATE app_settings SET value = '0' WHERE key = ?", (PERSONAL_ENABLED_KEY,))
+                raw.commit()
+        return database
+
+    # surfaces -------------------------------------------------------------------------------------------------
+
+    def server(self, database: Path, name: str):
+        connection_id, token, _host = self.connections[name]
+        server, close = create_mcp_server(database, connection_id=connection_id, token=token)
+        self.addCleanup(close)
+
+        def call(tool: str, **arguments) -> tuple[bool, str]:
+            async def go():
+                try:
+                    result = await server.call_tool(tool, arguments)
+                except Exception as error:  # noqa: BLE001 - a refusal is an answer too
+                    return True, str(error)
+                content = getattr(result, "content", None) or (result[0] if isinstance(result, tuple) else result)
+                return False, " ".join(getattr(item, "text", "") for item in content)
+            return asyncio.run(go())
+        return call
+
+    def hook(self, database: Path, name: str, event: str, session: str, prompt: str = "") -> str:
+        connection_id, token, host = self.connections[name]
+        return build_context(HookRequest(event, host, database, connection_id, token),
+                             {"cwd": "C:/work/sample", "prompt": prompt, "session_id": session})
+
+    def flag_row(self, database: Path, key: str) -> dict | None:
+        with closing(sqlite3.connect(control_database_for(database))) as raw:
+            raw.row_factory = sqlite3.Row
+            row = raw.execute("SELECT * FROM memory_flags WHERE memory_id = ?", (MEMORIES[key][0],)).fetchone()
+        return None if row is None else dict(row)
+
+    def asked_sessions(self, database: Path) -> dict:
+        path = database.parent / "runtime" / "hooks" / "questions.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+    def surfaces(self, database: Path, name: str, key: str, session: str) -> dict[str, tuple[bool, str]]:
+        """Each surface on its own conversation: start, pending, the session-start and the user-prompt hook."""
+        return {"start": self.server(database, name)("bio_memory_start"),
+                "pending": self.server(database, name)("bio_memory_pending", topic=TOPIC[key]),
+                "session-start": (False, self.hook(database, name, SESSION_START, session + "-s")),
+                "user-prompt": (False, self.hook(database, name, USER_PROMPT, session + "-p", TOPIC[key]))}
+
+
+class ForbiddenQuestionTests(_Data):
+    # (connection, where the marked memory is): the connection may not read that memory.
+    FORBIDDEN = [("lim_row", "beta"), ("lim_row", "personal"), ("lim_off", "beta"), ("lim_off", "alpha"),
+                 ("lim_nogen", "general"), ("bound", "beta"), ("bound", "general"),
+                 # conditions beyond the first reproduction
+                 ("lim_nogen", "personal"), ("bound", "personal"), ("ro_row", "beta"), ("other", "alpha"),
+                 ("full", "old"), ("lim_row", "old"), ("paused", "general"), ("paused", "alpha")]
+
+    def test_a_memory_the_connection_may_not_read_gives_no_question_anywhere(self):
+        unmarked = self.copy()
+        for name, key in self.FORBIDDEN:
+            with self.subTest(connection=name, marked=key):
+                database = self.copy(key)
+                before = self.flag_row(database, key)
+                got = self.surfaces(database, name, key, f"{name}-{key}")
+                without = self.surfaces(unmarked, name, key, f"{name}-{key}")
+                for surface, (_error, text) in got.items():
+                    self.assertEqual(leaked(text, key), [], f"{surface}: {text[:400]}")
+                    self.assertNotIn(QUESTION_WORDS, text, surface)
+                    if not leaked(without[surface][1], key):  # the same answer as on the copy without the mark
+                        self.assertEqual(text, without[surface][1], f"{surface}: the mark changes nothing")
+                self.assertEqual(self.flag_row(database, key), before, "the flag is not touched")
+                self.assertEqual(self.asked_sessions(database), {}, "no conversation used its one question")
+
+    def test_personal_turned_off_gives_no_question_even_with_a_personal_row(self):
+        database = self.copy("personal", personal_off=True)
+        for surface, (_error, text) in self.surfaces(database, "full", "personal", "full-off").items():
+            self.assertEqual(leaked(text, "personal"), [], surface)
+        self.assertIsNone(self.flag_row(database, "personal")["asked_by"])
+
+    def test_a_revoked_connection_gets_nothing(self):
+        database = self.copy("personal")
+        for event in (SESSION_START, USER_PROMPT):
+            self.assertEqual(self.hook(database, "revoked", event, "revoked", TOPIC["personal"]), "")
+        connection_id, token, _host = self.connections["revoked"]
+        with self.assertRaises(Exception):
+            create_mcp_server(database, connection_id=connection_id, token=token)
+        self.assertIsNone(self.flag_row(database, "personal")["asked_by"])
+
+    def test_a_forbidden_mark_does_not_use_up_the_conversations_question(self):
+        # Beta Vault's mark is older (it would be chosen first); lim_row may read only Alpha App's.
+        database = self.copy("beta", "alpha")
+        for surface, (_error, text) in self.surfaces(database, "lim_row", "alpha", "mixed").items():
+            if surface == "user-prompt":
+                continue
+            self.assertIn("qxalphatitle", text, surface)
+            self.assertEqual(leaked(text, "beta"), [], surface)
+        # a prompt that matches only the forbidden memory: no question, and the conversation keeps its question
+        self.assertEqual(leaked(self.hook(database, "lim_row", USER_PROMPT, "later", TOPIC["beta"]), "beta"), [])
+        self.assertNotIn(QUESTION_WORDS, self.hook(database, "lim_row", USER_PROMPT, "later", TOPIC["beta"]))
+        self.assertIn("qxalphatitle", self.hook(database, "lim_row", USER_PROMPT, "later", TOPIC["alpha"]))
+        self.assertIsNone(self.flag_row(database, "beta")["asked_by"])
+        self.assertEqual(self.flag_row(database, "alpha")["asked_by"], self.connections["lim_row"][0])
+
+    def test_a_connection_that_reads_both_still_gets_the_oldest_first(self):
+        database = self.copy("beta", "alpha")
+        _error, text = self.server(database, "full")("bio_memory_start")
+        self.assertIn("qxbetatitle", text)
+
+    def test_the_stdio_server_gives_no_forbidden_question(self):
+        import sys
+
+        from mcp import Client, StdioServerParameters, stdio_client
+
+        from bio_ce.mcp_server import TOKEN_ENVIRONMENT_VARIABLE
+        database = self.copy("personal")
+        connection_id, token, _host = self.connections["lim_row"]
+        params = StdioServerParameters(command=sys.executable, args=[
+            "-m", "bio_ce", "mcp-stdio", "--db", str(database), "--connection", connection_id],
+            env={TOKEN_ENVIRONMENT_VARIABLE: token})
+
+        async def go():
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errlog:
+                async with Client(stdio_client(params, errlog=errlog)) as client:
+                    start = await client.call_tool("bio_memory_start", {})
+                    pending = await client.call_tool("bio_memory_pending", {"topic": TOPIC["personal"]})
+            return [" ".join(getattr(item, "text", "") for item in result.content) for result in (start, pending)]
+        for text in asyncio.run(asyncio.wait_for(go(), timeout=60)):
+            self.assertEqual(leaked(text, "personal"), [], text[:400])
+        self.assertIsNone(self.flag_row(database, "personal")["asked_by"])
+
+
+class AllowedQuestionTests(_Data):
+    # (connection, where the marked memory is): the connection may read it, so the question still comes.
+    ALLOWED = [("full", "beta"), ("full", "personal"), ("lim_row", "alpha"), ("lim_off", "general"),
+               ("lim_nogen", "beta"), ("bound", "alpha"), ("ro_row", "general"), ("other", "general")]
+
+    def test_a_memory_the_connection_may_read_still_gives_its_question(self):
+        for name, key in self.ALLOWED:
+            with self.subTest(connection=name, marked=key):
+                database = self.copy(key)
+                for surface, (error, text) in self.surfaces(database, name, key, f"{name}-{key}").items():
+                    self.assertFalse(error, f"{surface}: {text[:300]}")
+                    self.assertIn(MEMORIES[key][1].split()[-1], text, surface)
+                    self.assertIn(MEMORIES[key][0], text, surface)
+                self.assertEqual(self.flag_row(database, key)["asked_by"], self.connections[name][0])
+
+
+class MoveHistoryTests(_Data):
+    def history(self, database: Path, name: str, **space) -> str:
+        error, text = self.server(database, name)("bio_memory_history", memory_id=MEMORIES["roadmap"][0], **space)
+        self.assertFalse(error, text[:300])
+        return text
+
+    def test_the_history_names_only_spaces_the_connection_may_read(self):
+        database = self.copy(move=True)
+        hidden = self.history(database, "lim_row", space="Alpha App")
+        self.assertNotIn("Beta Vault", hidden)
+        self.assertIn(HIDDEN_SPACE, hidden)
+        self.assertIn("Alpha App", hidden)
+        self.assertIn("Beta Vault", self.history(database, "full", space="Alpha App"), "a reader still sees it")
+        bound = self.history(database, "bound")
+        self.assertNotIn("Beta Vault", bound)
+        self.assertIn("Alpha App", bound, "a connection bound to Alpha App's scope may read that scope")
+
+
+class RecallPermissionTests(_Data):
+    """The memories recalled at the start (bio_memory_start, the session-start hook) and on a message (the
+    user-prompt hook) follow the same read rights as the question: a scope the connection may not read is not
+    recalled, nor counted."""
+
+    def recalled(self, database: Path, name: str, session: str) -> dict[str, str]:
+        return {"start": self.server(database, name)("bio_memory_start")[1],
+                "session-start": self.hook(database, name, SESSION_START, session + "-s"),
+                "user-prompt": self.hook(database, name, USER_PROMPT, session + "-p", TOPIC["general"])}
+
+    def test_a_connection_that_may_not_read_general_gets_nothing_from_it(self):
+        database = self.copy()
+        for surface, text in self.recalled(database, "lim_nogen", "nogen").items():
+            self.assertEqual(leaked(text, "general"), [], f"{surface}: {text[:400]}")
+        start = json.loads(self.server(database, "lim_nogen")("bio_memory_start")[1])
+        self.assertEqual(start["always"], [])
+        self.assertEqual(start["always_total"], 0, "General's memories are not counted either")
+
+    def test_connections_that_may_read_general_still_get_it(self):
+        database = self.copy()
+        for name in ("full", "lim_row", "lim_off", "ro_row", "other"):
+            for surface, text in self.recalled(database, name, f"may-{name}").items():
+                with self.subTest(connection=name, surface=surface):
+                    self.assertIn("qxgentitle", text)
+
+    def test_a_bound_connection_still_gets_its_own_scope_and_nothing_else(self):
+        database = self.copy()
+        for event, prompt in ((SESSION_START, ""), (USER_PROMPT, TOPIC["alpha"])):
+            text = self.hook(database, "bound", event, "bound", prompt)
+            self.assertIn("qxalphatitle", text)
+            self.assertEqual(leaked(text, "general"), [])
+        start = self.server(database, "bound")("bio_memory_start")[1]
+        self.assertIn("qxalphatitle", start)
+        self.assertEqual(leaked(start, "general"), [])
+
+    def test_unclear_rights_recall_nothing_of_the_connections_own_scope(self):
+        database = self.copy()
+        with mock.patch.object(ControlStore, "readable_scopes", side_effect=ControlStoreError("gone")):
+            for surface, text in self.recalled(database, "full", "unclear").items():
+                self.assertEqual(leaked(text, "general"), [], surface)
+        with mock.patch.object(ControlStore, "readable_scopes", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(leaked(self.hook(database, "full", SESSION_START, "locked"), "general"), [])
+
+
+class ReadableScopesTests(_Data):
+    def test_unclear_rights_give_no_question(self):
+        found = {MEMORIES["general"][0]: {"memory_id": MEMORIES["general"][0], "project": "bio-ce-personal",
+                                          "namespace": "default"}}
+        broken = mock.Mock()
+        for failure in (ControlStoreError("gone"), sqlite3.OperationalError("locked"), RuntimeError("odd")):
+            with self.subTest(failure=type(failure).__name__):
+                broken.readable_scopes.side_effect = failure
+                self.assertEqual(flags.askable(broken, "conn_x", found), {})
+        self.assertEqual(flags.askable(None, "conn_x", found), {})
+        self.assertEqual(flags.askable(broken, None, found), {})
+
+    def test_readable_scopes_follow_space_access(self):
+        database = self.copy()
+        with ControlStore(control_database_for(database)) as control:
+            for name in self.connections:
+                connection_id = self.connections[name][0]
+                scopes = control.readable_scopes(connection_id)
+                for key in ("general", "alpha", "beta", "personal", "old"):
+                    space = self.spaces[key]
+                    scope = (space.curated.project, space.curated.namespace)
+                    if name == "bound":
+                        expected = key == "alpha" and control.grant(connection_id).can_read
+                    else:
+                        live = next((item for item in control.spaces(include_archived=True)
+                                     if item.space_id == space.space_id), space)
+                        expected = control.space_access(connection_id, live)[0]
+                    with self.subTest(connection=name, space=key):
+                        self.assertEqual(scope in scopes, expected)
+            self.assertEqual(control.readable_scopes("conn_unknown"), frozenset())
+
+
+if __name__ == "__main__":
+    unittest.main()

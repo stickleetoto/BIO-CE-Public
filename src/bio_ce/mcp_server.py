@@ -44,7 +44,7 @@ from pydantic import Field
 
 from bio_ce import dates, display_version, no_data
 from bio_ce.authorship import author_name, shown_author
-from bio_ce.flags import flagged_ids, in_force, item as flag_item, pick
+from bio_ce.flags import askable, flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration, running as running_servers
@@ -129,6 +129,8 @@ TOOL_NAMES = (
     "bio_memory_list",  # v1.1 B (owner 2026-12-05): a space's memories without a search word, newest change first
     "bio_memory_start",  # v1.1 A: today, the "always" memories, the spaces, one question, a guide
 )
+# Security fix (owner 2026-12-19; v1.1.2, v1.2): what a move history says instead of a space the connection may not read.
+HIDDEN_SPACE_NAME = "a space this connection can't read"
 START_LIMIT = 20  # v1.1 A (N3): memories, at most
 START_PER_SPACE = 3  # N4: for each other "always" space, at least (when it has them)
 START_CHARACTERS = 8000  # N3: the "always" list, about
@@ -1072,10 +1074,14 @@ def create_mcp_server(
         try:
             rows = control_store.space_moves_of(memory_id)
             names = {item.project: item.display_name for item in control_store.spaces(include_archived=True)}
+            readable = control_store.readable_scopes(connection_id) if connection_id else frozenset()
         except (ControlStoreError, sqlite3.Error):
             return []
 
         def name(project: str, namespace: str) -> str:
+            # Security fix (owner 2026-12-19; v1.1.2, v1.2): a space this connection may not read is not named.
+            if (project, namespace) not in readable:
+                return HIDDEN_SPACE_NAME
             return PERSONAL_SPACE.display_name if namespace == PERSONAL_SPACE.namespace else names.get(project, project)
         return [{"move_id": row["move_id"], "moved_at": row["moved_at"],
                  "from": name(row["from_project"], row["from_namespace"]),
@@ -1129,7 +1135,9 @@ def create_mcp_server(
             _require_exact_scope(scope, project, namespace)  # the bound scope only, as every tool
             if asked or access.control is None:
                 return {"items": [], "asked_already": bool(asked)}
-            question = one_question(in_force(access.control, store), topic or "")
+            # Security fix (owner 2026-12-19; v1.1.2, v1.2): only a memory this connection may read can be the question.
+            question = one_question(askable(access.control, connection_id, in_force(access.control, store)),
+                                    topic or "")
             if question is None:
                 return {"items": []}
             return {"items": [question], "rule": "Ask at most one BIO CE question per conversation."}
@@ -1172,8 +1180,16 @@ def create_mcp_server(
                       if space.recall_kind == "always" and not space.is_general and not space.is_personal]
             general_name = next((space.display_name for space, _read, _write in rows if space.is_general), "General")
             spaces = [entry.as_dict() for entry in space_list.ordered(space_entries())]
+        # Security fix (owner 2026-12-19; v1.1.2, v1.2): the connection's own scope (General for most) is recalled and counted only when it
+        # may read it, by the same rule as the question; anything unclear recalls nothing of it.
+        own = control_store is None  # a connection-less server serves the one scope it was started for
+        if control_store is not None:
+            try:
+                own = (scope.project, scope.namespace) in control_store.readable_scopes(connection_id)
+            except Exception:  # noqa: BLE001
+                own = False
         groups = always_choice(store, scope, always, {}, limit=START_LIMIT, skip=set(flagged),
-                               per_space=START_PER_SPACE)
+                               per_space=START_PER_SPACE, own=own)
         chosen = [(general_name if space is None else space.display_name, revision)
                   for space, revisions in groups for revision in revisions.values()]
         history = store.revisions_of([revision.memory_id for _, revision in chosen])
@@ -1195,7 +1211,7 @@ def create_mcp_server(
             spare = [index for index, item in enumerate(items) if counts[item["space"]] > START_PER_SPACE]
             drop = max(spare or range(len(items)), key=lambda index: (items[index]["days_ago"], index))
             items.pop(drop)
-        targets = [scope] + [space.curated for space in always]
+        targets = ([scope] if own else []) + [space.curated for space in always]
         total = sum(store.count_current(target) for target in targets)
         where = {(target.project, target.namespace) for target in targets}
         total -= sum(1 for memory_id in flagged if tuple(store.location(memory_id) or ()) in where)
@@ -1206,7 +1222,8 @@ def create_mcp_server(
                               "(space=<name>), or search with bio_memory_search.")
         answer["spaces"] = spaces
         if not asked and control_store is not None:
-            question = one_question(flagged, "")
+            # Security fix (owner 2026-12-19; v1.1.2, v1.2): only a memory this connection may read can be the question.
+            question = one_question(askable(control_store, connection_id, flagged), "")
             if question is not None:
                 answer["question"] = {**question, "rule": "Ask at most one BIO CE question per conversation."}
         answer["guide"] = list(START_GUIDE)
