@@ -535,13 +535,17 @@ def folder_space(control: ControlStore, connection_id: str, cwd: str) -> Resolut
     try:
         spaces = control.spaces()
         links = [(space_id, key) for space_id, key, _label in control.folder_links()]
-        resolution = resolve_folder(spaces, links, cwd or None)
+        # A hidden link must not select a project or make a visible link ambiguous.
+        linked = {space_id for space_id, _ in links}
+        visible = [space for space in spaces if space.is_general or (
+            space.space_id in linked and control.space_access(connection_id, space)[0])]
+        resolution = resolve_folder(visible, links, cwd or None)
     except Exception:  # noqa: BLE001 - a hook never fails the user's session
         return None
     if resolution.space.is_general:
         return resolution
     if not control.space_access(connection_id, resolution.space)[0]:
-        return None  # this connection uses General only
+        return resolve_folder(spaces, (), None)  # access changed after resolving the folder
     return resolution
 
 
