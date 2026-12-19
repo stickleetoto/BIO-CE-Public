@@ -24,6 +24,12 @@
 
 ## v1.2 (1.2.0)
 
+- **A space name already taken shows when a new space is created with it.** Space names are unique, so
+  `bio_space_create` with the name of a space this connection may not read is refused as `name_unavailable` (its
+  name, id and kind are not given). The connection can tell from the refusal that the name is in use. Creating needs
+  Auto memory, and every refusal is in the activity log. Everywhere else such a space answers as one that does not
+  exist. (The same in 1.1.2; to be studied further.)
+
 - **A file rewritten in place by another program while its record shows an interrupted fold** is not noticed when
   its modified time is later (as in 1.1.1).
 - **Some records that go with a refusal or a question wait for a locked control file.** When another BIO CE process

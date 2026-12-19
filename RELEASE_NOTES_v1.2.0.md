@@ -15,7 +15,13 @@ v1.1.1.
   the marked memories are narrowed to the spaces the connection may read before one is chosen; a memory it may not
   read is never offered, is not noted as asked, and does not use up the conversation's one question. If BIO CE cannot
   tell what a connection may read, it asks nothing.
-- **A move history names only spaces the connection may read**; any other is "a space this connection can't read".
+- **A move history lists a move only when the connection may read both spaces**; any other move is left out entirely.
+- **A space a connection may not read answers exactly as a space that does not exist**, however it is named (name, id,
+  project value) and in every tool: the same "space_unknown" refusal, close names only among spaces it may read, and
+  resolving a mark on a memory there answers as for a memory without a mark. Before, these answers showed that such
+  a space exists, and some named it. A space the connection may read but not write still says it has no write access;
+  General and Personal, which are built in, still name themselves. Creating a space with a name such a space already
+  has is refused as `name_unavailable` (see Known limitations).
 - **The start of a conversation and the message hook recall the connection's own space only when it may read it**
   (before, a connection not allowed to read General still got General's memories there; the app cannot set this up,
   only a control file edited by hand could).
@@ -89,6 +95,8 @@ The v1.2 items are under "v1.2" in [Known limitations](docs/known-limitations.md
   BIO CE that rewrites that file in place with a later modified time is not noticed.
 - When the control file is locked by another BIO CE process, some records that go with a refusal or a question (for
   example "a question was asked") still wait up to busy_timeout before the answer goes out.
+- Creating a space with a name that a space this connection may not read already has is refused as
+  `name_unavailable` (names are unique), so the connection can tell the name is in use (also in 1.1.2).
 
 ## Verified
 
