@@ -356,6 +356,15 @@ class SpaceNameTests(_Data):
         with closing(sqlite3.connect(control_database_for(database))) as raw:
             beta_id = raw.execute("SELECT space_id FROM spaces WHERE display_name = 'Beta Vault'").fetchone()[0]
         error, text = self.server(database, "lim_off")("bio_space_create", name="Beta Vault", description="Budget")
+        self.assertFalse(error, text)
+        self.assertNotIn("Error executing tool", text)
+        response = json.loads(text)
+        self.assertEqual(response["status"], "refused")
+        self.assertEqual(response["code"], "name_unavailable")
+        self.assertEqual(response["message"], "This name can't be used for a new space.")
+        self.assertEqual(response["reasons"], [response["message"]])
+        self.assertEqual(response["next_step"], "Choose another name for the new space.")
+        self.assertNotIn("Beta Vault", text)
         self.assertNotIn(beta_id, text)
         self.assertNotIn("space_exists", text)
         self.assertNotIn("already exists", text)
