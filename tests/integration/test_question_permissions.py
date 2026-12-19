@@ -434,6 +434,52 @@ class SpaceExistenceTests(_Data):
                     self.assertTrue(got[0])
                     self.assertNotIn(self.spaces[key].display_name, got[1])
 
+    def test_paused_writes_are_denied_before_looking_up_spaces_or_flags(self):
+        for connection in ("paused", "lim_off"):
+            database = self.copy("beta")
+            call = self.server(database, connection)
+            with ControlStore(control_database_for(database)) as control:
+                if connection == "lim_off":  # also pause a running server
+                    control.set_mode(self.connections[connection][0], MODE_PAUSED)
+                control.add_space_alias(self.spaces["beta"].space_id, "Ledger")
+                before = control.spaces()
+            with closing(sqlite3.connect(database)) as raw:
+                original = list(raw.iterdump())
+            flag = self.flag_row(database, "beta")
+            memory = {"memory_id": MEMORIES["beta"][0], "expected_revision_id": self.revisions["beta"]}
+            update = {key: value for key, value in self.FACT.items() if key != "category"}
+            requests = [("bio_memory_create", self.FACT),
+                        ("bio_memory_resolve_flag", {"memory_id": MEMORIES["beta"][0], "outcome": "kept"}),
+                        ("bio_memory_resolve_flag", {"memory_id": MEMORIES["alpha"][0], "outcome": "kept"})]
+            for named in ("Beta Vault", "Ledger", "Missing", "General"):
+                requests.extend([
+                    ("bio_memory_create", {**self.FACT, "space": named}),
+                    ("bio_memory_update", {**update, **memory, "change_type": "correction", "space": named}),
+                    ("bio_memory_retract", {**memory, "space": named}),
+                    ("bio_memory_move", {"memory_ids": [memory["memory_id"]], "space": named, "to_space": "General"}),
+                    ("bio_memory_move", {"memory_ids": [MEMORIES["general"][0]], "to_space": named}),
+                    ("bio_space_create", {"name": named, "description": "Budget"}),
+                ])
+            for project in (self.spaces["beta"].project, "missing"):
+                requests.append(("bio_memory_create", {**self.FACT, "project": project}))
+            for tool, arguments in requests:
+                with self.subTest(connection=connection, tool=tool, arguments=arguments):
+                    error, text = call(tool, **arguments)
+                    self.assertTrue(error, text)
+                    self.assertEqual(text.removeprefix(f"Error executing tool {tool}: "),
+                                     "BIO CE access is paused for this connection.")
+            with closing(sqlite3.connect(database)) as raw:
+                self.assertEqual(list(raw.iterdump()), original, "even General stays unchanged")
+            with ControlStore(control_database_for(database)) as control:
+                self.assertEqual(control.spaces(), before)
+            self.assertEqual(self.flag_row(database, "beta"), flag)
+            with closing(sqlite3.connect(control_database_for(database))) as raw:
+                rows = raw.execute("SELECT outcome, detail_json FROM audit_log WHERE connection_id = ? AND "
+                                   "action = 'write'", (self.connections[connection][0],)).fetchall()
+            with self.subTest(connection=connection, check="audit"):
+                self.assertEqual([(outcome, json.loads(detail)) for outcome, detail in rows],
+                                 [("denied", {"mode": "paused"})] * len(requests))
+
     def test_readers_writers_and_built_in_spaces_answer_as_before(self):
         database = self.copy()
         error, text = self.server(database, "full")("bio_memory_search", query="budget", space="Beta Vault")

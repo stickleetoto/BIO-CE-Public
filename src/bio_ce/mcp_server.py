@@ -260,7 +260,7 @@ class _Access:
     def control(self) -> ControlStore | None:
         return self._connections.control()
 
-    def require_read(self) -> None:
+    def require_read(self, *, for_write: bool = False) -> None:
         if self.control is None:
             return  # legacy v0.2 entry: read-only by construction
         try:
@@ -272,6 +272,13 @@ class _Access:
         if not grant.active:
             raise ToolError("Access for this connection was revoked in BIO CE.")
         if not grant.can_read:
+            if for_write:
+                try:
+                    self.control.record(host=grant.host, connection_id=self.connection_id, action="write",
+                                        outcome="denied", detail={"mode": grant.mode})
+                except (ControlStoreError, sqlite3.Error):
+                    raise ToolError("BIO CE access for this connection is unavailable.") from None
+                raise ToolError("BIO CE access is paused for this connection.")
             raise ToolError("BIO CE access is paused for this connection. The user can resume it in BIO CE.")
 
     def writer(self, database: Path, scope: MemoryScope, client: dict[str, Any] | None = None) -> AutoMemoryWriter:
@@ -406,13 +413,12 @@ def create_mcp_server(
             if space is not None and not is_personal_request(space):
                 raise ToolError("space and project/namespace point to different BIO CE spaces; pass only one.")
             return _personal_resolution(control_store, write)
-        if _readable(access):
-            # Security fix (owner 2026-12-19; v1.1.2, v1.2): a space this connection may not read answers exactly as a
-            # space that does not exist, however it is named (name, slug, id, project). The built-in General and
-            # Personal keep their own refusals; a space it may read but not write still says so. Unclear rights hide
-            # every user space.
-            visible_ids = {item.space_id for item in _readable_among(spaces)}
-            spaces = tuple(item for item in spaces if item.is_general or item.is_personal or item.space_id in visible_ids)
+        # Security fix (owner 2026-12-19; v1.1.2, v1.2): a space this connection may not read answers exactly as a
+        # space that does not exist, however it is named (name, slug, id, project). The built-in General and
+        # Personal keep their own refusals; a space it may read but not write still says so. Unclear rights hide
+        # every user space.
+        visible_ids = {item.space_id for item in _readable_among(spaces)}
+        spaces = tuple(item for item in spaces if item.is_general or item.is_personal or item.space_id in visible_ids)
         if project is not None or namespace is not None:
             wanted = project if project is not None else scope.project
             match = next((item for item in spaces if item.project == wanted), None)
@@ -633,6 +639,7 @@ def create_mcp_server(
         if space is not None or project is not None or namespace is not None or control_store is None \
                 or (scope.project, scope.namespace) != (GENERAL_PROJECT, CURATED_NAMESPACE):
             return None
+        access.require_read(for_write=True)
         names = readable_spaces()
         try:
             host = control_store.grant(connection_id).host
@@ -655,6 +662,8 @@ def create_mcp_server(
                        client: dict[str, Any] | None = None, memory_id: str | None = None) -> dict[str, Any]:
         resolution = None
         try:
+            # Refuse a paused grant before looking up a name. The writer still rechecks each change.
+            access.require_read(for_write=True)
             resolution = resolve(space, project, namespace, write=True)
             writer = access.writer(database_path, _curated(resolution, scope), client)
             result = action(writer)
@@ -982,6 +991,8 @@ def create_mcp_server(
         and description are checked like memory text (no secrets, no instructions aimed at an AI): every AI tool
         reads the space list.
         """
+        if project is not None or namespace is not None:
+            access.require_read(for_write=True)
         _require_exact_scope(scope, project, namespace)
 
         def create_it(writer: AutoMemoryWriter) -> dict[str, Any]:
@@ -1050,6 +1061,8 @@ def create_mcp_server(
         memory the user marked wrong, and memories out of Personal (only the user moves those). Up to 30 ids per call;
         there is no limit on how many calls.
         """
+        if project is not None or namespace is not None:
+            access.require_read(for_write=True)
         _require_exact_scope(scope, project, namespace)
 
         def move_it(writer: AutoMemoryWriter) -> dict[str, Any]:
@@ -1318,6 +1331,7 @@ def create_mcp_server(
                 control_store.close_flag(memory_id, "retracted", closed_by=str(connection_id),
                                          closed_revision_id=str(result["revision_id"]))
             return result
+        access.require_read(for_write=True)
         _require_exact_scope(scope, project, namespace)
         flag = _flag_in_force(access.control, store, memory_id)
         # Security fix (owner 2026-12-19; v1.1.2, v1.2): a mark on a memory this connection may not read answers as no
