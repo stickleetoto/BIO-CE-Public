@@ -406,6 +406,13 @@ def create_mcp_server(
             if space is not None and not is_personal_request(space):
                 raise ToolError("space and project/namespace point to different BIO CE spaces; pass only one.")
             return _personal_resolution(control_store, write)
+        if _readable(access):
+            # Security fix (owner 2026-12-19; v1.1.2, v1.2): a space this connection may not read answers exactly as a
+            # space that does not exist, however it is named (name, slug, id, project). The built-in General and
+            # Personal keep their own refusals; a space it may read but not write still says so. Unclear rights hide
+            # every user space.
+            visible_ids = {item.space_id for item in _readable_among(spaces)}
+            spaces = tuple(item for item in spaces if item.is_general or item.is_personal or item.space_id in visible_ids)
         if project is not None or namespace is not None:
             wanted = project if project is not None else scope.project
             match = next((item for item in spaces if item.project == wanted), None)
