@@ -62,6 +62,22 @@ def flagged_ids(control, store) -> set[str]:
         return set()
 
 
+def askable(control, connection_id: str | None,
+            found: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """v1.2 (owner 2026-12-19): the flags in ``found`` this connection may be asked about: only those on a memory in
+    a scope it may read the ordinary way (ControlStore.readable_scopes). Narrowed before one is chosen, so a memory it
+    may not read is never chosen, never noted as asked, and never uses the conversation's one question. Never raises:
+    anything unclear (no control file, no connection, a failure) gives none."""
+    if control is None or not connection_id or not found:
+        return {}
+    try:
+        readable = control.readable_scopes(connection_id)
+        return {memory_id: dict(flag) for memory_id, flag in found.items()
+                if (str(flag["project"]), str(flag["namespace"])) in readable}
+    except Exception:  # noqa: BLE001 - no question rather than a question the connection may not see
+        return {}
+
+
 def pick(found: Mapping[str, Mapping[str, Any]], topic: str = "") -> dict[str, Any] | None:
     """The one flag to ask about: the one sharing the most words with ``topic``, else the oldest."""
     if not found:
@@ -83,4 +99,4 @@ def item(flag: Mapping[str, Any]) -> dict[str, Any]:
             "title": revision.title, "content": revision.content, "question": QUESTION}
 
 
-__all__ = ["QUESTION", "REFUSED", "flagged_ids", "in_force", "is_marked", "item", "pick"]
+__all__ = ["QUESTION", "REFUSED", "askable", "flagged_ids", "in_force", "is_marked", "item", "pick"]

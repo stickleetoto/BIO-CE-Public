@@ -1528,6 +1528,21 @@ class ControlStore:
             allowed = (True, True) if self.connection_settings(connection_id)["all_projects"] else (False, False)
         return grant.can_read and allowed[0], grant.can_write and allowed[1]
 
+    def readable_scopes(self, connection_id: str) -> frozenset[tuple[str, str]]:
+        """v1.2 (owner 2026-12-19): the (project, namespace) scopes this connection may read now, as the ordinary
+        reads allow them: a grant bound to one scope reads that scope only; any other reads each space (Personal
+        included) for which ``space_access`` allows reading. An unknown connection reads nothing."""
+        try:
+            grant = self.grant(connection_id)
+        except ControlStoreError:
+            return frozenset()
+        if not grant.can_read:
+            return frozenset()
+        if (grant.project, grant.namespace) != (DEFAULT_PROJECT, DEFAULT_NAMESPACE):
+            return frozenset({(grant.project, grant.namespace)})
+        return frozenset((space.curated.project, space.curated.namespace)
+                         for space in (*self.spaces(), PERSONAL_SPACE) if self.space_access(connection_id, space)[0])
+
     # Personal -----------------------------------------------------------------
 
     # Capture candidates an earlier version left (v0.5 V5: capture is gone; BIO_CE_V05_MODEL.md §5.2, M8). The

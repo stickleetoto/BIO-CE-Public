@@ -48,7 +48,7 @@ from bio_ce.control_store import (
     control_database_for,
 )
 from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind
-from bio_ce.flags import in_force, item as flag_item, pick
+from bio_ce.flags import askable, in_force, item as flag_item, pick
 from bio_ce import dates, no_data, space_list
 from bio_ce.memory_policy import POLICY_TEXT
 from bio_ce.spaces import REASON_AMBIGUOUS, RESOLVED_EXACT, Resolution, resolve_folder
@@ -431,6 +431,10 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
             open_flags = control.open_flags()  # LLM-only stage 1: the person's "wrong" flags
         except Exception:  # noqa: BLE001 - recall goes on without them (an older control file)
             open_flags = ()
+        # v1.2 (owner 2026-12-19): only a memory this connection may read can be the question (every flag still
+        # keeps its memory out of recall).
+        askable_ids = set(askable(control, grant.connection_id,
+                                  {str(flag["memory_id"]): flag for flag in open_flags}))
         space_rows, aliases = [], {}
         if general_grant:
             try:  # v0.5 V2: the space list (name, description, kind, count) and the "always" spaces
@@ -459,7 +463,8 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
                                        skip=set(flagged), space_lines=listed, always=always)
         else:
             context = _prompt_context(store, scope, payload, auto, folder=folder, skip=set(flagged), always=always)
-        return _with_question(context, request, payload, flagged)
+        return _with_question(context, request, payload,
+                              {memory_id: flag for memory_id, flag in flagged.items() if memory_id in askable_ids})
     finally:
         store.close()
 
