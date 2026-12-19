@@ -141,9 +141,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS_RELEASE: ${{ inputs.previous_release }}  # passed as data, never spliced into the script
           REPOSITORY: ${{ github.repository }}
+          # Owner 2026-12-19 (v1.2.0rc1): where previous releases come from is decided by
+          # scripts/previous_release_source.py. A public repository always uses its own releases, whatever this
+          # variable says; a private repository uses its own, or the one approved public repository (fixed by its
+          # repository id) when the variable names it. Any other source is refused. Both are passed as data.
+          PREVIOUS_RELEASE_REPOSITORY: ${{ vars.PREVIOUS_RELEASE_REPOSITORY }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          # Previous releases are this repository's published releases and must match a pinned SHA-256. To allow
-          # another release, verify its hash first and add it here.
+          # Previous releases are published releases and must match a pinned SHA-256, whichever source was chosen.
+          # To allow another release, verify its hash first and add it here.
           $pinned = @{
             'v0.3.0-rc1' = '2d79e7d4c9dff1187ff90149a1bc7418f014f9c0209a6c984ffa5d2d741572ee'
             'v0.4.0-rc1' = 'fd5ca6e21d5fb44d1aee8505a2c7f92e2d332ba39c59015c095e878b3b044e09'
@@ -160,10 +166,14 @@ jobs:
           foreach ($release in $releases) {
             if (-not $pinned.ContainsKey($release)) { throw "no pinned SHA-256 for release: $release" }
           }
+          $source = (& $env:BIO_PYTHON -I scripts\previous_release_source.py --repo $env:REPOSITORY | Select-Object -Last 1)
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not $source) { throw "no source for previous releases" }
+          "$source" | Set-Content -LiteralPath qualification\previous-release-source.txt -Encoding utf8
           $failed = 0
           foreach ($release in $releases) {
             $previous = Join-Path $env:RUNNER_TEMP "previous-release-$release"
-            gh release download $release --repo $env:REPOSITORY --dir $previous --pattern '*.exe' --pattern 'SHA256SUMS.txt'
+            gh release download $release --repo $source --dir $previous --pattern '*.exe' --pattern 'SHA256SUMS.txt'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $sums = (Get-Content (Join-Path $previous 'SHA256SUMS.txt')) -split '\s+'
             $setup = Join-Path $previous $sums[1].TrimStart('*')

@@ -87,6 +87,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("--repo $env:REPOSITORY", self.rq)
         self.assertIn("REPOSITORY: ${{ github.repository }}", self.rq)
 
+    def upgrade_step(self) -> str:
+        return next(step for step in re.split(r"\n      - ", self.rq) if step.startswith("name: Installer upgrade"))
+
+    def test_previous_releases_come_only_from_the_source_policy(self):
+        # Owner 2026-12-19 (v1.2.0rc1): the source of previous releases is chosen by
+        # scripts/previous_release_source.py (a public repository: always its own; a private one: its own or the one
+        # approved public repository). The variable reaches the script as data, never spliced into the script.
+        step = self.upgrade_step()
+        self.assertIn("PREVIOUS_RELEASE_REPOSITORY: ${{ vars.PREVIOUS_RELEASE_REPOSITORY }}", step)
+        self.assertIn("REPOSITORY_PRIVATE: ${{ github.event.repository.private }}", step)
+        self.assertEqual(self.rq.count("${{ vars."), 1, "the variable is read in one place only")
+        run = step.split("\n        run: |\n", 1)[1]
+        self.assertNotIn("${{", run, "no expression is spliced into the script")
+        choose = run.index(r"scripts\previous_release_source.py --repo $env:REPOSITORY")
+        download = run.index("gh release download $release --repo $source ")
+        self.assertLess(choose, download)
+        self.assertEqual(run.count("gh release download"), 1, "one download, from the chosen source only")
+        self.assertIn("if ($LASTEXITCODE) { exit $LASTEXITCODE }", run[choose:download])
+
+    def test_the_pinned_sha256_check_still_applies_to_every_previous_release(self):
+        run = self.upgrade_step().split("\n        run: |\n", 1)[1]
+        pinned_check = run.index("if (-not $pinned.ContainsKey($release)) { throw")
+        download = run.index("gh release download")
+        hash_check = run.index("if ($actual -ne $sums[0] -or $actual -ne $pinned[$release]) {")
+        e2e = run.index("release_e2e.py $out $setup")
+        self.assertLess(pinned_check, download)
+        self.assertLess(download, hash_check)
+        self.assertLess(hash_check, e2e)
+
 
 if __name__ == "__main__":
     unittest.main()
