@@ -64,7 +64,7 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 # "daily_limit" went with the daily cap on new spaces; "brake" is the edit and retract brakes only (no move brake).
 REFUSAL_CODES = frozenset({
     "needs_user_confirmation", "refused_content", "not_lasting", "invalid_request", "stale_revision",
-    "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "personal_out",
+    "rate_limited", "space_required", "marked_wrong", "brake", "space_exists", "name_unavailable", "personal_out",
 })
 
 
