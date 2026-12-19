@@ -1,12 +1,9 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.2.0 — Release Notes (draft)
-
-> Draft. The version number is still 1.1.1 in this branch; the candidate is made when the owner says so. "Checked for
-> 1.2.0" is filled in from the release qualification run of that candidate.
+# BIO CE v1.2.0 — Release Notes
 
 v1.2.0 lets any AI tool that starts a stdio MCP server use BIO CE, makes uninstalling safe for those tools, and
 changes how search picks its results across spaces. It includes the 1.1.1 fix. Your data files keep their format;
-1.1.1 and 1.1.0 still open what 1.2.0 writes.
+1.1.1 and 1.1.0 still open what 1.2.0 writes. These notes cover everything since v1.1.1.
 
 ## Other AI tools
 
@@ -44,6 +41,8 @@ changes how search picks its results across spaces. It includes the 1.1.1 fix. Y
   results than asked for. Now it stays in that space. When nothing matches there, the answer contains nothing from
   other spaces, only how many memories in the other spaces match (`matches_in_other_spaces`), so the AI can search
   again without a space.
+- An empty space name, or one of spaces only, counts as no space. A connection that may not read General still
+  searches, without a space, every space it may read; it is refused only when it may read none.
 - **Memories you marked wrong never take a place.** They were already left out of what AI tools see; now they are left
   out before the number of results is counted, so many marked memories no longer push the others out. This also
   holds for what the conversation-start and message hooks recall; with very many marked memories those hooks could
@@ -66,21 +65,34 @@ changes how search picks its results across spaces. It includes the 1.1.1 fix. Y
   connection keeps working, "Pause all AI access" stops it, and its author reads "other"), and searches again in the
   1.1.1 order.
 
-## Known limits
+## Known limitations
+
+The v1.2 items are under "v1.2" in [Known limitations](docs/known-limitations.md). In short:
 
 - As in 1.1.1 (see its notes): while the record of a data file still shows an interrupted fold, a program other than
   BIO CE that rewrites that file in place with a later modified time is not noticed.
 - When the control file is locked by another BIO CE process, some records that go with a refusal or a question (for
   example "a question was asked") still wait up to busy_timeout before the answer goes out.
 
-## Checked for 1.2.0
+## Verified
 
-(Filled in from the release qualification run of the candidate.)
+Checked for 1.2.0 on the developer's PC (the numbers are in the candidate report):
 
 | What | How | Result |
 |---|---|---|
+| Unit, integration and data-safety tests | sandboxed, the commit gate of the candidate | PASS |
+| Data-safety and search tests on SQLite 3.54.1 and 3.49.1 | sandboxed | PASS, the same search results |
+| Search across spaces | synthetic evaluation: 412 memories in 12 spaces, 168 questions | more right answers in the first five than 1.1.1, no kind of question worse, the order never depends on space names |
+| Time a search without space takes | synthetic data, 1,000 and 10,000 memories, 13 and 50 spaces | at most about 15 ms (median) |
+| Time a save takes | create and update, 1.1.1 against 1.2.0 | the same |
+| Ending the MCP server by force | 1,320 times right after it starts, 400 times while it writes | no data file refused |
+| Data and connections made by 1.0.0, 1.1.0 and 1.1.1, then 1.2.0, then back | those releases' code in sandboxed user folders, without installing | PASS |
 
-Not checked: everything in the table above (no candidate has been built yet); the upgrade from the v1.1.1 and
-v1.1.0 installers in release qualification (added to it for 1.2.0, not run yet); "Other AI tool" connections with
-real AI tools other than Grok Build 1.0.104; a search evaluation on real memories; an endurance run on 1.2.0; a
-clean Windows PC without Python and Git.
+## Not verified
+
+- The installer: upgrade from the v1.1.1 and v1.1.0 installers, going back, uninstall and reinstall (release
+  qualification has the steps for 1.2.0; not run yet).
+- "Other AI tool" connections with real AI tools other than Grok Build 1.0.104.
+- A search evaluation on real memories.
+- An endurance run of hours on 1.2.0.
+- A clean Windows PC without Python and Git.

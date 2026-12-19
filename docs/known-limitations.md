@@ -22,6 +22,18 @@
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
 - GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
 
+## v1.2 (1.2.0)
+
+- **A file rewritten in place by another program while its record shows an interrupted fold** is not noticed when
+  its modified time is later (as in 1.1.1).
+- **Some records that go with a refusal or a question wait for a locked control file.** When another BIO CE process
+  holds the control file, records such as "a question was asked" still wait up to the busy timeout (about 5 seconds)
+  before the answer goes out. Noting which program uses a connection no longer waits.
+- **"Other AI tool" connections**: BIO CE never writes the other tool's settings, so it cannot remove its entry
+  there; uninstalling blocks those tokens and names the tools. Only Grok Build 1.0.104 was tried with a real tool.
+- **A search without space covers every readable space**, so on very large data it does more work than 1.1.1's
+  search, which stopped once General had enough results: with 10,000 memories, about 12 ms against 6 ms (median).
+
 ## v1.1 (1.1.0)
 
 - **Only the same text is checked inside the save (D-164).** When two AI apps save the same new memory at the same
