@@ -1,10 +1,8 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.2.0 — Release Notes
+# BIO CE v1.2.0rc3 — Release candidate notes
 
-v1.2.0 lets any AI tool that starts a stdio MCP server use BIO CE, makes uninstalling safe for those tools, and
-changes how search picks its results across spaces. It includes the 1.1.1 fix and the 1.1.2 security fix. Your data
-files keep their format; 1.1.2, 1.1.1 and 1.1.0 still open what 1.2.0 writes. These notes cover everything since
-v1.1.1.
+This candidate adds support for other stdio MCP clients and changes how search combines results
+across spaces. It includes the 1.1.2 security changes and keeps the existing database schema.
 
 ## Security (the same fix as 1.1.2)
 
@@ -16,12 +14,13 @@ v1.1.1.
   read is never offered, is not noted as asked, and does not use up the conversation's one question. If BIO CE cannot
   tell what a connection may read, it asks nothing.
 - **A move history lists a move only when the connection may read both spaces**; any other move is left out entirely.
-- **A space a connection may not read answers exactly as a space that does not exist**, however it is named (name, id,
-  project value) and in every tool: the same "space_unknown" refusal, close names only among spaces it may read, and
-  resolving a mark on a memory there answers as for a memory without a mark. Before, these answers showed that such
-  a space exists, and some named it. A space the connection may read but not write still says it has no write access;
-  General and Personal, which are built in, still name themselves. Creating a space with a name such a space already
-  has is refused as `name_unavailable` (see Known limitations).
+- Active connections get the same lookup refusal for an unreadable project and an unknown project.
+  Suggestions include only readable spaces. A mark outside the connection's scope is treated as absent.
+  The built-in General and Personal spaces retain their own access messages.
+- Paused connections receive a pause notice before a write looks up a project. These requests cannot
+  change memories or fall back to General.
+- Session start considers only readable project links. With no visible link, it gives the same General
+  guidance as an unlinked folder. Hidden links cannot make a visible folder choice ambiguous.
 - **The start of a conversation and the message hook recall the connection's own space only when it may read it**
   (before, a connection not allowed to read General still got General's memories there; the app cannot set this up,
   only a control file edited by hand could).
@@ -80,12 +79,10 @@ v1.1.1.
 
 ## Coming from 1.1.2 or 1.1.1
 
-- Nothing to do: connections made by 1.1.2, 1.1.1, 1.1.0 and 1.0.0 keep working without reconnecting.
+- The database format is unchanged. Keep a backup before upgrading. Installer rollback still needs verification.
 - An AI tool that searched without a space may now get results from more spaces, in a different order; one that
   searched in a space now gets only that space.
-- Going back to 1.1.2 opens what 1.2.0 wrote. 1.1.2 does not show a card for an "Other AI tool" connection (the
-  connection keeps working, "Pause all AI access" stops it, and its author reads "other"), and searches again in the
-  1.1.x order. Go back to 1.1.2, not to 1.1.1 or earlier: those do not have the security fix above.
+- The 1.1 series uses its earlier search order. Only 1.2 has the dedicated Other AI tool card.
 
 ## Known limitations
 
@@ -95,30 +92,20 @@ The v1.2 items are under "v1.2" in [Known limitations](docs/known-limitations.md
   BIO CE that rewrites that file in place with a later modified time is not noticed.
 - When the control file is locked by another BIO CE process, some records that go with a refusal or a question (for
   example "a question was asked") still wait up to busy_timeout before the answer goes out.
-- Creating a space with a name that a space this connection may not read already has is refused as
-  `name_unavailable` (names are unique), so the connection can tell the name is in use (also in 1.1.2).
+- Creating a space with a name or alias already used by a hidden project returns `name_unavailable`.
+  This reveals that the requested name is taken. See [Known limitations](docs/known-limitations.md).
 
-## Verified
+## Source checks
 
-Checked for 1.2.0 on the developer's PC (the numbers are in the candidate report):
+On a developer PC, sandboxed source tests with synthetic data checked structured refusals for name
+collisions, paused writes, and session guidance for both visible and hidden folder links. The checks
+included the general non-UI suite, time-sensitive tests and data-safety tests on SQLite 3.49.1.
+These are developer checks. Final build qualification and independent review are separate.
 
-| What | How | Result |
-|---|---|---|
-| Unit, integration and data-safety tests | sandboxed, the commit gate of the candidate | PASS |
-| Data-safety and search tests on SQLite 3.54.1 and 3.49.1 | sandboxed | PASS, the same search results |
-| Search across spaces | synthetic evaluation: 412 memories in 12 spaces, 168 questions | more right answers in the first five than 1.1.1, no kind of question worse, the order never depends on space names |
-| Time a search without space takes | synthetic data, 1,000 and 10,000 memories, 13 and 50 spaces | at most about 15 ms (median) |
-| Time a save takes | create and update, 1.1.1 against 1.2.0 | the same |
-| Ending the MCP server by force | 1,320 times right after it starts, 400 times while it writes | no data file refused |
-| Data and connections made by 1.0.0, 1.1.0 and 1.1.1, then 1.2.0, then back | those releases' code in sandboxed user folders, without installing | PASS |
+## Still to verify
 
-## Not verified
-
-- The installer: upgrade from the v1.1.1, v1.1.0 and v1.0.0 installers (and from 1.1.2 once it is published), going
-  back, uninstall and reinstall (release qualification has the steps; not run yet for this candidate).
-- The security fix on a built installer and in the desktop app's screens (checked from source, on both SQLite
-  versions).
-- "Other AI tool" connections with real AI tools other than Grok Build 1.0.104.
-- A search evaluation on real memories.
-- An endurance run of hours on 1.2.0.
-- A clean Windows PC without Python and Git.
+- Independent security review of the final source, including permission changes during a request.
+- Desktop screens, exports, the packaged application, upgrades, rollback, uninstall and reinstall.
+- Release qualification with the published 1.1.2 installer pinned after it becomes available.
+- Real AI clients, extended endurance testing and a clean Windows PC without Python or Git.
+- Performance and search quality for the final candidate. Earlier measurements do not qualify this build.
