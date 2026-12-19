@@ -3,13 +3,8 @@
 
 ## Supported versions
 
-Security fixes go to the latest release. Please update to it.
-
-| Version | Supported |
-|---|---|
-| 1.1.2 (current) | Yes |
-| 1.1.1, 1.1.0, 1.0.0 | No; please update to 1.1.2 |
-| 0.x previews and release candidates | No; please update |
+Security fixes go to the latest release. Use the latest published build. This branch tracks the
+1.1.2 security patch. Source checks alone do not qualify a Windows installer for release.
 
 ## Reporting a vulnerability
 
@@ -31,7 +26,7 @@ In scope, for example:
 - An AI host doing more through BIO CE's MCP tools than its connection allows (writing while Read only or Paused,
   reading another project or namespace, using a revoked connection).
 - An AI host learning anything about a space its connection may not read (a memory's title, text or id, the space's
-  name, or that it exists) through any BIO CE answer, beyond the space-name limitation listed in
+  name, or that it exists) through any BIO CE answer, beyond the name or alias collision described in
   [Known Limitations](docs/known-limitations.md).
 - Secrets, document content, or injected instructions being stored despite the memory policy in a way the
   documentation says is refused.

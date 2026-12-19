@@ -1,9 +1,8 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.1.2 — Security Release Notes (draft)
+# BIO CE v1.1.2 — Security patch candidate
 
-v1.1.2 is a security release for 1.1.1, 1.1.0 and 1.0.0. It fixes how BIO CE applied each AI connection's read
-access in three places. Nothing else changes: no new features, the same search, the same data files. Your data files
-keep their format; 1.1.1, 1.1.0 and 1.0.0 still open what 1.1.2 writes.
+This patch corrects how BIO CE applies connection permissions. It adds no features and changes
+neither the database schema nor the search algorithm.
 
 **Who should update:** everyone. It matters most if you use Personal, if you turned "all project spaces" off for a
 connection, or if you archived a space, and you have marked a memory wrong.
@@ -16,8 +15,8 @@ connection, or if you archived a space, and you have marked a memory wrong.
    that connection was not allowed to read the space the memory is in: for example a Personal memory, for a connection
    that was never given Personal access; a memory in a project space, for a connection with "all project spaces" off;
    or a memory in an archived space. The question includes the memory's title and text (the MCP tools the whole text,
-   the hooks the first 220 characters) and its ID. The tool's own model provider received it as part of the
-   conversation. BIO CE also noted that connection as having asked about it.
+   the hooks the first 220 characters) and its ID. Depending on the host, these details could reach its
+   model provider. BIO CE also noted that connection as having asked about it.
 2. **A memory's move history showed moves from or to spaces the connection may not read**, with those spaces' names.
 3. **The start of a conversation recalled General even for a connection not allowed to read it.** The app cannot set
    this up; it could only happen with a control file edited by hand.
@@ -27,7 +26,7 @@ connection, or if you archived a space, and you have marked a memory wrong.
    refused differently from a space that does not exist, which showed that it exists (and, through the project value,
    its name).
 
-Searching, listing and reading a memory by its ID already followed each connection's access, and still do.
+A paused write or a folder hint could also reveal whether a project existed.
 
 ## What 1.1.2 changes
 
@@ -38,23 +37,21 @@ Searching, listing and reading a memory by its ID already followed each connecti
 - A move history lists a move only when the connection may read both spaces; any other move is left out entirely.
 - The start of a conversation and the message hook recall the connection's own space (General for most) only when
   that connection may read it.
-- A space a connection may not read now answers exactly as a space that does not exist, however it is named, in every
-  tool: the refusal is the same "space_unknown" one, and close names are only spaces the connection may read.
-  Resolving a mark on a memory there answers as for a memory without a mark. A space the connection may read but not
-  write still says it has no write access, and General and Personal, which are built in, still name themselves.
-  Nothing is read or written in a space a connection may not use, and nothing goes to General instead, as before.
+- Active connections get the same lookup refusal for an unreadable project and an unknown project.
+  Suggestions include only readable spaces. A mark outside the connection's scope is treated as absent.
+  The built-in General and Personal spaces retain their own access messages.
+- Paused connections receive a pause notice before a write looks up a project. These requests cannot
+  change memories or fall back to General.
+- Session start considers only readable project links. With no visible link, it gives the same General
+  guidance as an unlinked folder. Hidden links cannot make a visible folder choice ambiguous.
 - A memory marked wrong is still left out of every connection's recall until you resolve it, as before.
 
 ## Known limitations
 
-- Creating a space with a name that a space this connection may not read already has is refused as
-  `name_unavailable` (names are unique), so the connection can tell the name is in use. See
-  [Known limitations](docs/known-limitations.md).
+- Creating a space with a name or alias already used by a hidden project returns `name_unavailable`.
+  This reveals that the requested name is taken. See [Known limitations](docs/known-limitations.md).
 
-## What you need to do
-
-Install 1.1.2 over your current version. Your memories, spaces, connections and marks stay as they are; you do not need
-to reconnect your AI tools.
+## What you can do
 
 What an AI tool already received in an earlier conversation cannot be taken back by BIO CE. If you marked a Personal
 memory wrong (or one in a space a connection may not read) while that tool was connected, you can review that tool's
@@ -62,8 +59,12 @@ conversation history and its provider's data settings.
 
 ## Checked for 1.1.2
 
-(Filled in from the candidate's release qualification run and the developer checks before release.)
+On a developer PC, sandboxed source tests with synthetic data checked structured refusals for name
+collisions, paused writes, and session guidance for both visible and hidden folder links. The checks
+included the general non-UI suite, time-sensitive tests and data-safety tests on SQLite 3.49.1.
+These are developer checks. Final build qualification and independent review are separate.
 
-## Not checked
+## Still to verify
 
-(Filled in before release.)
+The final source needs an independent security review. Desktop screens, exports, packaged behavior,
+installer upgrades and rollback, and release qualification on a clean Windows runner remain open.
