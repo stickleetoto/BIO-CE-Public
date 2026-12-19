@@ -126,11 +126,17 @@ class SpaceTests(_SpaceFixture):
             ("bio_memory_search", {"query": "release", "space": "Alpha App"}),
         )
         self.assertTrue(write.is_error)
-        self.assertIn("no write access", str(write.content))
+        # Owner 2026-12-19 (E1): a space this connection may not read is refused as one that does not exist (it was
+        # "no write access to the BIO CE space ..."); still refused, never redirected, nothing written anywhere.
+        self.assertIn("space_unknown", str(write.content))
+        self.assertNotIn("access to the BIO CE space", str(write.content))
         self.assertTrue(read.is_error)
+        self.assertIn("space_unknown", str(read.content))
+        self.assertNotIn("release script", str(read.content))
         store = SQLiteMemoryStore(self.database, read_only=True)
         try:
             self.assertNotIn("Alpha deploys", {r.title for r in store.list_current(GENERAL, limit=10)})
+            self.assertNotIn("Alpha deploys", {r.title for r in store.list_current(self.alpha.curated, limit=10)})
         finally:
             store.close()
 

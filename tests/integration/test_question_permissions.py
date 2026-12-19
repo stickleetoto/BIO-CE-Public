@@ -91,6 +91,7 @@ class _Data(unittest.TestCase):
             connect("ro_row", "claude", MODE_READ_ONLY)  # read-only, Beta Vault denied below
             control.set_connection_settings(connect("other", "other"), all_projects=False)  # an "Other AI tool"
             connect("paused", "claude", MODE_PAUSED)
+            connect("ro_space", "codex")  # may read Beta Vault but not write it (row below)
             control.set_personal_access(connect("revoked"), can_read=True, can_write=True)
             control.revoke(cls.connections["revoked"][0])
             control.archive_space(old.space_id)
@@ -100,6 +101,9 @@ class _Data(unittest.TestCase):
                 raw.execute("INSERT INTO connection_spaces (connection_id, space_id, can_read, can_write) "
                             "VALUES (?, ?, 0, 0) ON CONFLICT(connection_id, space_id) DO UPDATE SET can_read = 0, "
                             "can_write = 0", (cls.connections[name][0], space.space_id))
+            raw.execute("INSERT INTO connection_spaces (connection_id, space_id, can_read, can_write) VALUES (?, ?, 1, 0) "
+                        "ON CONFLICT(connection_id, space_id) DO UPDATE SET can_read = 1, can_write = 0",
+                        (cls.connections["ro_space"][0], beta.space_id))
             raw.commit()
         cls.base = base
 
@@ -107,8 +111,9 @@ class _Data(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.folder.cleanup()
 
-    def copy(self, *marked: str, move: bool = False, personal_off: bool = False) -> Path:
-        """A copy of the base with open marks on ``marked`` (oldest first)."""
+    def copy(self, *marked: str, move: bool = False, personal_off: bool = False, archive: tuple = ()) -> Path:
+        """A copy of the base with open marks on ``marked`` (oldest first); ``archive``: spaces archived in the copy
+        (an archived space resolves as one that does not exist)."""
         type(self).copies += 1
         folder = self.root / f"copy-{self.copies}"
         shutil.copytree(self.base.parent, folder)
@@ -123,6 +128,8 @@ class _Data(unittest.TestCase):
                 with closing(SQLiteMemoryStore(database)) as store:
                     move_memories(store, control, connection_id=None, source=self.spaces["beta"],
                                   target=self.spaces["alpha"], memory_ids=[MEMORIES["roadmap"][0]])
+            for key in archive:
+                control.archive_space(self.spaces[key].space_id)
             path = control.path
         if personal_off:  # Personal turned off while a connection's Personal row is still there (a hand-made file)
             with closing(sqlite3.connect(path)) as raw:
@@ -359,6 +366,92 @@ class SpaceNameTests(_Data):
         self.assertNotIn("similar_spaces", json.loads(text))
         error, text = self.server(database, "full")("bio_space_create", name="Beta Vault", description="Budget")
         self.assertIn("space_exists", text, "a connection that may read it is told as before")
+
+
+class SpaceExistenceTests(_Data):
+    """Owner 2026-12-19 (E1, E2): a space the connection may not read answers exactly as a space that does not exist,
+    however it is named (display name, other case, slug, id, project value) and whichever tool names it. The same call
+    is made on a copy where that space is archived (it then resolves as no space at all): the answers must be equal.
+    The denial itself and the space's isolation stay: nothing is read or written there, and nothing goes to General.
+    General and Personal are built in; their refusals still name them."""
+
+    DENIED = [("lim_row", "beta"), ("lim_off", "beta"), ("lim_off", "alpha"), ("ro_row", "beta"), ("other", "alpha")]
+    FACT = {"title": "Budget idea", "content": "The user wants a quarterly budget review noted.",
+            "category": "work_context", "confidence": "high", "evidence": "user_stated"}
+
+    def namings(self, key: str) -> dict[str, str]:
+        space = self.spaces[key]
+        return {"name": space.display_name, "other case": space.display_name.upper(), "slug": space.slug,
+                "id": space.space_id, "project value": space.project}
+
+    def calls(self, key: str, named: str) -> list[tuple[str, dict]]:
+        memory_id = MEMORIES[key][0]
+        return [("bio_memory_search", {"query": "budget", "space": named}),
+                ("bio_memory_list", {"space": named}),
+                ("bio_memory_read", {"memory_id": memory_id, "space": named}),
+                ("bio_memory_history", {"memory_id": memory_id, "space": named}),
+                ("bio_memory_create", {**self.FACT, "space": named}),
+                ("bio_memory_move", {"memory_ids": [MEMORIES["general"][0]], "to_space": named}),
+                ("bio_memory_move", {"memory_ids": [memory_id], "space": named, "to_space": "General"})]
+
+    def test_a_space_the_connection_may_not_read_answers_as_one_that_does_not_exist(self):
+        for name, key in self.DENIED:
+            present, absent = self.copy(), self.copy(archive=(key,))
+            hidden = self.spaces[key].display_name
+            for how, named in self.namings(key).items():
+                for tool, arguments in self.calls(key, named):
+                    with self.subTest(connection=name, space=key, named=how, tool=tool, arguments=sorted(arguments)):
+                        got = self.server(present, name)(tool, **arguments)
+                        self.assertEqual(got, self.server(absent, name)(tool, **arguments))
+                        self.assertTrue(got[0] or "\"status\":\"refused\"" in got[1].replace(" ", ""), got[1][:300])
+                        if named != hidden:
+                            self.assertNotIn(hidden, got[1])
+                        self.assertNotIn("access to the BIO CE space", got[1])
+            with closing(SQLiteMemoryStore(present, read_only=True)) as store:
+                self.assertNotIn("Budget idea", {revision.title for revision in store.list_current(
+                    self.spaces["general"].curated, limit=50)}, "a denial never writes to General")
+
+    def test_naming_the_project_value_answers_as_an_unknown_project(self):
+        for name, key in self.DENIED:
+            present, absent = self.copy(), self.copy(archive=(key,))
+            project = self.spaces[key].project
+            for tool, arguments in (("bio_memory_search", {"query": "budget", "project": project}),
+                                    ("bio_memory_list", {"project": project}),
+                                    ("bio_memory_read", {"memory_id": MEMORIES[key][0], "project": project}),
+                                    ("bio_memory_create", {**self.FACT, "project": project})):
+                with self.subTest(connection=name, space=key, tool=tool):
+                    got = self.server(present, name)(tool, **arguments)
+                    self.assertEqual(got, self.server(absent, name)(tool, **arguments))
+                    self.assertTrue(got[0])
+                    self.assertNotIn(self.spaces[key].display_name, got[1])
+
+    def test_readers_writers_and_built_in_spaces_answer_as_before(self):
+        database = self.copy()
+        error, text = self.server(database, "full")("bio_memory_search", query="budget", space="Beta Vault")
+        self.assertFalse(error, text[:300])
+        self.assertIn("qxbetatitle", text)
+        error, text = self.server(database, "ro_space")("bio_memory_search", query="budget", space="Beta Vault")
+        self.assertFalse(error, text[:300])
+        error, text = self.server(database, "ro_space")("bio_memory_create", **self.FACT, space="Beta Vault")
+        self.assertTrue(error)
+        self.assertIn("no write access to the BIO CE space 'Beta Vault'", text, "a readable space may still say so")
+        error, text = self.server(database, "lim_row")("bio_memory_search", query="clinic", space="Personal")
+        self.assertTrue(error)
+        self.assertIn("no read access to Personal", text)
+        error, text = self.server(database, "lim_nogen")("bio_memory_search", query="units", space="General")
+        self.assertTrue(error)
+        self.assertIn("no read access to the BIO CE space 'General'", text)
+        for named in ("Beta Vault", "No Such Space"):
+            error, text = self.server(database, "paused")("bio_memory_search", query="budget", space=named)
+            self.assertTrue(error)
+            self.assertNotIn("space_unknown", text, "a paused connection gets the paused answer, as before")
+
+    def test_unclear_rights_hide_every_user_space(self):
+        database = self.copy()
+        with mock.patch.object(ControlStore, "space_access", side_effect=ControlStoreError("gone")):
+            error, text = self.server(database, "full")("bio_memory_search", query="budget", space="Beta Vault")
+        self.assertTrue(error)
+        self.assertNotIn("qxbetatitle", text)
 
 
 class RecallPermissionTests(_Data):
