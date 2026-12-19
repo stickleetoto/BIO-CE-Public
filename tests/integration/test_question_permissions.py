@@ -287,6 +287,50 @@ class MoveHistoryTests(_Data):
         self.assertIn("Alpha App", bound, "a connection bound to Alpha App's scope may read that scope")
 
 
+class RecallPermissionTests(_Data):
+    """The memories recalled at the start (bio_memory_start, the session-start hook) and on a message (the
+    user-prompt hook) follow the same read rights as the question: a scope the connection may not read is not
+    recalled, nor counted."""
+
+    def recalled(self, database: Path, name: str, session: str) -> dict[str, str]:
+        return {"start": self.server(database, name)("bio_memory_start")[1],
+                "session-start": self.hook(database, name, SESSION_START, session + "-s"),
+                "user-prompt": self.hook(database, name, USER_PROMPT, session + "-p", TOPIC["general"])}
+
+    def test_a_connection_that_may_not_read_general_gets_nothing_from_it(self):
+        database = self.copy()
+        for surface, text in self.recalled(database, "lim_nogen", "nogen").items():
+            self.assertEqual(leaked(text, "general"), [], f"{surface}: {text[:400]}")
+        start = json.loads(self.server(database, "lim_nogen")("bio_memory_start")[1])
+        self.assertEqual(start["always"], [])
+        self.assertEqual(start["always_total"], 0, "General's memories are not counted either")
+
+    def test_connections_that_may_read_general_still_get_it(self):
+        database = self.copy()
+        for name in ("full", "lim_row", "lim_off", "ro_row", "other"):
+            for surface, text in self.recalled(database, name, f"may-{name}").items():
+                with self.subTest(connection=name, surface=surface):
+                    self.assertIn("qxgentitle", text)
+
+    def test_a_bound_connection_still_gets_its_own_scope_and_nothing_else(self):
+        database = self.copy()
+        for event, prompt in ((SESSION_START, ""), (USER_PROMPT, TOPIC["alpha"])):
+            text = self.hook(database, "bound", event, "bound", prompt)
+            self.assertIn("qxalphatitle", text)
+            self.assertEqual(leaked(text, "general"), [])
+        start = self.server(database, "bound")("bio_memory_start")[1]
+        self.assertIn("qxalphatitle", start)
+        self.assertEqual(leaked(start, "general"), [])
+
+    def test_unclear_rights_recall_nothing_of_the_connections_own_scope(self):
+        database = self.copy()
+        with mock.patch.object(ControlStore, "readable_scopes", side_effect=ControlStoreError("gone")):
+            for surface, text in self.recalled(database, "full", "unclear").items():
+                self.assertEqual(leaked(text, "general"), [], surface)
+        with mock.patch.object(ControlStore, "readable_scopes", side_effect=sqlite3.OperationalError("locked")):
+            self.assertEqual(leaked(self.hook(database, "full", SESSION_START, "locked"), "general"), [])
+
+
 class ReadableScopesTests(_Data):
     def test_unclear_rights_give_no_question(self):
         found = {MEMORIES["general"][0]: {"memory_id": MEMORIES["general"][0], "project": "bio-ce-personal",

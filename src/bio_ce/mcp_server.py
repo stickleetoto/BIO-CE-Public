@@ -1341,8 +1341,16 @@ def create_mcp_server(
                       if space.recall_kind == "always" and not space.is_general and not space.is_personal]
             general_name = next((space.display_name for space, _read, _write in rows if space.is_general), "General")
             spaces = [entry.as_dict() for entry in space_list.ordered(space_entries())]
+        # v1.2 (owner 2026-12-19): the connection's own scope (General for most) is recalled and counted only when it
+        # may read it, by the same rule as the question; anything unclear recalls nothing of it.
+        own = control_store is None  # a connection-less server serves the one scope it was started for
+        if control_store is not None:
+            try:
+                own = (scope.project, scope.namespace) in control_store.readable_scopes(connection_id)
+            except Exception:  # noqa: BLE001
+                own = False
         groups = always_choice(store, scope, always, {}, limit=START_LIMIT, skip=set(flagged),
-                               per_space=START_PER_SPACE)
+                               per_space=START_PER_SPACE, own=own)
         chosen = [(general_name if space is None else space.display_name, revision)
                   for space, revisions in groups for revision in revisions.values()]
         history = store.revisions_of([revision.memory_id for _, revision in chosen])
@@ -1364,7 +1372,7 @@ def create_mcp_server(
             spare = [index for index, item in enumerate(items) if counts[item["space"]] > START_PER_SPACE]
             drop = max(spare or range(len(items)), key=lambda index: (items[index]["days_ago"], index))
             items.pop(drop)
-        targets = [scope] + [space.curated for space in always]
+        targets = ([scope] if own else []) + [space.curated for space in always]
         total = sum(store.count_current(target) for target in targets)
         where = {(target.project, target.namespace) for target in targets}
         total -= sum(1 for memory_id in flagged if tuple(store.location(memory_id) or ()) in where)

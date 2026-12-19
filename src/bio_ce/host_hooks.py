@@ -435,6 +435,12 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
         # keeps its memory out of recall).
         askable_ids = set(askable(control, grant.connection_id,
                                   {str(flag["memory_id"]): flag for flag in open_flags}))
+        # v1.2 (owner 2026-12-19): the connection's own scope (General for most) is recalled only when it may read
+        # it, by the same rule; anything unclear recalls nothing of it.
+        try:
+            own = (grant.project, grant.namespace) in control.readable_scopes(grant.connection_id)
+        except Exception:  # noqa: BLE001
+            own = False
         space_rows, aliases = [], {}
         if general_grant:
             try:  # v0.5 V2: the space list (name, description, kind, count) and the "always" spaces
@@ -460,9 +466,10 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
                 except Exception:  # noqa: BLE001 - recall goes on without the list
                     listed = []
             context = _session_context(store, scope, payload, auto, host=request.host, folder=folder,
-                                       skip=set(flagged), space_lines=listed, always=always)
+                                       skip=set(flagged), space_lines=listed, always=always, own=own)
         else:
-            context = _prompt_context(store, scope, payload, auto, folder=folder, skip=set(flagged), always=always)
+            context = _prompt_context(store, scope, payload, auto, folder=folder, skip=set(flagged), always=always,
+                                      own=own)
         return _with_question(context, request, payload,
                               {memory_id: flag for memory_id, flag in flagged.items() if memory_id in askable_ids})
     finally:
@@ -569,8 +576,9 @@ CODEX_CODE_MODE_HINT = (
 
 def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapping[str, Any], auto: bool,
                      *, host: str = "", folder: Resolution | None = None, skip: frozenset | set = frozenset(),
-                     space_lines: list[str] | tuple[str, ...] = (), always: list | tuple = ()) -> str:
-    """``skip``: memories under the person's "wrong" flag, recalled by no connection (LLM-only stage 1)."""
+                     space_lines: list[str] | tuple[str, ...] = (), always: list | tuple = (), own: bool = True) -> str:
+    """``skip``: memories under the person's "wrong" flag, recalled by no connection (LLM-only stage 1). ``own``
+    False: the connection may not read ``scope`` (v1.2, owner 2026-12-19), so nothing of it is recalled."""
     lines = [
         _today_line(),  # v1.1 C (owner 2026-12-05)
         "BIO CE (the user's local long-term memory) is connected through the bio-ce MCP server "
@@ -598,14 +606,14 @@ def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapp
             lines.append(f"Memories in the space {folder.space.display_name!r} (most relevant to this folder first):")
             days = _days(store, mine.values())
             lines.extend(_memory_line(revision, days) for revision in mine.values())
-        general = _recent(store, scope, {}, limit=10 - len(mine), folder_terms=False, skip=skip)
+        general = _recent(store, scope, {}, limit=10 - len(mine), folder_terms=False, skip=skip) if own else {}
         if general:
             lines.append("Memories in General (most recent):")
             days = _days(store, general.values())
             lines.extend(_memory_line(revision, days) for revision in general.values())
         _always_lines(store, lines, always, 10 - len(mine) - len(general), skip)
         return _fit(lines, SESSION_CONTEXT_LIMIT)
-    groups = always_choice(store, scope, always, payload, limit=10, skip=skip)
+    groups = always_choice(store, scope, always, payload, limit=10, skip=skip, own=own)
     for space, chosen in groups:
         if not chosen:
             continue
@@ -617,15 +625,17 @@ def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapp
 
 
 def always_choice(store: SQLiteMemoryStore, scope: MemoryScope, always, payload: Mapping[str, Any], *, limit: int,
-                  skip: frozenset | set = frozenset(), per_space: int = 0) -> list[tuple[Any, dict[str, MemoryRevision]]]:
+                  skip: frozenset | set = frozenset(), per_space: int = 0,
+                  own: bool = True) -> list[tuple[Any, dict[str, MemoryRevision]]]:
     """v1.1 A: the memories recalled at the start, by space — General (``scope``, space None) first, then the other
     "always" spaces. The session-start hook (limit 10, no minimum) and bio_memory_start (limit 20, at least
-    ``per_space`` for each other "always" space, N3/N4) both choose with this."""
+    ``per_space`` for each other "always" space, N3/N4) both choose with this. ``own`` False (v1.2, owner 2026-12-19):
+    the connection may not read ``scope``, so nothing of it is recalled."""
     window = max(8, limit) if per_space else 8  # the hook reads the 8 newest, as before v1.1
     reserved = {space.space_id: _recent(store, space.curated, {}, limit=per_space, folder_terms=False, skip=skip,
                                         window=window) for space in always} if per_space else {}
     held = sum(len(chosen) for chosen in reserved.values())
-    general = _recent(store, scope, payload, limit=limit - held, skip=skip, window=window)
+    general = _recent(store, scope, payload, limit=limit - held, skip=skip, window=window) if own else {}
     groups: list[tuple[Any, dict[str, MemoryRevision]]] = [(None, general)]
     room = limit - held - len(general)
     for space in always:
@@ -672,14 +682,14 @@ def _recent(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapping[str, 
 
 def _prompt_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapping[str, Any], auto: bool,
                     *, folder: Resolution | None = None, skip: frozenset | set = frozenset(),
-                    always: list | tuple = ()) -> str:
+                    always: list | tuple = (), own: bool = True) -> str:
     prompt = str(payload.get("prompt") or "")
     terms = _terms(prompt, limit=16)
     lines: list[str] = []
     if terms:
         revisions = []
         # v0.5 V2: the folder's space, then General, then the other "always" spaces.
-        for target in (_project_scope(folder), scope, *(space.curated for space in always)):
+        for target in (_project_scope(folder), scope if own else None, *(space.curated for space in always)):
             if target is None or len(revisions) >= 3:
                 continue
             # v1.2 (owner 2026-12-18): memories marked wrong are left out before the limit.
