@@ -129,8 +129,6 @@ TOOL_NAMES = (
     "bio_memory_list",  # v1.1 B (owner 2026-12-05): a space's memories without a search word, newest change first
     "bio_memory_start",  # v1.1 A: today, the "always" memories, the spaces, one question, a guide
 )
-# Security fix (owner 2026-12-19; v1.1.2, v1.2): what a move history says instead of a space the connection may not read.
-HIDDEN_SPACE_NAME = "a space this connection can't read"
 START_LIMIT = 20  # v1.1 A (N3): memories, at most
 START_PER_SPACE = 3  # N4: for each other "always" space, at least (when it has them)
 START_CHARACTERS = 8000  # N3: the "always" list, about
@@ -421,13 +419,31 @@ def create_mcp_server(
             resolution = resolve_space(spaces, space, aliases)
             if resolution.how == RESOLVED_FALLBACK:
                 # v0.5 V2 (owner 2026-11-24): an unknown name is refused, never moved to General.
-                close = ", ".join(repr(name) for name in resolution.suggestions) or "none"
+                # Security fix (owner 2026-12-19; v1.1.2, v1.2): what the refusal says (close names, "several match")
+                # comes only from the spaces this connection may read.
+                visible = _readable_among(spaces)
+                view = resolve_space([*visible, *(item for item in spaces if item.is_general and item not in visible)],
+                                     space, aliases)
+                names = {item.display_name for item in visible}
+                close = ", ".join(repr(name) for name in view.suggestions if name in names) or "none"
+                several = view.how == RESOLVED_FALLBACK and view.reason == REASON_AMBIGUOUS
                 raise ToolError(
                     f"space_unknown: no BIO CE space is called {space!r}"
-                    + (" (several spaces match it)" if resolution.reason == REASON_AMBIGUOUS else "")
+                    + (" (several spaces match it)" if several else "")
                     + f". Close spaces: {close}. Nothing was read or changed. Next: pass a name from "
                     "bio_space_list, or space='General' when no space fits.")
         return _check_access(resolution, write, space)
+
+    def _readable_among(spaces) -> list[Space]:
+        """Security fix (owner 2026-12-19; v1.1.2, v1.2): the spaces in ``spaces`` this connection may read; none when
+        that can't be told."""
+        control_store = access.control
+        if control_store is None:
+            return []
+        try:
+            return [item for item in spaces if control_store.space_access(connection_id, item)[0]]
+        except Exception:  # noqa: BLE001 - nothing named rather than a name the connection may not see
+            return []
 
     def _personal_resolution(control_store: ControlStore, write: bool) -> Resolution:
         """Personal is used only when asked for by name; a denial never turns into General."""
@@ -984,6 +1000,12 @@ def create_mcp_server(
             if problem is not None:
                 return refused("refused_content", f"The space's name or description {problem}.",
                                "Leave that part out of the name and description and create the space again.")
+            # Security fix (owner 2026-12-19; v1.1.2, v1.2): a space this connection may not read is neither named nor
+            # described here (Personal is built in and always exists).
+            visible = _readable_among(spaces)
+            if same is not None and not same.is_personal and same not in visible:
+                return refused("name_unavailable", "This name can't be used for a new space.",
+                               "Choose another name for the new space.")
             if same is not None:
                 return refused("space_exists", f"A space called {same.display_name!r} already exists.",
                                f"Use it: pass space={same.display_name!r}.",
@@ -994,7 +1016,7 @@ def create_mcp_server(
                 control_store.set_space_description(made.space_id, description)
             control_store.record(host=host, connection_id=connection_id, action="space-create", outcome="created",
                                  detail={"space_id": made.space_id})
-            close = [item for item in close_spaces(spaces, wanted, aliases)]
+            close = [item for item in close_spaces(visible, wanted, aliases)]
             result: dict[str, Any] = {"status": "created",
                                       "space": {"id": made.space_id, "name": made.display_name, "kind": "project"}}
             if close:
@@ -1079,14 +1101,15 @@ def create_mcp_server(
             return []
 
         def name(project: str, namespace: str) -> str:
-            # Security fix (owner 2026-12-19; v1.1.2, v1.2): a space this connection may not read is not named.
-            if (project, namespace) not in readable:
-                return HIDDEN_SPACE_NAME
             return PERSONAL_SPACE.display_name if namespace == PERSONAL_SPACE.namespace else names.get(project, project)
+        # Security fix (owner 2026-12-19; v1.1.2, v1.2): a move from or to a space this connection may not read is not
+        # listed at all, so not even that it happened shows.
         return [{"move_id": row["move_id"], "moved_at": row["moved_at"],
                  "from": name(row["from_project"], row["from_namespace"]),
                  "to": name(row["to_project"], row["to_namespace"]),
-                 **({"undoes": row["undoes"]} if row["undoes"] else {})} for row in rows]
+                 **({"undoes": row["undoes"]} if row["undoes"] else {})} for row in rows
+                if (row["from_project"], row["from_namespace"]) in readable
+                and (row["to_project"], row["to_namespace"]) in readable]
 
     def _further_spaces(first: Space) -> list[Space]:
         """After ``first``: the "always" spaces, then the other project spaces, that this connection may read;
@@ -1290,7 +1313,9 @@ def create_mcp_server(
             return result
         _require_exact_scope(scope, project, namespace)
         flag = _flag_in_force(access.control, store, memory_id)
-        if flag is None:
+        # Security fix (owner 2026-12-19; v1.1.2, v1.2): a mark on a memory this connection may not read answers as no
+        # mark at all (nothing about the mark or its space), by the same rule as the question.
+        if flag is None or not askable(access.control, connection_id, {memory_id: flag}):
             return {"status": "no_flag", "memory_id": memory_id}
         # The mark's own space: the write goes through that space's access check like any other.
         return guarded_write("bio_memory_resolve_flag", resolve_it, space=None, project=str(flag["project"]),
