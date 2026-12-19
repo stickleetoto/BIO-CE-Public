@@ -275,16 +275,90 @@ class MoveHistoryTests(_Data):
         self.assertFalse(error, text[:300])
         return text
 
-    def test_the_history_names_only_spaces_the_connection_may_read(self):
+    def test_a_move_from_or_to_a_space_the_connection_may_not_read_is_not_listed(self):
+        # Owner 2026-12-19: not even that such a move happened (no entry, no placeholder name, no move id).
         database = self.copy(move=True)
-        hidden = self.history(database, "lim_row", space="Alpha App")
-        self.assertNotIn("Beta Vault", hidden)
-        self.assertIn(HIDDEN_SPACE, hidden)
-        self.assertIn("Alpha App", hidden)
-        self.assertIn("Beta Vault", self.history(database, "full", space="Alpha App"), "a reader still sees it")
-        bound = self.history(database, "bound")
-        self.assertNotIn("Beta Vault", bound)
-        self.assertIn("Alpha App", bound, "a connection bound to Alpha App's scope may read that scope")
+        full = json.loads(self.history(database, "full", space="Alpha App"))
+        self.assertEqual([(move["from"], move["to"]) for move in full["moves"]], [("Beta Vault", "Alpha App")],
+                         "a connection that may read both spaces still sees the move")
+        move_id = full["moves"][0]["move_id"]
+        for name, space in (("lim_row", {"space": "Alpha App"}), ("bound", {})):
+            with self.subTest(connection=name):
+                text = self.history(database, name, **space)
+                self.assertNotIn("moves", json.loads(text))
+                for word in ("Beta Vault", HIDDEN_SPACE, move_id, "beta-vault"):
+                    self.assertNotIn(word, text)
+
+    def test_the_history_of_a_memory_that_never_moved_lists_no_moves(self):
+        database = self.copy()
+        self.assertNotIn("moves", json.loads(self.history(database, "full", space="Beta Vault")))
+
+
+class ResolveFlagTests(_Data):
+    """bio_memory_resolve_flag on a memory the connection may not read answers exactly as for one without a mark."""
+
+    def resolve(self, database: Path, name: str, key: str) -> tuple[bool, str]:
+        return self.server(database, name)("bio_memory_resolve_flag", memory_id=MEMORIES[key][0], outcome="kept")
+
+    def test_a_memory_the_connection_may_not_read_looks_unmarked(self):
+        for name, key in (("lim_row", "beta"), ("lim_row", "personal"), ("lim_off", "alpha"), ("lim_nogen", "general"),
+                          ("full", "old"), ("ro_row", "beta")):
+            with self.subTest(connection=name, marked=key):
+                marked, unmarked = self.copy(key), self.copy()
+                before = self.flag_row(marked, key)
+                got = self.resolve(marked, name, key)
+                self.assertEqual(got, self.resolve(unmarked, name, key))
+                for space in ("Beta Vault", "Alpha App", "Old Space", "Personal", "General"):
+                    self.assertNotIn(space, got[1])
+                self.assertEqual(self.flag_row(marked, key), before, "the mark is not touched")
+
+    def test_a_memory_the_connection_may_read_is_still_resolved(self):
+        database = self.copy("alpha")
+        error, text = self.resolve(database, "lim_row", "alpha")
+        self.assertFalse(error, text)
+        self.assertEqual(json.loads(text)["status"], "kept")
+        self.assertEqual(self.flag_row(database, "alpha")["status"], "kept")
+
+
+class SpaceNameTests(_Data):
+    """A name that is not a space this connection may read never brings back the name of one it may not read."""
+
+    def test_close_spaces_are_only_spaces_the_connection_may_read(self):
+        database = self.copy()
+        for name, wanted, hidden in (("lim_off", "vault", "Beta Vault"), ("lim_off", "alpha", "Alpha App"),
+                                     ("lim_row", "vault", "Beta Vault"), ("lim_row", "beta vaul", "Beta Vault"),
+                                     ("lim_nogen", "genera", "General"), ("other", "app", "Alpha App")):
+            for tool, arguments in (("bio_memory_search", {"query": "budget"}), ("bio_memory_list", {})):
+                with self.subTest(connection=name, wanted=wanted, tool=tool):
+                    error, text = self.server(database, name)(tool, space=wanted, **arguments)
+                    self.assertTrue(error, text[:300])
+                    close = text.split("Close spaces:", 1)[1].split("Nothing was", 1)[0]
+                    self.assertNotIn(hidden, close)
+                    self.assertNotIn("several spaces match", text)
+                    if hidden != "General":  # General is built in; the refusal's own advice names it
+                        self.assertNotIn(hidden, text)
+
+    def test_a_connection_that_may_read_the_space_still_gets_it_suggested(self):
+        database = self.copy()
+        error, text = self.server(database, "full")("bio_memory_search", query="budget", space="vault")
+        self.assertTrue(error)
+        self.assertIn("Beta Vault", text)
+
+    def test_creating_a_space_never_names_or_describes_one_the_connection_may_not_read(self):
+        database = self.copy()
+        with closing(sqlite3.connect(control_database_for(database))) as raw:
+            beta_id = raw.execute("SELECT space_id FROM spaces WHERE display_name = 'Beta Vault'").fetchone()[0]
+        error, text = self.server(database, "lim_off")("bio_space_create", name="Beta Vault", description="Budget")
+        self.assertNotIn(beta_id, text)
+        self.assertNotIn("space_exists", text)
+        self.assertNotIn("already exists", text)
+        error, text = self.server(database, "lim_off")("bio_space_create", name="Beta Vaults",
+                                                       description="Budget notes")
+        self.assertFalse(error, text[:300])
+        self.assertNotIn("Beta Vault'", text)
+        self.assertNotIn("similar_spaces", json.loads(text))
+        error, text = self.server(database, "full")("bio_space_create", name="Beta Vault", description="Budget")
+        self.assertIn("space_exists", text, "a connection that may read it is told as before")
 
 
 class RecallPermissionTests(_Data):
