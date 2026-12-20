@@ -1,5 +1,5 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.1.1 — Release Notes (draft)
+# BIO CE v1.1.1 — Release Notes
 
 v1.1.1 fixes one defect in 1.0.0 and 1.1.0: after two unlucky interruptions, BIO CE could refuse to open its own,
 healthy data file. Nothing else changes. Your data files keep their format; 1.1.0 and 1.0.0 still open what 1.1.1
@@ -64,4 +64,20 @@ If these steps are too hard, keep the copy from step 2 and tell us in an issue o
 
 ## Checked for 1.1.1
 
-(To be filled in from the release-qualification run.)
+The release build comes from release qualification run 49973529965 on GitHub (commit be0d9b9, every step passed):
+`BIO-CE-Setup-v1.1.1.exe`, 31,194,631 bytes, SHA-256
+`63dbe35efa868267603404b295587809746c40acc38768ebc6d8da787bbaaef4`.
+
+| What | How | Result |
+|---|---|---|
+| Unit, integration and data-safety tests | the release qualification runner | 4,004 tests, 0 failed (13 skipped) |
+| Clean install of the release build, unattended | the release qualification runner | 10 checks, 0 failed (2 not run: no Claude or Codex app on the runner) |
+| Upgrade from the published v1.0.0 installer, roll back to v1.0.0, uninstall, reinstall | the release qualification runner, synthetic data | 39 checks, 0 failed (4 not run, same reason) |
+| The installer's contents: hashes, no private data, licenses, no test code | the release qualification runner | 16 of 16 passed; SQLite 3.54.1 in both programs |
+| Two interrupted folds in a row on the same file (the defect fixed here), with and without a BIO CE connection already open, every point where a record is written | the owner's PC, sandboxed, SQLite 3.54.1 and 3.49.1 | opens, nothing lost |
+| Another file copied over the data file, the same file changed in place with an earlier time, another file's `-wal` | the same | still refused |
+| BIO CE killed right after it starts (1,320 times) and while it writes (800 times) | the same, synthetic data | refused 0 times |
+| Data made by 1.0.0, 1.1.0 and 1.1.0rc1, then 1.1.1 interrupted twice, then back to the earlier version | each version's code in sandboxed user folders, without installing | every memory found, files whole |
+
+Not checked: the upgrade from the v1.1.0 installer itself (the upgrade from the v1.0.0 installer was run, and 1.1.0's
+data was checked without installing), a clean Windows PC without Python and Git, and an endurance run on 1.1.1.
