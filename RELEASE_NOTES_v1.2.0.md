@@ -1,13 +1,19 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # BIO CE v1.2.0 — Release notes
 
+Release date **2026-12-20**
+
 Version 1.2.0 adds support for other stdio MCP clients and changes how search combines results
 across spaces. It includes the 1.1.2 security changes and keeps the existing database schema.
 
-Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the
+Download `BIO-CE-Setup-v1.2.0.exe` (31,228,602 bytes) and `SHA256SUMS.txt` from the
 [same release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
 The installer is **unsigned**. Keep Windows protections enabled. Before running it, follow the
 [verification steps](docs/desktop-installation.md) and compare the entire SHA-256 value.
+
+```text
+24eb98f89baa88260734cb885ae4a968349ced800da45e5d67425a6dbb143d16
+```
 
 If the values differ, do not run the file. For the security update that this release includes, see
 [1.1.2](RELEASE_NOTES_v1.1.2.md).
@@ -110,13 +116,24 @@ The v1.2 items are under "v1.2" in [Known limitations](docs/known-limitations.md
 ## Source checks
 
 Local tests on SQLite 3.49.1 and 3.54.1 covered restricted access, paused writes, folder links
-and recovery. An independent review examined the product source, access checks and compatibility.
-The local endurance test used synthetic data. It was not independently repeated.
+and recovery. Claude independently reviewed the product code, access checks and compatibility before
+the bundled guides and their tests changed. The product code stayed the same. The rebuilt installer
+and final documentation were checked separately. The local endurance test used synthetic data and
+was not independently repeated.
 
 ## Installer checks
 
-Check the [release page](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0) for
-the installer checksum and the checks performed on the distributed build.
+On Windows Server 2025, both the packaged app and MCP server used SQLite 3.54.1.
+
+- The test suite recorded **1,195 passed** and **13 skipped**, plus 3,443 passing subtests.
+  JUnit listed 1,208 test cases. Its total of 4,651 includes subtests. There were no failures or errors.
+- All **16 payload checks** passed. The packaged MCP executable passed its separate test.
+- A clean installation passed 8 of 10 steps. The 752 installed payload files matched the manifest.
+  Both installed guides also matched their source files byte for byte.
+- Upgrades from 1.1.2, 1.1.1, 1.1.0 and 1.0.0 each passed 45 of 49 steps. These checks included
+  rollback, backup recovery, uninstall and reinstall.
+- Installer scenarios recorded **188 passed, 0 failed, 18 NOT RUN**. The two omitted steps on a
+  fresh install and four per upgrade required real Claude Code or Codex registration.
 
 <a name="still-to-verify"></a>
 ## What remains unverified
