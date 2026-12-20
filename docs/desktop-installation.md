@@ -1,151 +1,233 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # BIO CE Desktop Installation
 
+[Overview](https://github.com/stickleetoto/BIO-CE-Public) · [Manual MCP setup](#connect-another-ai-tool) · [Update](#update) ·
+[Uninstall](#uninstall) · [Data protection](#where-your-data-is-stored)
+
 ## Status
 
-Use the [latest published Windows installer](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
-Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the same
-[v1.2.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
-Read the [release notes](../RELEASE_NOTES_v1.2.0.md) for upgrade and rollback coverage.
-This version includes the [v1.1.2 security fixes](../RELEASE_NOTES_v1.1.2.md).
+BIO Community Edition targets **Windows 11 x64**. Windows 10 is outside the support target.
+The installer includes BIO CE and its local MCP server. You can connect supported built-in tools
+or configure another client that supports local stdio MCP servers. See the
+[release notes and downloads](https://github.com/stickleetoto/BIO-CE-Public/releases/latest)
+for the published version, verified upgrade paths and remaining gaps. Automated installer checks on
+Windows Server do not establish compatibility with every Windows 11 PC or AI client.
 
-BIO CE targets Windows 11 x64. The automated installer checks ran on Windows Server 2025.
-A clean PC without Python and Git and actual client registration remain unverified.
-Windows 10 is outside the support target.
+### Download and verify
 
-The installer and programs are **not code-signed**. When the installer is downloaded from the internet,
-Windows SmartScreen may warn that the publisher is unknown. BIO CE never asks you to turn off SmartScreen,
-Microsoft Defender, or any other Windows security feature. If you are not sure the file is genuine, do not
-run it; compare its SHA-256 with the `SHA256SUMS.txt` published with the release first:
+1. Download the Windows installer and `SHA256SUMS.txt` from the **same**
+   [GitHub release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
+   If the downloaded filename differs from the example below, use the name on that release.
+2. Open PowerShell in the download folder and run this command.
 
-```powershell
-Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
-```
+   ```powershell
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
+   ```
 
-The v1.2.0 installer is 31,237,835 bytes. Its SHA-256 is
+3. Compare all of the **Hash** value with the line for that installer in `SHA256SUMS.txt`. Uppercase and
+   lowercase letters are equivalent. **If they differ or you are unsure of the source, do not run the file.**
 
-```text
-6b3e5ad9136a184e83951aa544adf91501c7e097ff463293dde4ff36fe0418d0
-```
-
-If the complete value differs, do not run the installer. Back up existing memories before upgrading.
+The installer is **unsigned**. Windows SmartScreen may warn about an unknown publisher. Keep SmartScreen,
+Microsoft Defender and other Windows protections enabled. A checksum alone cannot verify a publisher’s identity.
 
 ## Install
 
-1. Double-click `BIO-CE-Setup-v1.2.0.exe`. No administrator rights are requested, and no separate Python or Git
-   installation is required. The desktop interface uses the Microsoft Edge WebView2 Runtime. The wizard is shown in Korean on Korean Windows and in English otherwise.
-2. Keep the default folder or choose another one. The default is:
+1. Double-click the installer whose SHA-256 you just verified. Setup installs for your account without
+   administrator rights. You do not need to install Python or Git separately. The desktop interface requires
+   Microsoft Edge WebView2 Runtime, included with Windows 11.
+2. Keep the default `%LOCALAPPDATA%\Programs\BIO-CE` folder or choose another location. Paths may contain
+   spaces and Korean characters. Setup refuses locations inside the data folder, `%LOCALAPPDATA%\BIO-CE`.
+3. Select **Create a desktop shortcut** if you want one, then **Install**. The wizard uses Korean on Korean
+   Windows and English otherwise.
+4. Leave **Start BIO CE** selected on the last page or open **BIO CE** later from the Windows Start menu.
 
-   ```text
-   %LOCALAPPDATA%\Programs\BIO-CE
-   ```
-
-   Folders with spaces or Korean characters work. Setup refuses a folder inside the BIO CE data folder
-   (`%LOCALAPPDATA%\BIO-CE`) so that program files and personal data never mix.
-3. Optionally tick **Create a desktop shortcut**, then select **Install**.
-4. Leave **Start BIO CE** ticked on the last page, or start it later from **Start → BIO CE**.
-
-Setup installs only program files: the desktop app `BIO-CE.exe`, the separate MCP server
-`MCP\BIO-CE-MCP.exe`, license files, and these documents. It registers a per-user uninstall entry
-(**Settings → Apps → Installed apps → BIO Community Edition**). It does not create the memory database.
+Setup installs the desktop app `BIO-CE.exe`, the separate MCP server `MCP\BIO-CE-MCP.exe`, licenses and
+documentation. It registers **BIO Community Edition** under **Settings → Apps → Installed apps** for your
+account. On a new installation it creates an empty data folder. The databases are created on first use.
 
 ## First start
 
-BIO CE first explains how your data is handled. Accept it to create your data folder and database; closing the
-window creates no file. The screens need the Microsoft Edge WebView2 Runtime, which is part of Windows 11. BIO CE
-never records conversations. Memories are saved by a connected AI tool when you stated or confirmed them, under BIO
-CE's rules, or by an import; the app itself has no Add or Edit.
+Read the data notice. Accept it to create your settings and databases. Closing the notice before accepting it
+leaves a new data folder empty. Open BIO CE once before connecting any AI tools. Starting it again brings the
+existing window to the front.
 
-- **Memories**: the spaces on the left, one line per memory, one search box. Selecting a memory opens a drawer:
-  versions and going back, moves, authors, Mark wrong, move to another space, undo what one tool wrote, Forget
-  completely.
-- **Connections**: one card per AI tool (Codex, Claude Code, the Claude app): connect or disconnect, refusals in the
-  last 7 days, brakes and the hourly write limit (released there), and update notices.
-- **Settings**: space details, Personal, language, backups and restore, export, import, copy my context, what
-  v0.4 left (with undo), diagnostics, licenses.
+BIO CE does not record conversations. Memories come from a connected tool reporting what you stated or
+confirmed, or from an import. The desktop app has no **Add** or **Edit** command for memories.
 
-Upgrading from v0.4: the first start lists what v0.4 left (waiting reviews, inbox items, suggestions, conversation
-candidates) and asks once what to do with it, after writing all of it to a file.
+- **Memories** lets you browse spaces and search. Select a memory to see versions, authors and moves.
+  You can restore a version, mark a memory wrong, move it, undo a tool’s changes or choose **Forget completely**.
+- **Connections** shows each tool’s status, refusals over the past seven days, limits and update notices.
+  You can connect or disconnect, change modes and release a limit here.
+- **Settings** includes space details, Personal, language, backups, restore, export, import, **Copy my context**,
+  diagnostics and licenses.
+
+On the first start after upgrading from v0.4, BIO CE saves the old waiting reviews, inbox items, suggestions
+and conversation candidates to a file. It lists them and asks once what to do with them. You can undo that
+choice in **Settings**.
+
+## Connect Codex CLI or Claude Code
+
+Install the tool first. Check that `codex --version` or `claude --version` works in a new terminal. You can
+skip a tool marked **Not installed** and use BIO CE without it.
+
+Open **Connections** and select **Connect** beside a tool, or **Connect all** on first start. Review the proposed
+changes. After you confirm, BIO CE takes these steps.
+
+1. It backs up the tool’s settings in `%LOCALAPPDATA%\BIO-CE\connections\backups`.
+2. It creates a connection with its own token and adds a local stdio MCP entry called `bio-ce`. The entry
+   starts `MCP\BIO-CE-MCP.exe`. BIO CE adds recall hooks and memory instructions where supported.
+3. It starts the server once with the official MCP SDK and runs a read-only search and read check. If the
+   connection fails, BIO CE tries to remove its own entries without overwriting unrelated changes.
+
+Restart the tool and open a new conversation. For Codex, review new or changed hooks using `/hooks`.
+See [Codex support](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/codex-support.md) for code mode and [Auto Memory](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/auto-memory.md) for tool-specific setup.
+
+### Connect the Claude desktop app
+
+Quit the Claude desktop app completely before connecting or disconnecting it. Make the change in BIO CE under
+**Connections**, then reopen Claude so it reads the new settings. An open Claude app may overwrite the changes
+when it quits. The Claude desktop app has no session hooks.
+
+## Connect another AI tool
+
+Use this path if the client lets you configure a local server that speaks MCP over standard input and output.
+You control that client’s settings. BIO CE does not edit its files, add session hooks, install a memory skill
+or approve tool calls for you.
+
+1. In BIO CE, open **Connections → Other AI tool → Create connection…**. Name the connection and select **Create**.
+2. Choose the format your client uses. Paste the JSON `mcpServers` entry, the TOML `[mcp_servers.bio-ce]` entry,
+   or the command and its `BIO_CE_CONNECTION_TOKEN` environment variable into that client’s configuration.
+   Keep the server name `bio-ce`. For the command option, set the variable for that server in the client.
+3. **The token is shown only once.** Finish pasting before closing the window. Treat the whole snippet as
+   sensitive. Keep it out of chat, issue reports, screenshots and shared configuration files.
+   The Copy button uses the Windows clipboard. Clipboard history or sync may retain the token. If it
+   may have been shared, reissue the token and update the client.
+4. Reload the client’s settings and ask it to read a fictional memory. Check the connection card for the first
+   program that used it. A warning about a different program is informational. It does not block the program.
+
+Support for a configuration format does not establish that a particular client or model will use BIO CE.
+
+### Replace a token or disconnect
+
+- **Lost settings, suspected exposure or a changed install folder.** Select **Reissue token** on the same
+  connection card and replace the settings in that tool. A running server refuses the old token on the next
+  call. The connection keeps its identity and the author history of memories it wrote.
+- **Disconnect.** Revoke the connection in BIO CE, then remove the `bio-ce` entry and its token from the
+  other tool’s settings yourself. BIO CE cannot remove a manual entry for you.
+
+Changing access cannot guarantee that a request already in progress will stop. The client may also retain
+information it received before you revoked access.
+
+### Choose a connection mode
+
+New connections normally start in **Auto memory**. If built-in approval setup fails, the connection can
+stay **Read only**. Check the mode on its card. Auto memory allows reads and saves in permitted spaces.
+BIO CE relies on the tool to report that you stated or confirmed a memory. It checks for secrets and instructions
+aimed at an AI. Filters can miss sensitive content. Accepted saves take effect immediately. Refused saves do
+not enter a review queue.
+
+Choose **Read only** to allow reads without writes or **Paused** to suspend access. You can turn off session
+hooks where supported. For built-in integrations, **Disconnect** backs up the tool’s settings, revokes the
+connection and removes the entries BIO CE added.
+
+**Anything a tool reads or writes may be sent to its model provider in your conversation.** BIO CE itself
+does not call an AI model. Review the [security boundaries](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/security-boundaries.md) and
+[desktop security guide](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/desktop-security.md) before adding sensitive information. Report vulnerabilities
+privately through the [security policy](https://github.com/stickleetoto/BIO-CE-Public/blob/main/SECURITY.md) using synthetic examples only.
+
+### Check the search scope
+
+Try a fictional note in a project space the tool can read. A search with that space named stays there,
+including when the client uses the older `project` and `namespace` arguments. If the search finds no matches,
+`matches_in_other_spaces` reports a count from other readable spaces. Results from those spaces stay out of
+the response.
+
+Omit the space or leave it blank to rank all readable spaces together except Personal. A connection can
+search its allowed spaces even if it cannot read General. Each match identifies its space. **Personal must be
+named explicitly and the connection must have access.** BIO CE excludes memories marked wrong before counting
+results. See [known limitations](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/known-limitations.md) for details about ranking.
 
 ## Where your data is stored
 
 | Item | Location |
 |---|---|
-| Personal memory database | `%LOCALAPPDATA%\BIO-CE\data\memories.sqlite3` |
-| BIO CE settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
-| AI host configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
-| Connection grants, AI activity log, spaces | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
-| Backups you create | Wherever you choose in **Settings → Create backup…** (two files: `X.sqlite3` and `X.control.sqlite3`; keep them together) |
+| Memories | `%LOCALAPPDATA%\BIO-CE\data\memories.sqlite3` |
+| Connection grants, spaces and AI activity | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
+| Settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
+| Automatic backups | `%LOCALAPPDATA%\BIO-CE\data\backups` |
+| AI tool configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
+| Manual backups | The folder you choose in **Settings → Backups** |
 
-The database is not encrypted. Retraction hides a memory from BIO CE and from AI hosts but keeps earlier
-revisions inside the SQLite file; it is not secure deletion.
+Memories, backups and exports are unencrypted. Connection tokens are plain text in each tool’s settings.
+Other programs running under your Windows account can read these files. Retraction keeps earlier revisions
+in SQLite. **Forget completely** removes text as far as the app can, and earlier backups and exports may
+still contain copies. BIO CE cannot recall information a tool has already received.
 
-**Don't copy or replace the files in `data` by hand, and don't keep the folder in a cloud sync folder (OneDrive,
-Dropbox, Google Drive).** SQLite applies the `memories.sqlite3-wal` beside the database whatever file it came from;
-one left by a copy or a sync program can be laid over your memories. Use **Settings → Create backup…** and
-**Restore** instead. BIO CE refuses to open a data file over a `-wal` it didn't write for that file and explains what
-to do; the first step is always to copy the whole data folder somewhere else.
+### Back up and restore safely
+
+Use **Settings → Backups** to create or restore a backup. Keep `X.sqlite3` and `X.control.sqlite3` together.
+Choose a durable folder outside `%TEMP%`, where Windows cleanup tools can delete files.
+
+**Keep the live data folder out of cloud sync and avoid copying individual database files by hand.**
+A leftover `memories.sqlite3-wal` can apply changes from another copy to your database. If BIO CE refuses to
+open a database because it cannot match the log to that file, close BIO CE and the AI tools. Preserve a copy
+of the entire data folder in a separate location before following the app’s recovery instructions.
 
 ## Update
 
-Run a newer BIO CE installer. Setup finds the existing installation, offers to close BIO CE (and any
-`BIO-CE-MCP.exe` started by an AI host) if it is running, replaces the program files, and leaves everything
-under `%LOCALAPPDATA%\BIO-CE` untouched. Installing into the same folder keeps existing Codex/Claude
-connections valid because the MCP server path does not change.
+1. Make a backup in **Settings → Backups** and [verify the new installer](#download-and-verify).
+2. Close BIO CE and the AI tools using it. Run the installer over the existing version. Using the same folder
+   keeps the MCP server path unchanged. Your memories, spaces, connections and marks stay in place.
+3. Reopen BIO CE and **start new conversations in Codex and Claude Code**. If you changed the installation
+   folder, update each manually configured client using [Reissue token](#replace-a-token-or-disconnect).
 
-**After an update, start new conversations in Codex and Claude Code.** Setup closes the BIO CE MCP servers that
-AI hosts are running (it asks first; a silent install closes them and records it in its log). Codex does not
-start BIO CE again inside a conversation that was open during the update, so memory tools fail there; a new
-conversation works. To avoid this, close Codex and Claude Code before you update.
+Setup offers to close BIO CE and running BIO CE MCP servers. A silent installation closes them and logs
+the action. Codex does not restart a stopped MCP server in an existing conversation. If memory calls fail
+after an update, open a new conversation.
+
+An in-place upgrade or downgrade keeps manual connection tokens active. [Uninstalling](#uninstall) blocks
+them. An update cannot take back information a tool already received. If you are concerned about
+previous access to a restricted space, check the connected tool’s conversation history and its provider’s data settings.
 
 ### Going back to an earlier version, and up again
 
-Install the earlier version's installer the same way; your data stays. **Before you install the newer version
-again, close the earlier one normally**: quit the BIO CE app and end the Codex and Claude Code sessions that use BIO
-CE. Setup closes a BIO CE server that is still running by force, and if v0.4.4 is stopped while it has unsaved
-changes in `memories.sqlite3-wal`, the newer version can't tell that file is BIO CE's own (v0.4.4 doesn't record it)
-and refuses it; moving it aside, as the app then explains, loses those last changes.
+Keep a backup and run the earlier installer over the existing installation. Older versions can lack
+security fixes, use a different search order or lack settings for manually configured tools. Read the
+[release history](https://github.com/stickleetoto/BIO-CE-Public/releases) before downgrading.
+
+**Before updating again, close the older version normally.** Quit BIO CE and end sessions that use its MCP
+server. In particular, a forced stop of an early release (0.4.4) can leave unsaved changes in `memories.sqlite3-wal`.
+That version did not record ownership of the log, so a newer version may refuse to open it. Moving it aside
+loses those last changes.
 
 ## Uninstall
 
-1. Open **Settings → Apps → Installed apps → BIO Community Edition → Uninstall**. Since v0.4.5 the uninstaller
-   first disconnects every AI tool that starts this installation, as **Disconnect** on the Connections page does
-   (only what BIO CE added is taken out); if a tool's settings can't be changed, it says which and lets you cancel.
-2. Confirm removal. Setup then asks separately whether to delete your local BIO CE data. The default
-   answer is **No**, which keeps memories, settings, and configuration backups so that a later reinstall
-   picks them up again. A silent uninstall (`unins000.exe /VERYSILENT`) always keeps data.
+1. Open **Settings → Apps → Installed apps → BIO Community Edition → Uninstall** in Windows.
+   The uninstaller disconnects the built-in integrations that use this installation. If a tool’s settings
+   cannot be changed, it identifies the tool and lets you cancel.
+2. For **Other AI tool** connections, the uninstaller blocks the tokens and lists the affected tools.
+   **Remove the `bio-ce` entry and token from each tool’s settings yourself.** A silent uninstall records
+   the names in its log.
+3. Setup asks separately whether to delete `%LOCALAPPDATA%\BIO-CE`. The default **No** keeps your local data,
+   including connection names and author history. A silent uninstall (`unins000.exe /VERYSILENT`) always
+   keeps the data. Deleting the folder does not guarantee secure erasure.
 
-## Connect Codex CLI or Claude Code
-
-Install the host first and confirm `codex --version` or `claude --version` works in a new terminal. A host
-that is not installed is shown as **Not installed** and can simply be skipped; BIO CE works without one.
-
-On **Connections**, select **Connect** for a host (the first start offers **Connect all** for the tools it finds)
-and read the confirmation. When you confirm, BIO CE:
-
-1. backs up the host's settings to `%LOCALAPPDATA%\BIO-CE\connections\backups`;
-2. creates a connection with its own token and adds one stdio entry named `bio-ce` that starts
-   `MCP\BIO-CE-MCP.exe` for your personal database, plus the recall hooks and the memory instructions where the
-   host supports them;
-3. starts that server once with the official MCP SDK and runs a read-only search/read check. If any step
-   fails, everything it added is taken out again.
-
-A new connection is in **Auto memory**: the host may search and read your active memories and save what you stated
-or confirmed; secrets, document content and anything you didn't state or confirm are refused, nothing waits for
-review, and a retraction can be brought back. You can switch it to **Read only** or **Paused**, and turn its
-session hooks off. For Codex's code mode, see [Codex support](codex-support.md). Memories a host
-reads or writes become part of your conversation and **may be sent to the AI model provider that host uses**
-(for example OpenAI for Codex CLI or Anthropic for Claude Code) under that provider's terms. BIO CE itself
-never calls an AI model. **Disconnect** revokes the connection and removes only BIO CE's entries, after another
-backup.
+If you kept your data, you can use the original **Other AI tool** card after reinstalling. Select
+**Reissue token** and paste the new settings into the client. The old token stays blocked.
 
 ## Developer build
 
-Requirements: Windows 11 x64, the official python.org CPython 3.12 x64 installer build, and
-[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). The qualification
-workflow uses CPython 3.12.10 and Inno Setup 6.7.3. The screens' packages come from `requirements-webview.lock.txt`.
+Use Windows 11 x64, the official python.org CPython 3.12 x64 build and
+[Inno Setup](https://jrsoftware.org/inno-setup) 6.7. Release builds use CPython 3.12.10 and Inno Setup 6.7.3.
+The desktop dependencies are pinned in `requirements-webview.lock.txt`. Follow the
+[repository rules](https://github.com/stickleetoto/BIO-CE-Public/blob/main/AGENTS.md) and use a fresh PowerShell session at the repository root.
 
 ```powershell
+New-Item -ItemType Directory -Force .test-tmp\temp | Out-Null
+$bioCeTemp = (Resolve-Path .test-tmp\temp).Path
+$env:TEMP = $bioCeTemp
+$env:TMP = $bioCeTemp
+$env:TMPDIR = $bioCeTemp
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-mcp.lock.txt -r requirements-test.lock.txt -r requirements-build.lock.txt
 .\.venv\Scripts\python.exe -m pip install --no-build-isolation --no-deps -r requirements-webview.lock.txt
@@ -155,7 +237,8 @@ py -3.12 -m venv .venv
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\packaging\build_windows.ps1
 ```
 
-`build_windows.ps1` runs PyInstaller with a minimal `PATH`, refuses to package Universal CRT DLLs picked up
-from the build machine, generates the icon and version resources, collects third-party notices, compiles
-`packaging\BIO-CE.iss`, and writes the installer, `SHA256SUMS.txt`, and a per-file `build-manifest.json`.
-Use `-Python`, `-BuildRoot`, and `-DistRoot` to build from a separate environment or folder.
+`build_windows.ps1` runs PyInstaller with a minimal `PATH`, refuses Universal CRT DLLs picked up from the build
+machine, generates icon and version resources, collects third-party notices and compiles `packaging\BIO-CE.iss`.
+It writes the installer, `SHA256SUMS.txt` and a per-file `build-manifest.json`. Use `-Python`, `-BuildRoot`
+and `-DistRoot` for a separate environment or folder. See [developer setup](https://github.com/stickleetoto/BIO-CE-Public/blob/main/README.md#developer-setup)
+and [tests and benchmarks](https://github.com/stickleetoto/BIO-CE-Public/blob/main/README.md#tests-and-benchmarks).

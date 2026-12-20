@@ -1,19 +1,13 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # BIO CE v1.2.0 — Release notes
 
-Release date **2026-12-20**
-
 Version 1.2.0 adds support for other stdio MCP clients and changes how search combines results
 across spaces. It includes the 1.1.2 security changes and keeps the existing database schema.
 
-Download `BIO-CE-Setup-v1.2.0.exe` (31,237,835 bytes) and `SHA256SUMS.txt` from the
+Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the
 [same release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
 The installer is **unsigned**. Keep Windows protections enabled. Before running it, follow the
 [verification steps](docs/desktop-installation.md) and compare the entire SHA-256 value.
-
-```text
-6b3e5ad9136a184e83951aa544adf91501c7e097ff463293dde4ff36fe0418d0
-```
 
 If the values differ, do not run the file. For the security update that this release includes, see
 [1.1.2](RELEASE_NOTES_v1.1.2.md).
@@ -108,29 +102,21 @@ The v1.2 items are under "v1.2" in [Known limitations](docs/known-limitations.md
   example "a question was asked") still wait up to busy_timeout before the answer goes out.
 - Creating a space with a name or alias already used by a hidden project returns `name_unavailable`.
   This reveals that the requested name is taken. See [Known limitations](docs/known-limitations.md).
+- A shared index can change the order of readable results when other spaces change. The effect on
+  ranking in practice and any inference about restricted content have not been established.
+- Clipboard history or sync may retain copied connection tokens. If you suspect exposure, reissue
+  the token and replace the client settings.
 
 ## Source checks
 
-Sandboxed tests on SQLite 3.49.1 and 3.54.1 covered restricted project access, name collisions, paused
-writes, folder links, exports and data recovery. The development team also checked database integrity
-and backup restoration in a local endurance test with synthetic data.
-
-Claude's independent pre-release review covered the build commit, access checks, compatibility,
-search, CI logs, the installer hash and packaged files. The reviewer also ran the repository tests
-on SQLite 3.49.1. The review did not repeat the local endurance test or run the installer manually.
+Local tests on SQLite 3.49.1 and 3.54.1 covered restricted access, paused writes, folder links
+and recovery. An independent review examined the product source, access checks and compatibility.
+The local endurance test used synthetic data. It was not independently repeated.
 
 ## Installer checks
 
-The Windows Server 2025 release build used SQLite 3.54.1 in both the app and the MCP server.
-
-- Automated tests recorded **1,187 passed** and **13 skipped**, with 3,435 passing subtests.
-  The JUnit report contains 4,635 test cases including subtests, with zero failures and zero errors.
-- The packaged files passed **16/16** checks, including the manifest, licenses and bundled runtimes.
-- A fresh installation completed 8 of 10 steps. Two registration steps did not run.
-- Upgrades from 1.1.2, 1.1.1, 1.1.0 and 1.0.0 each completed 45 of 49 steps. Four registration
-  steps per version did not run. These checks covered rollback, backup recovery, uninstall and reinstall.
-- The installer scenarios recorded 188 passes, zero failures and **18 NOT RUN**. All 18 required
-  registration with real Claude Code or Codex clients.
+Check the [release page](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0) for
+the installer checksum and the checks performed on the distributed build.
 
 <a name="still-to-verify"></a>
 ## What remains unverified
