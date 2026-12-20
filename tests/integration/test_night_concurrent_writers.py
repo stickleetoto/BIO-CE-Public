@@ -14,7 +14,7 @@ MCP server processes, each driven over the real stdio protocol (``initialize``, 
 - zero silent drops; ``PRAGMA integrity_check`` is ``ok`` for both database files.
 
 The MCP connections use the default saving mode (curated) with Auto memory on, so a user-stated, high-confidence
-create or refinement is stored directly and a retraction request waits in the review queue.
+create or refinement is stored directly and a retraction takes effect immediately unless a brake applies.
 
 Auto memory allows 30 changes per connection per hour (``MAX_WRITES_PER_HOUR``). The contention runs lift that limit
 inside the server child process only (a test-side patch of the writer's default, no product change), so hundreds of
@@ -156,7 +156,7 @@ def app_writer_main(argv: list[str]) -> int:
 # MCP writer (client in the test process, server in a child process) -----------------------------------------------
 
 async def _mcp_writer(tag: str, params, count: int, seed: int, errlog, ready: asyncio.Event,
-                      go: asyncio.Event) -> list[dict]:
+                      go: asyncio.Event, operations: tuple[str, ...] | None = None) -> list[dict]:
     from mcp import Client, stdio_client
 
     rng = random.Random(seed)
@@ -166,7 +166,7 @@ async def _mcp_writer(tag: str, params, count: int, seed: int, errlog, ready: as
         ready.set()
         await go.wait()
         for index in range(count):
-            op = _choose(rng, len(pool))
+            op = _choose(rng, len(pool)) if operations is None else operations[index]
             marker = _marker(tag, index)
             entry: dict = {"writer": f"mcp-{tag}", "index": index, "op": op, "marker": marker, "t": time.time()}
             if op == "create":
@@ -203,8 +203,9 @@ async def _mcp_writer(tag: str, params, count: int, seed: int, errlog, ready: as
                     data = result.structured_content or {}
                     status = data.get("status")
                     # Rule change, v0.5 V1 (owner 2026-11-24): an MCP retraction happens at once ("retracted");
-                    # a brake refusal ("rejected") is an explicit answer that changes nothing.
+                    # a brake refusal ("refused") is an explicit answer that changes nothing.
                     entry.update(ok=status in ("created", "updated", "queued_for_review", "retracted"), status=status,
+                                 code=data.get("code"),
                                  memory_id=data.get("memory_id", entry.get("memory_id")),
                                  revision_id=data.get("revision_id"), review_id=data.get("review_id"),
                                  reasons=data.get("reasons"))
@@ -308,7 +309,7 @@ class ConcurrentWritersTests(unittest.TestCase):
         return process
 
     def _run(self, count: int, *, server_code: str = _SERVER_UNLIMITED, app_pace: float = 0.02,
-             hold: tuple[Path, float] | None = None) -> dict:
+             hold: tuple[Path, float] | None = None, mcp_operations: tuple[str, ...] | None = None) -> dict:
         """``hold``: a fifth connection takes the write lock on that file (BEGIN IMMEDIATE) just before the writers
         start and keeps it for that many seconds, longer than ``busy_timeout``."""
         go_file = self.root / "go"
@@ -322,7 +323,7 @@ class ConcurrentWritersTests(unittest.TestCase):
             ready = [asyncio.Event() for _ in self.connections]
             go = asyncio.Event()
             tasks = [asyncio.create_task(_mcp_writer(tag, self._server_params(cid, token, server_code), count,
-                                                     seed + 1 + number, errlog, ready[number], go))
+                                                     seed + 1 + number, errlog, ready[number], go, mcp_operations))
                      for number, (tag, (cid, token), errlog) in enumerate(zip("cd", self.connections, errlogs))]
             await asyncio.wait_for(asyncio.gather(*(event.wait() for event in ready)), timeout=60)
             app_ready = go_file.with_name(go_file.name + ".app-ready")
@@ -436,6 +437,7 @@ class ConcurrentWritersTests(unittest.TestCase):
                 "ops": dict(Counter(entry["op"] for entry in entries)),
                 "successes": sum(1 for entry in entries if entry.get("ok")),
                 "statuses": dict(Counter(entry.get("status") for entry in entries if "status" in entry)),
+                "refusals": [(e["index"], e["code"]) for e in entries if e.get("status") == "refused"],
                 "explicit_errors": dict(errors),
                 "lock_errors": sum(n for text, n in errors.items() if any(w in text.lower() for w in LOCK_WORDS)),
                 "max_ms": round(max(latencies), 1), "p95_ms": round(_percentile(latencies, 0.95), 1),
@@ -548,21 +550,36 @@ class ConcurrentWritersTests(unittest.TestCase):
         self.assertEqual(stored, 0, "the error said nothing was changed, but the memory was stored")
 
     def test_rate_limit_is_an_explicit_error_under_contention(self):
-        """The unpatched server: after 30 changes in an hour each connection gets an explicit error, not a drop."""
-        count = 40
-        summary = self._run(count, server_code=_SERVER_REAL)
+        """Each connection may change 30 memories and must see a rate refusal for every subsequent write."""
+        # More than three retractions would engage a different brake before the hourly cap.
+        first = ("create", "create", "update", "retract") * 3 + ("create", "update") * 9
+        requests = first + ("create", "update") * 5
+        count = len(requests)
+        summary = self._run(count, server_code=_SERVER_REAL, mcp_operations=requests)
+        self.assertEqual(summary["error_but_stored"], 0, summary)
         for name in ("mcp-c", "mcp-d"):
             writer = summary["writers"][name]
             # mcp 2.x shows the AI only "Error executing tool <name>" for an unexpected exception and logs the rest
             # on the server's stderr: put that in the message (2026-12-03: one such error, cause not visible).
             seen = {"writer": writer, "server_stderr_tail": summary.get("server_stderr_tail")}
             self.assertEqual(writer["successes"], 30, seen)
-            # Rule change, v0.5 V1: a brake refusal is its own explicit answer and does not count as a change.
-            # Rule change, v0.5 V4b (BIO_CE_V05_MODEL.md §1.1): the hourly limit is a refusal too (status "refused",
-            # code rate_limited), not a tool error; every call past the limit gets one of the two refusals.
             self.assertEqual(writer["statuses"].get("refused", 0), count - 30, seen)
-            self.assertFalse([text for text in writer["explicit_errors"] if "Too many automatic" in text], writer)
+            self.assertEqual(writer["refusals"], [(i, "rate_limited") for i in range(30, 40)], seen)
+            self.assertEqual(writer["explicit_errors"], {}, seen)
         self.assertEqual(summary["writers"]["app"]["successes"], count, summary["writers"]["app"])
+
+    def test_retraction_brake_can_prevent_reaching_the_hourly_limit(self):
+        """With 14 retractions in 40 attempts only 29 changes are possible, even without contention."""
+        requests = ("create", "retract") * 14 + ("create",) * 8 + ("update",) * 4
+        summary = self._run(len(requests), server_code=_SERVER_REAL, mcp_operations=requests)
+        self.assertEqual(summary["error_but_stored"], 0, summary)
+        for name in ("mcp-c", "mcp-d"):
+            writer = summary["writers"][name]
+            self.assertEqual(writer["successes"], 29, writer)
+            self.assertEqual(writer["statuses"], {"created": 22, "updated": 4, "retracted": 3, "refused": 11})
+            self.assertEqual(writer["refusals"], [(i, "brake") for i in range(7, 28, 2)], writer)
+            self.assertEqual(writer["explicit_errors"], {}, writer)
+        self.assertEqual(summary["writers"]["app"]["successes"], len(requests), summary["writers"]["app"])
 
 
 if __name__ == "__main__":
