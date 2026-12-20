@@ -7,25 +7,24 @@ Security fixes go to the latest release. Please update to it.
 
 | Version | Supported |
 |---|---|
-| 1.2.0 (unreleased) | Pending release qualification |
-| 1.1.2 (current) | Yes |
-| 1.1.1, 1.1.0, 1.0.0 | No; please update to 1.1.2 |
-| 0.x previews and release candidates | No; please update |
+| 1.2.0 (current) | Yes |
+| 1.1.2, 1.1.1, 1.1.0, 1.0.0 | No. Please update to 1.2.0. |
+| 0.x previews and release candidates | No. Please update. |
 
-See the [1.2.0 notes](RELEASE_NOTES_v1.2.0.md) for the checks still pending on this branch.
+The [1.2.0 release notes](RELEASE_NOTES_v1.2.0.md) explain how to verify the installer and what was tested.
+See [Known limitations](docs/known-limitations.md#v12-120) for the limits of space isolation.
 
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities **privately** through GitHub's
-[private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability):
+[private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately):
 open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue, pull
 request, or discussion for a security problem.
 
 Please include the BIO CE version, Windows version, what you did, what you expected, and what happened. Use
 synthetic data only. Never send real memories, host configuration files, connection tokens, or API keys.
 
-This is a volunteer-maintained preview: reports are handled on a best-effort basis, without a guaranteed response
-time. Please give a reasonable period for a fix before any public disclosure. There is no bug bounty.
+Volunteers handle reports on a best-effort basis. There is no guaranteed response time. Please give a reasonable period for a fix before any public disclosure. There is no bug bounty.
 
 ## Scope
 

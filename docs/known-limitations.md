@@ -1,28 +1,40 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # Known Limitations
 
-- Official support target is Windows 11 x64 for v0.3.0-rc1. Only Windows 11 Home build 26200 (Korean locale, 100% scale) was exercised. Windows 10 is not tested; Setup does not block it, but it is not supported.
+- BIO CE targets Windows 11 x64. Unattended installation checks used Windows Server 2025. Windows 10 is outside the support target. Setup does not block it.
 - The release build and test runtime is the official python.org CPython 3.12.10 x64 build (the last 3.12 release with Windows binaries). Package metadata requires Python >=3.12; Python 3.11 compatibility is not claimed.
 - CPU-first; no neural retrieval, embedding, model manager, or model API call. BIO CE never extracts memories from conversations itself; Auto memory writes come only from tool calls of a host in Auto memory (new connections start in it since v0.4.5; the user can switch a host to Read only or Paused).
 - Search uses SQLite FTS5 lexical ranking. Recall/MRR data measures exact synthetic targets, not semantic evaluation.
 - MCP uses local stdio only. There is no HTTP transport or remote listener. Per-connection tokens identify host connections; there are no user accounts or multi-user access control.
-- The MCP server serves one scope. Managed (v0.3) connections take it from their grant and refuse any other; servers without a connection take it from their launch arguments. Scope strings are never used as authentication.
+- A search without a space ranks readable project spaces together with General when permitted. Personal requires an explicit choice. A search in one space returns results from that space only. See [search scope](../RELEASE_NOTES_v1.2.0.md#search).
 - Reads revalidate freshness immediately before return; a write committed after that check is ordered after the read. Strict immediate revocation is unsupported.
 - Retraction blocks application reads but keeps earlier rows in SQLite; secure erasure is unsupported.
 - recorded_at may be caller-supplied and is not a trusted audit timestamp.
 - Conflicts are surfaced as lexical results; the store does not choose authoritative sources or resolve truth.
-- No encryption at rest, key management, retention, production monitoring, or deployment hardening. Desktop SQLite backup and validated restore exist, but there is no automated backup lifecycle or cloud backup.
-- The installer and executables are unsigned; SmartScreen may warn on downloaded copies. Installation on a clean Windows 11 VM or account without Python/Git/developer tools is NOT VERIFIED (no VM or Windows Sandbox was available on the Windows 11 Home test machine). The real-GUI install/update/uninstall run used the developer's own account.
+- Memories are stored locally without application-level encryption. BIO CE can make and validate local backups. It does not manage encryption keys or provide cloud backup. Protect the data folder, exports and backups.
+- Windows may display a SmartScreen warning for the unsigned installer. Installation on a clean Windows 10 or 11 PC without development tools remains unverified. Keep Windows protections enabled.
 - Display scaling of 125% and 150% is covered only by simulated-scale UI tests, not by changing the Windows display setting. BIO CE is system-DPI aware, not per-monitor aware.
 - Launching BIO CE from a process inside an MSIX app container (for example a terminal started by a packaged app) lets Windows redirect new `%LOCALAPPDATA%` folders into that package's private storage. BIO CE then stores its data in, and registers host connections with, the redirected path. Start BIO CE from the Start menu.
-- Uninstall leaves host MCP settings unchanged. Disconnect Codex/Claude from the Connections page before removing the app.
+- Disconnect AI tools before uninstalling. If you pasted settings into another MCP client yourself, remove those entries in the client. Uninstalling blocks its BIO CE token but cannot edit those settings.
 - Actual Codex CLI and Claude Code model-issued tool calls are not verified by the SDK suite.
-- Python dependency pins do not include artifact hashes or a package-index URL. The RC1 bundle includes license texts for its pinned Python dependencies, CPython 3.12.10 and its incorporated libraries, Tcl/Tk, the PyInstaller bootloader, and Inno Setup. Licenses of Rust crates statically linked into `pydantic-core`, `rpds-py`, and `cryptography` are represented only by those distributions' own license files.
+- The Python dependency pins do not include artifact hashes or a package-index URL. See [License](../README.md#license) for license information.
 - The installer is not byte-for-byte reproducible across machines; `build-manifest.json` records per-file hashes so two builds can be compared.
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
-- GitHub Actions CI: **PASS** on commit `9a59ed4` ([run 40283656213](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/40283656213), 2026-10-26, `windows-2025`, CPython 3.12.10): 100 passed, 3 skipped. The skips are expected on a hosted runner: two host-connection tests need the Codex and Claude Code CLIs, and the packaged-EXE test needs a local installer build; all three pass locally. The CI runner has no display scaling, no real desktop session, and no AI host CLIs, so it does not replace the installer E2E. Windows 10 remains NOT RUN.
+- Earlier Windows and runner checks are historical. See [1.2.0 installer checks](../RELEASE_NOTES_v1.2.0.md#installer-checks) for this release.
 
 ## v1.2 (1.2.0)
+
+- **Search ranking uses statistics from the shared index.** BIO CE restricts matches to spaces the
+  connection can read. SQLite's [FTS5 BM25](https://www.sqlite.org/fts5.html#the_bm25_function)
+  uses word frequencies and average document length across the index, including spaces outside
+  that connection's access. Changes in another space can therefore affect the order of readable
+  matches, even when those matches have not changed. The MCP search response omits ranking scores.
+  The review did not establish how often this changes the order in practice or demonstrate that
+  a caller could infer the contents of a restricted space from the order.
+
+- **Copying connection settings can leave the token in the Windows clipboard.** Clipboard history
+  or sync may retain a copy. Keep copied settings out of chats and issue reports. If you suspect exposure,
+  choose **Reissue token** and update the other tool's settings.
 
 - **Space names and aliases must be unique.** When an Auto memory connection tries to create a space
   with a name or alias used by an active project it cannot read, `bio_space_create` returns
@@ -36,8 +48,8 @@
   before the answer goes out. Noting which program uses a connection no longer waits.
 - **"Other AI tool" connections**: BIO CE never writes the other tool's settings, so it cannot remove its entry
   there; uninstalling blocks those tokens and names the tools. Only Grok Build 1.0.104 was tried with a real tool.
-- **A search without space covers every readable space**, so on very large data it does more work than 1.1.1's
-  search, which stopped once General had enough results: with 10,000 memories, about 12 ms against 6 ms (median).
+- **Searching without a space can take longer** as the number of readable spaces and memories grows.
+  Choose a space when you only need results from that project.
 
 ## v1.1.2 (security release)
 
