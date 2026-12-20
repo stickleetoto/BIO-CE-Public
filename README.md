@@ -1,4 +1,5 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
+<p align="center"><strong>English</strong> · <a href="README.ko.md" lang="ko">한국어</a></p>
 
 <a name="bio-community-edition"></a>
 <img src="docs/brand/bio-ce.webp" width="100%" alt="BIO Community Edition — blue BIO CE logo beside a stack of memory documents">
