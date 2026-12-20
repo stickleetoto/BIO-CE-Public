@@ -18,7 +18,7 @@ on:
         # Owner 2026-12-17 (v1.1.1 release) for v1.2: also from v1.1.1.
         description: "Published releases to upgrade from and roll back to (comma-separated)"
         required: true
-        default: "v1.1.1,v1.1.0,v1.0.0"
+        default: "v1.1.2,v1.1.1,v1.1.0,v1.0.0"
 
 permissions:
   contents: read
@@ -160,6 +160,7 @@ jobs:
             'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'
             'v1.1.0' = 'e6827658d873fd6645d40a623faab5d108c575b8bc556628a1f481974eaca378'
             'v1.1.1' = '63dbe35efa868267603404b295587809746c40acc38768ebc6d8da787bbaaef4'
+            'v1.1.2' = '252b94af0bc781ac0baefe5d6e47259c3d71979852227a8fa374b30508cf885b'
           }
           $releases = @($env:PREVIOUS_RELEASE -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
           if (-not $releases) { throw "no previous release given" }
