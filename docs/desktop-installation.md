@@ -3,10 +3,13 @@
 
 ## Status
 
-v1.1.0 is the current release for Windows 11 x64. It has been built and exercised only on
-Windows 11 x64 (build 26200). Windows 10 has **not** been tested, and installation on a clean Windows
-account or VM with no Python, Git, or developer tools is **not yet verified**. See the
-[v1.1.0 release notes](../RELEASE_NOTES_v1.1.0.md) for exactly what was and was not verified.
+Use the [latest published Windows installer](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
+The examples use [v1.1.2](../RELEASE_NOTES_v1.1.2.md), the current release. This branch also contains
+the [unreleased v1.2.0 source](../RELEASE_NOTES_v1.2.0.md).
+
+This guide targets Windows 11 x64. The v1.1.2 installer was tested unattended on Windows Server 2025.
+Source tests on Windows 10 do not verify installation there. Installation on a clean PC without Python
+and Git is still unverified.
 
 The installer and programs are **not code-signed**. When the installer is downloaded from the internet,
 Windows SmartScreen may warn that the publisher is unknown. BIO CE never asks you to turn off SmartScreen,
@@ -14,12 +17,12 @@ Microsoft Defender, or any other Windows security feature. If you are not sure t
 run it; compare its SHA-256 with the `SHA256SUMS.txt` published with the release first:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.1.0.exe
+Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.1.2.exe
 ```
 
 ## Install
 
-1. Double-click `BIO-CE-Setup-v1.1.0.exe`. No administrator rights are requested, and no Python, Git,
+1. Double-click `BIO-CE-Setup-v1.1.2.exe`. No administrator rights are requested, and no Python, Git,
    or other runtime is needed. The wizard is shown in Korean on Korean Windows and in English otherwise.
 2. Keep the default folder or choose another one. The default is:
 
@@ -129,8 +132,8 @@ backup.
 ## Developer build
 
 Requirements: Windows 11 x64, the official python.org CPython 3.12 x64 installer build, and
-[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). v1.1.0 is built
-with CPython 3.12.10 and Inno Setup 6.7.3; the screens' packages come from `requirements-webview.lock.txt`.
+[Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 (per-user or per-machine install). The qualification
+workflow uses CPython 3.12.10 and Inno Setup 6.7.3. The screens' packages come from `requirements-webview.lock.txt`.
 
 ```powershell
 py -3.12 -m venv .venv

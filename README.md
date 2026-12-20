@@ -13,6 +13,10 @@ fixes, how to update, and what is and isn't verified: [v1.1.2 release notes](REL
 [v1.1.1](RELEASE_NOTES_v1.1.1.md) release notes; the changes of v1.0.0 are in the
 [v1.0.0 release notes](RELEASE_NOTES_v1.0.0.md).
 
+This branch prepares **v1.2.0**. The [1.2.0 notes](RELEASE_NOTES_v1.2.0.md) describe connections for
+other stdio MCP clients, changes to search across spaces, and the checks still pending. For installation,
+use the [latest published release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
+
 | Area | Status (v1.1.2) |
 |---|---|
 | Windows versions actually exercised | v1.1.2: the installer and the installed app on a GitHub-hosted Windows Server 2025 runner, unattended; source tests there and on a Windows 10 Pro PC. Earlier releases: Windows 11 Home x64, build 26200, Korean locale, 100% display scale |

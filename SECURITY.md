@@ -7,11 +7,12 @@ Security fixes go to the latest release. Please update to it.
 
 | Version | Supported |
 |---|---|
+| 1.2.0 (unreleased) | Pending release qualification |
 | 1.1.2 (current) | Yes |
 | 1.1.1, 1.1.0, 1.0.0 | No; please update to 1.1.2 |
 | 0.x previews and release candidates | No; please update |
 
-This branch tracks the 1.2.0rc3 release candidate. Source checks alone do not qualify a Windows installer for release.
+See the [1.2.0 notes](RELEASE_NOTES_v1.2.0.md) for the checks still pending on this branch.
 
 ## Reporting a vulnerability
 

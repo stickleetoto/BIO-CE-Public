@@ -1,8 +1,12 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.2.0rc3 — Release candidate notes
+# BIO CE v1.2.0 — Release notes (unreleased)
 
 This candidate adds support for other stdio MCP clients and changes how search combines results
 across spaces. It includes the 1.1.2 security changes and keeps the existing database schema.
+
+The current public release is [1.1.2](RELEASE_NOTES_v1.1.2.md). The expected Windows installer name
+for this version is `BIO-CE-Setup-v1.2.0.exe`. After publication, compare its SHA-256 with the entry
+in `SHA256SUMS.txt` from the same release before running it. Keep your Windows protections enabled.
 
 ## Security (the same fix as 1.1.2)
 
@@ -106,6 +110,6 @@ These are developer checks. Final build qualification and independent review are
 
 - Independent security review of the final source, including permission changes during a request.
 - Desktop screens, exports, the packaged application, upgrades, rollback, uninstall and reinstall.
-- Release qualification with the published 1.1.2 installer pinned after it becomes available.
+- Upgrade and rollback with the pinned installers for v1.1.2, v1.1.1, v1.1.0 and v1.0.0.
 - Real AI clients, extended endurance testing and a clean Windows PC without Python or Git.
 - Performance and search quality for the final candidate. Earlier measurements do not qualify this build.
