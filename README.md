@@ -7,24 +7,24 @@ into spaces you can see and manage. BIO CE keeps the memories in SQLite files in
 desktop app shows them, who wrote each version, and lets you go back, mark a memory wrong, move it, or forget it
 completely.
 
-**v1.1.2** is the current release. It is a security release: if you use 1.1.1, 1.1.0 or 1.0.0, please update. What it
-fixes, how to update, and what is and isn't verified: [v1.1.2 release notes](RELEASE_NOTES_v1.1.2.md) and
-[Known limitations](docs/known-limitations.md). What v1.1 changed is in the [v1.1.0](RELEASE_NOTES_v1.1.0.md) and
-[v1.1.1](RELEASE_NOTES_v1.1.1.md) release notes; the changes of v1.0.0 are in the
-[v1.0.0 release notes](RELEASE_NOTES_v1.0.0.md).
+**v1.2.0** is the current release. Connect other local stdio MCP clients and search across the spaces
+your connection can read. It includes the [v1.1.2 security fixes](RELEASE_NOTES_v1.1.2.md).
 
-This branch prepares **v1.2.0**. The [1.2.0 notes](RELEASE_NOTES_v1.2.0.md) describe connections for
-other stdio MCP clients, changes to search across spaces, and the checks still pending. For installation,
-use the [latest published release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
+[Download for Windows](https://github.com/stickleetoto/BIO-CE-Public/releases/latest) ·
+[Install and verify](docs/desktop-installation.md) · [Release notes](RELEASE_NOTES_v1.2.0.md) ·
+[Known limitations](docs/known-limitations.md) · [Security](SECURITY.md)
 
-| Area | Status (v1.1.2) |
+Earlier releases include [v1.1.1](RELEASE_NOTES_v1.1.1.md), [v1.1.0](RELEASE_NOTES_v1.1.0.md)
+and [v1.0.0](RELEASE_NOTES_v1.0.0.md).
+
+| Area | Status (v1.2.0) |
 |---|---|
-| Windows versions actually exercised | v1.1.2: the installer and the installed app on a GitHub-hosted Windows Server 2025 runner, unattended; source tests there and on a Windows 10 Pro PC. Earlier releases: Windows 11 Home x64, build 26200, Korean locale, 100% display scale |
-| Automated tests (official CPython 3.12.10, sandboxed) | PASS on the owner's PC; numbers in each candidate report |
-| Installer upgrade from v1.1.1, v1.1.0 and v1.0.0, rollback to each, uninstall, reinstall on a GitHub-hosted runner | PASS (the release build's run; numbers in the release notes) |
-| A clean Windows PC or account without Python and Git | **NOT VERIFIED** |
-| Windows 10, 125%/150% display scaling | **NOT VERIFIED** |
-| Code signing | **Not signed** |
+| Windows 11 x64 | Target platform. Automated installation used Windows Server 2025. |
+| Upgrades and rollback | Checked with 1.1.2, 1.1.1, 1.1.0 and 1.0.0, including backup recovery and reinstall. |
+| Registration in real Codex and Claude Code clients | **NOT RUN** in installer checks (18 steps). |
+| Clean PC without Python or Git, installed screens and exports, 125% and 150% scaling | **Not verified** |
+| Windows 10 | Outside the support target. Installation unverified. |
+| Code signing | **Unsigned**. Check the installer against the release checksum before running it. |
 
 Release gates (source publication and installer pre-release are approved separately):
 [Public Release Gates](docs/audit/public-release-gates.md).

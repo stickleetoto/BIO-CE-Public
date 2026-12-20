@@ -4,12 +4,14 @@
 ## Status
 
 Use the [latest published Windows installer](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
-The examples use [v1.1.2](../RELEASE_NOTES_v1.1.2.md), the current release. This branch also contains
-the [unreleased v1.2.0 source](../RELEASE_NOTES_v1.2.0.md).
+Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the same
+[v1.2.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
+Read the [release notes](../RELEASE_NOTES_v1.2.0.md) for upgrade and rollback coverage.
+This version includes the [v1.1.2 security fixes](../RELEASE_NOTES_v1.1.2.md).
 
-This guide targets Windows 11 x64. The v1.1.2 installer was tested unattended on Windows Server 2025.
-Source tests on Windows 10 do not verify installation there. Installation on a clean PC without Python
-and Git is still unverified.
+BIO CE targets Windows 11 x64. The automated installer checks ran on Windows Server 2025.
+A clean PC without Python and Git and actual client registration remain unverified.
+Windows 10 is outside the support target.
 
 The installer and programs are **not code-signed**. When the installer is downloaded from the internet,
 Windows SmartScreen may warn that the publisher is unknown. BIO CE never asks you to turn off SmartScreen,
@@ -17,13 +19,21 @@ Microsoft Defender, or any other Windows security feature. If you are not sure t
 run it; compare its SHA-256 with the `SHA256SUMS.txt` published with the release first:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.1.2.exe
+Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
 ```
+
+The v1.2.0 installer is 31,237,835 bytes. Its SHA-256 is
+
+```text
+6b3e5ad9136a184e83951aa544adf91501c7e097ff463293dde4ff36fe0418d0
+```
+
+If the complete value differs, do not run the installer. Back up existing memories before upgrading.
 
 ## Install
 
-1. Double-click `BIO-CE-Setup-v1.1.2.exe`. No administrator rights are requested, and no Python, Git,
-   or other runtime is needed. The wizard is shown in Korean on Korean Windows and in English otherwise.
+1. Double-click `BIO-CE-Setup-v1.2.0.exe`. No administrator rights are requested, and no separate Python or Git
+   installation is required. The desktop interface uses the Microsoft Edge WebView2 Runtime. The wizard is shown in Korean on Korean Windows and in English otherwise.
 2. Keep the default folder or choose another one. The default is:
 
    ```text

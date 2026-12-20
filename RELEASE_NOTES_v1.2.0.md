@@ -1,12 +1,22 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
-# BIO CE v1.2.0 — Release notes (unreleased)
+# BIO CE v1.2.0 — Release notes
 
-This candidate adds support for other stdio MCP clients and changes how search combines results
+Release date **2026-12-20**
+
+Version 1.2.0 adds support for other stdio MCP clients and changes how search combines results
 across spaces. It includes the 1.1.2 security changes and keeps the existing database schema.
 
-The current public release is [1.1.2](RELEASE_NOTES_v1.1.2.md). The expected Windows installer name
-for this version is `BIO-CE-Setup-v1.2.0.exe`. After publication, compare its SHA-256 with the entry
-in `SHA256SUMS.txt` from the same release before running it. Keep your Windows protections enabled.
+Download `BIO-CE-Setup-v1.2.0.exe` (31,237,835 bytes) and `SHA256SUMS.txt` from the
+[same release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
+The installer is **unsigned**. Keep Windows protections enabled. Before running it, follow the
+[verification steps](docs/desktop-installation.md) and compare the entire SHA-256 value.
+
+```text
+6b3e5ad9136a184e83951aa544adf91501c7e097ff463293dde4ff36fe0418d0
+```
+
+If the values differ, do not run the file. For the security update that this release includes, see
+[1.1.2](RELEASE_NOTES_v1.1.2.md).
 
 ## Security (the same fix as 1.1.2)
 
@@ -54,7 +64,7 @@ in `SHA256SUMS.txt` from the same release before running it. Keep your Windows p
 
 ## Search
 
-- **Without a space, every space is ranked together.** An AI tool that searches without naming a space now gets one
+- **A search without a space ranks readable project spaces and General together.** An AI tool that searches without naming a space now gets one
   ranking over General and every other space its connection may read, by the same score as before (keyword match,
   title counted more than the text, a small boost for recent changes). Before, results were filled space by space:
   General first, then the "always" spaces, then the others by name, so a better match in a later space could be left
@@ -83,7 +93,7 @@ in `SHA256SUMS.txt` from the same release before running it. Keep your Windows p
 
 ## Coming from 1.1.2 or 1.1.1
 
-- The database format is unchanged. Keep a backup before upgrading. Installer rollback still needs verification.
+- The database format is unchanged. Make a backup before upgrading. See the checks below for rollback coverage.
 - An AI tool that searched without a space may now get results from more spaces, in a different order; one that
   searched in a space now gets only that space.
 - The 1.1 series uses its earlier search order. Only 1.2 has the dedicated Other AI tool card.
@@ -101,15 +111,35 @@ The v1.2 items are under "v1.2" in [Known limitations](docs/known-limitations.md
 
 ## Source checks
 
-On a developer PC, sandboxed source tests with synthetic data checked structured refusals for name
-collisions, paused writes, and session guidance for both visible and hidden folder links. The checks
-included the general non-UI suite, time-sensitive tests and data-safety tests on SQLite 3.49.1.
-These are developer checks. Final build qualification and independent review are separate.
+Sandboxed tests on SQLite 3.49.1 and 3.54.1 covered restricted project access, name collisions, paused
+writes, folder links, exports and data recovery. The development team also checked database integrity
+and backup restoration in a local endurance test with synthetic data.
 
-## Still to verify
+Claude's independent pre-release review covered the build commit, access checks, compatibility,
+search, CI logs, the installer hash and packaged files. The reviewer also ran the repository tests
+on SQLite 3.49.1. The review did not repeat the local endurance test or run the installer manually.
 
-- Independent security review of the final source, including permission changes during a request.
-- Desktop screens, exports, the packaged application, upgrades, rollback, uninstall and reinstall.
-- Upgrade and rollback with the pinned installers for v1.1.2, v1.1.1, v1.1.0 and v1.0.0.
-- Real AI clients, extended endurance testing and a clean Windows PC without Python or Git.
-- Performance and search quality for the final candidate. Earlier measurements do not qualify this build.
+## Installer checks
+
+The Windows Server 2025 release build used SQLite 3.54.1 in both the app and the MCP server.
+
+- Automated tests recorded **1,187 passed** and **13 skipped**, with 3,435 passing subtests.
+  The JUnit report contains 4,635 test cases including subtests, with zero failures and zero errors.
+- The packaged files passed **16/16** checks, including the manifest, licenses and bundled runtimes.
+- A fresh installation completed 8 of 10 steps. Two registration steps did not run.
+- Upgrades from 1.1.2, 1.1.1, 1.1.0 and 1.0.0 each completed 45 of 49 steps. Four registration
+  steps per version did not run. These checks covered rollback, backup recovery, uninstall and reinstall.
+- The installer scenarios recorded 188 passes, zero failures and **18 NOT RUN**. All 18 required
+  registration with real Claude Code or Codex clients.
+
+<a name="still-to-verify"></a>
+## What remains unverified
+
+- Real client registration, reconnection and model-driven use in each supported AI tool.
+- A clean Windows 11 PC without development tools, manual checks of the installed desktop screens
+  and exports, and actual 125% and 150% display scaling. Windows 10 installation is unverified and
+  outside the support target.
+- The independent review inspected permission changes during a request in the source only.
+  The local endurance run has no independent repetition. The installer is unsigned.
+
+See [known limitations](docs/known-limitations.md).
