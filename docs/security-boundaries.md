@@ -3,15 +3,17 @@
 
 ## Guarantees implemented
 
-- The MCP process binds one local database and exactly one project/namespace pair at startup. A connection made
-  by the desktop app takes that pair from its authenticated grant; a server without a connection takes it from its
-  launch arguments. Requests may omit the pair; any other pair is refused. Identifiers and text are length- and
-  format-checked.
-- Each desktop-app connection has its own random token (only its SHA-256 is stored) and a mode: **Read only**
-  (default), **Auto memory**, or **Paused**. The grant is re-read on every tool call, so pausing or disconnecting
-  applies to running sessions. Servers without a connection (v0.2 entries) are read-only.
-- The adapter registers six tools: `bio_memory_search`, `bio_memory_read`, and `bio_memory_history` for reading,
-  and `bio_memory_create`, `bio_memory_update`, and `bio_memory_retract`, which work only in Auto memory mode.
+- A connected server binds a local database and checks its connection on startup and on each
+  tool call. A project or namespace selects a scope within the connection's grants. An unscoped
+  search ranks readable project spaces and General together where permitted. Personal requires
+  an explicit request and permission. A scoped search returns results only from the selected space.
+  See [known limitations](known-limitations.md) for the effect of shared index statistics on ranking.
+- A desktop connection uses a random token. The control database stores its SHA-256 digest.
+  New connections normally start in **Auto memory**. If built-in approval setup fails, check for
+  **Read only** on the card. **Paused** suspends access. Disconnecting or replacing a token
+  blocks the old credential on the next call. Legacy servers without a connection are read-only.
+- Read operations include search, read, history and listing. Memory changes such as create,
+  update, move and retract require Auto memory and the necessary access.
   Writes pass BIO CE's memory policy (secrets, document- or tool-sourced content, and injected instructions are
   refused) and run in one revision-checked `BEGIN IMMEDIATE` transaction each. Only what the user stated or
   confirmed is stored; anything else, and a conflict the AI cannot settle, is refused with what to do next. An AI
@@ -28,9 +30,12 @@ Scope strings never authenticate anyone. Connection tokens live in plain text in
 
 The freshness check defines a read's linearization point at the first SELECT of its final validation transaction. A write committed before that point is observed and blocks the read. A write committed after it is ordered after the read, even if response delivery occurs later. Strict real-time revocation at tombstone commit is not promised.
 
-Retraction is not secure erasure: historical rows remain in SQLite and can be inspected by a process with direct database access. The preview has no encryption at rest, key management, authorization server, network transport, external audit sink, backup lifecycle, or production availability guarantee.
+Retraction is not secure erasure: historical rows remain in SQLite and can be inspected by a process with direct database access. BIO CE stores memories and backups without encryption at rest. Protect them with your Windows account and file permissions.
 
-BIO CE does not read host conversation files and calls no model (v0.5 removed v0.4.5's optional capture; [Conversation capture](conversation-capture.md) says what it left). Memories enter BIO CE only when the user saves them or when a connected host in Auto memory calls a write tool (since v0.4.5 connecting turns Auto memory on; the user can switch a host to Read only or Paused). See [Auto Memory](auto-memory.md).
+BIO CE does not read host conversation files or call a model. A connected client may send
+retrieved memories to its model provider. Memories enter through imports or requests from a tool
+in Auto memory mode. See [Auto Memory](auto-memory.md) and [desktop security](desktop-security.md).
+Manual connection snippets include the token. Clipboard history or sync can retain it after copying.
 
 ## Verification boundary
 

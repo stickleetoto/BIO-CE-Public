@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -375,6 +376,28 @@ def host_registration(run: Run, root: Path, app_exe: Path, tag: str) -> None:
         sys.frozen = False
 
 
+def verify_installed_guides(source: Path, installed_dir: Path, files: list[dict]) -> tuple[bool, dict]:
+    """A stale guide can agree with a stale manifest. Also compare to this run's checkout."""
+    evidence = {}
+    for name in ("desktop-installation.md", "desktop-security.md"):
+        entries = [item for item in files if item["path"] == name]
+        if len(entries) != 1 or not (installed_dir / name).is_file() or not (source / name).is_file():
+            evidence[name] = {"ok": False, "manifest_entries": len(entries)}
+            continue
+        entry = entries[0]
+        original = (source / name).read_bytes()
+        copied = (installed_dir / name).read_bytes()
+        digest = hashlib.sha256(copied).hexdigest()
+        evidence[name] = {
+            "ok": original == copied and len(copied) == entry["bytes"] and digest == entry["sha256"],
+            "bytes": len(copied),
+            "installed_sha256": digest,
+            "source_sha256": hashlib.sha256(original).hexdigest(),
+            "manifest_sha256": entry["sha256"],
+        }
+    return all(row["ok"] for row in evidence.values()), evidence
+
+
 def clean_install(out: Path, candidate: Path, manifest: Path) -> int:
     """First install of the candidate where BIO CE never was, then uninstall and leave the machine as found."""
     run = Run(out)
@@ -388,14 +411,16 @@ def clean_install(out: Path, candidate: Path, manifest: Path) -> int:
 
     gui_env = dict(os.environ, CLAUDE_CONFIG_DIR=str(out / "gui-profile" / ".claude"),
                    CODEX_HOME=str(out / "gui-profile" / "codex"))
-    expected = json.loads(manifest.read_text(encoding="utf-8-sig"))["version"]
+    build = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    expected = build["version"]
     try:
         ok = base.install(run, candidate, "clean-install")
         total, mismatched = base.installed_matches_manifest(manifest)
+        guides_ok, guides = verify_installed_guides(HERE.parents[1] / "docs", APP_DIR, build["files"])
         entry = uninstall_entry() or {}
-        run.step("clean-install-candidate", ok and not mismatched and entry.get("DisplayVersion") == expected
+        run.step("clean-install-candidate", ok and guides_ok and not mismatched and entry.get("DisplayVersion") == expected
                  and base.SHORTCUT.is_file(), version=entry.get("DisplayVersion"), files=total,
-                 mismatched=mismatched[:10])
+                 mismatched=mismatched[:10], guides=guides)
         fresh = out / "first-run-profile"
         fresh.mkdir(exist_ok=True)
         consent = base.launch_and_capture(run, dict(gui_env, LOCALAPPDATA=str(fresh)), "gui-first-run-notice")
