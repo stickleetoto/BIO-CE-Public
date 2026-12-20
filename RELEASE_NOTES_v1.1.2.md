@@ -85,11 +85,11 @@ passed), made in private before the fix was public: `BIO-CE-Setup-v1.1.2.exe`, 3
 
 | What | How | Result |
 |---|---|---|
-| Unit, integration and data-safety tests | the release qualification runner | 4,443 tests, 0 failed (13 skipped) |
+| Unit, integration and data-safety tests | the release qualification runner | 1,101 passed, 13 skipped, 3,329 subtests passed; 0 failed |
 | Clean install of the release build, unattended | the release qualification runner | 10 checks, 0 failed (2 not run: no Claude or Codex app on the runner) |
 | Upgrade from the published v1.1.1, v1.1.0 and v1.0.0 installers, roll back to each, uninstall, reinstall | the release qualification runner, synthetic data | 39 checks for each, 0 failed (4 not run for each, same reason) |
 | The installer's contents: hashes, no private data, licenses, no test code | the release qualification runner | 16 of 16 passed; SQLite 3.54.1 in both programs |
-| Each defect above, for connections with and without access (the 13 MCP tools and both hooks) | an independent review of the final source, sandboxed, synthetic data, SQLite 3.54.1 and 3.49.1 | 904 checks, registered before the runs, 0 failed |
+| Each defect above, for connections with and without access (the 13 MCP tools and both hooks) | an independent review of the final source, sandboxed, synthetic data, SQLite 3.54.1 and 3.49.1 | 452 of 452 checks passed, registered before the runs (226 on each SQLite version) |
 | A space the connection may not read against the same data without that space: every tool, every way of naming it, paused connections, folder links | the same review | no answer differed |
 | Data and connections made by 1.1.1, then 1.1.2, then 1.1.1 again | each version's code in sandboxed user folders, without installing | every memory found, file formats unchanged |
 
