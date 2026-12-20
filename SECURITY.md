@@ -3,8 +3,15 @@
 
 ## Supported versions
 
-Security fixes go to the latest release. Use the latest published build. This branch tracks the
-1.2.0rc3 release candidate. Source checks alone do not qualify a Windows installer for release.
+Security fixes go to the latest release. Please update to it.
+
+| Version | Supported |
+|---|---|
+| 1.1.2 (current) | Yes |
+| 1.1.1, 1.1.0, 1.0.0 | No; please update to 1.1.2 |
+| 0.x previews and release candidates | No; please update |
+
+This branch tracks the 1.2.0rc3 release candidate. Source checks alone do not qualify a Windows installer for release.
 
 ## Reporting a vulnerability
 

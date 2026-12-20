@@ -39,6 +39,10 @@
 - **A search without space covers every readable space**, so on very large data it does more work than 1.1.1's
   search, which stopped once General had enough results: with 10,000 memories, about 12 ms against 6 ms (median).
 
+## v1.1.2 (security release)
+
+The [space name and alias limitation](#v12-120) also applies to 1.1.2.
+
 ## v1.1 (1.1.0)
 
 - **Only the same text is checked inside the save (D-164).** When two AI apps save the same new memory at the same
