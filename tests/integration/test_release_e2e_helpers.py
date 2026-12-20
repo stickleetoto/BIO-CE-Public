@@ -13,6 +13,7 @@ uninstall log reader finds the names in the lines packaging/BIO-CE.iss writes.""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,49 @@ from bio_ce.desktop import AppDataPaths, DesktopMemoryService
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host_harness"))
 import release_e2e as harness  # noqa: E402
+
+
+class InstalledGuideTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="bio-ce-guides-")
+        self.addCleanup(temp.cleanup)
+        self.source = Path(temp.name) / "docs"
+        self.app = Path(temp.name) / "app"
+        self.source.mkdir()
+        self.app.mkdir()
+        self.entries = []
+        for name in ("desktop-installation.md", "desktop-security.md"):
+            data = (name + " 안내\r\n").encode()
+            for folder in self.source, self.app:
+                (folder / name).write_bytes(data)
+            self.entries.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+
+    def test_installed_guides_report_all_three_digests(self):
+        ok, evidence = harness.verify_installed_guides(self.source, self.app, self.entries)
+        self.assertTrue(ok)
+        self.assertEqual(set(evidence), {entry["path"] for entry in self.entries})
+        for entry in self.entries:
+            row = evidence[entry["path"]]
+            for key in ("source_sha256", "manifest_sha256", "installed_sha256"):
+                self.assertEqual(row[key], entry["sha256"])
+            self.assertEqual(row["bytes"], entry["bytes"])
+
+    def test_matching_stale_payload_and_manifest_do_not_override_the_checkout(self):
+        (self.source / "desktop-installation.md").write_bytes(b"new guide")
+        self.assertFalse(harness.verify_installed_guides(self.source, self.app, self.entries)[0])
+
+    def test_wrong_or_missing_installed_security_guide(self):
+        installed = self.app / "desktop-security.md"
+        installed.write_bytes(installed.read_bytes().replace(b"\r\n", b"\n"))
+        self.assertFalse(harness.verify_installed_guides(self.source, self.app, self.entries)[0])
+        installed.unlink()
+        self.assertFalse(harness.verify_installed_guides(self.source, self.app, self.entries)[0])
+
+    def test_missing_duplicate_or_incorrect_manifest_entry(self):
+        first, second = self.entries
+        for entries in ([first], [first, second, first], [first, dict(second, bytes=0)],
+                        [dict(first, sha256="0" * 64), second]):
+            self.assertFalse(harness.verify_installed_guides(self.source, self.app, entries)[0])
 
 
 class PureHelperTests(unittest.TestCase):
