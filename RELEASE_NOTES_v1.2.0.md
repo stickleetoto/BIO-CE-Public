@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # BIO CE v1.2.0 — Release notes
 
-Release date **2026-12-20**
+Release date **2026-12-21**
 
 Version 1.2.0 adds support for other stdio MCP clients and changes how search combines results
 across spaces. It includes the 1.1.2 security changes and keeps the existing database schema.
