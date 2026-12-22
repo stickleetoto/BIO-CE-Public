@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 from bio_ce.authorship import (
     AUTHOR,
@@ -31,6 +31,8 @@ from bio_ce.control_store import (
     BRAKE_LIMITS,
     BRAKE_RETRACT,
     BRAKE_WINDOW_MINUTES,
+    DEFAULT_NAMESPACE,
+    DEFAULT_PROJECT,
     AccessDenied,
     ControlStore,
 )
@@ -101,6 +103,9 @@ def trusted_category(revision: Any) -> str:
     return _category_of(revision)
 
 
+CandidateRoute = Literal["legacy", "per_scope", "single_match", "adaptive"]
+
+
 class AutoMemoryWriter:
     """Write path for one authenticated host connection."""
 
@@ -113,7 +118,13 @@ class AutoMemoryWriter:
         connection_id: str,
         max_writes_per_hour: int = MAX_WRITES_PER_HOUR,
         client: Mapping[str, Any] | None = None,
+        candidate_route: CandidateRoute = "legacy",
+        revalidate: Callable[[], None] | None = None,
     ) -> None:
+        if candidate_route not in ("legacy", "per_scope", "single_match", "adaptive"):
+            raise ValueError("unknown candidate route")
+        self._route = candidate_route
+        self._revalidate = revalidate
         self.database = Path(database).expanduser().resolve()
         self.control = control
         self.scope = scope
@@ -157,33 +168,54 @@ class AutoMemoryWriter:
             # waits and then finds this one's memory. The control write lock is taken first (a locked control file
             # fails before anything is stored, and every writer takes the two locks in the same order).
             mark = store.change_mark()
-            spaces = self._readable_spaces()
-            existing, where = self._similar_everywhere(store, f"{title}\n{content}", spaces)
-            decision = decide_create(
-                title=title, content=content, category=category, confidence=confidence,
-                evidence=evidence, existing=existing,
-            )
-            detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
-                                  decision=decision.summary, paths_redacted=prepared.paths_redacted)
-            if decision.action == REJECT:
-                return self._rejected(host, "create", decision, title, detail)
-            if decision.action == DUPLICATE:
-                return self._already_exists(host, store, decision.duplicate_of, where[decision.duplicate_of], title,
-                                            detail, decision.reasons)
-            with self.control.held_write(), store.together():
-                same = self._same_text_since(store, mark, spaces, title, content)
-                if same is not None:
-                    return self._already_exists(host, store, same[0], same[1], title, detail,
-                                                ("an equivalent memory already exists",))
-                refused = self._rate_refusal(host, "create")
-                if refused is not None:
-                    return refused
-                revision = store.add(self.scope, title=title, content=content,
-                                     source=self._source(category, confidence, evidence, reason))
-                self.control.record(host=host, connection_id=self.connection_id, action="create",
-                                    outcome="created", memory_id=revision.memory_id,
-                                    revision_id=revision.revision_id, title=title, detail=detail)
-            similar = self._similar_notice(store, decision.similar, where)
+            trial = self._route != "legacy"
+            for attempt in range(SIMILAR_READ_TRIES):
+                generation = store.data_version() if trial else None
+                spaces = self._candidate_spaces() if trial else self._readable_spaces()
+                existing, where = self._similar_everywhere(store, f"{title}\n{content}", spaces)
+                decision = decide_create(
+                    title=title, content=content, category=category, confidence=confidence,
+                    evidence=evidence, existing=existing,
+                )
+                detail = self._detail(category=category, confidence=confidence, evidence=evidence, reason=reason,
+                                      decision=decision.summary, paths_redacted=prepared.paths_redacted)
+                if decision.action == REJECT:
+                    return self._rejected(host, "create", decision, title, detail)
+                if decision.action == DUPLICATE and not trial:
+                    return self._already_exists(host, store, decision.duplicate_of, where[decision.duplicate_of],
+                                                title, detail, decision.reasons)
+                with self.control.held_write(), store.together():
+                    stale = False
+                    if trial:
+                        self._require_unchanged_spaces(spaces)
+                        stale = generation != store.data_version()
+                        if not stale and decision.action == DUPLICATE:
+                            return self._already_exists(host, store, decision.duplicate_of,
+                                                        where[decision.duplicate_of], title, detail, decision.reasons)
+                    same = self._same_text_since(store, mark, spaces, title, content)
+                    if same is not None:
+                        return self._already_exists(host, store, same[0], same[1], title, detail,
+                                                    ("an equivalent memory already exists",))
+                    # A peer may have just stored this text. The locked check above uses only
+                    # current, allowed rows and remains valid even when the earlier ranking is stale.
+                    if stale:
+                        if attempt + 1 == SIMILAR_READ_TRIES:
+                            raise SnapshotChangedError("memory changed during read; retry the request")
+                        continue
+                    refused = self._rate_refusal(host, "create")
+                    if refused is not None:
+                        return refused
+                    revision = store.add(self.scope, title=title, content=content,
+                                         source=self._source(category, confidence, evidence, reason))
+                    self.control.record(host=host, connection_id=self.connection_id, action="create",
+                                        outcome="created", memory_id=revision.memory_id,
+                                        revision_id=revision.revision_id, title=title, detail=detail)
+                    if trial:
+                        marked = {flag["memory_id"] for flag in self.control.open_flags()}
+                        similar = self._similar_notice(store, (m for m in decision.similar if m not in marked), where)
+                if not trial:
+                    similar = self._similar_notice(store, decision.similar, where)
+                break
         finally:
             store.close()
         result = {"status": "created", "memory_id": revision.memory_id, "revision_id": revision.revision_id,
@@ -236,6 +268,38 @@ class AutoMemoryWriter:
                           "content": revision.content})
         return found
 
+    def _candidate_spaces(self) -> list[Space]:
+        """Experimental paths use only the connection's current readable scopes, destination first."""
+        if self._revalidate is not None:
+            self._revalidate()
+        grant = self.control.grant(self.connection_id)
+        denied = "Access changed during this request."
+        if not grant.active or not grant.can_read or not grant.can_write:
+            raise AccessDenied(denied)
+        if (grant.project, grant.namespace) != (DEFAULT_PROJECT, DEFAULT_NAMESPACE):
+            if (grant.project, grant.namespace) != (self.scope.project, self.scope.namespace):
+                raise AccessDenied(denied)
+            return [Space("bound", "bound", grant.project, grant.project, namespace=grant.namespace)]
+        destination = None
+        others = []
+        for space in (*self.control.spaces(), PERSONAL_SPACE):
+            if space.is_personal and self.scope != space.curated:
+                continue
+            read, write = self.control.space_access(self.connection_id, space)
+            if space.curated == self.scope:
+                if not read or not write:
+                    raise AccessDenied(denied)
+                destination = space
+            elif read:
+                others.append(space)
+        if destination is None:
+            raise AccessDenied(denied)
+        return [destination, *others]
+
+    def _require_unchanged_spaces(self, expected: list[Space]) -> None:
+        if self._candidate_spaces() != expected:
+            raise AccessDenied("Access changed during this request.")
+
     def _readable_spaces(self) -> list[Space]:
         """M16: the spaces this connection can read, the one written to first. Personal only when writing to it,
         so a personal memory never shows in the answer to a write elsewhere."""
@@ -264,6 +328,29 @@ class AutoMemoryWriter:
             try:
                 found: list[tuple[str, str]] = []
                 where: dict[str, Space] = {}
+                if self._route != "legacy":
+                    if not spaces:
+                        raise AccessDenied("Access changed during this request.")
+                    combined = self._route == "single_match" or (self._route == "adaptive" and len(spaces) > 1)
+                    self._require_unchanged_spaces(spaces)
+                    by_scope = {space.curated: space for space in spaces}
+                    if combined:
+                        hits = store.search_by_scope(tuple(by_scope), text[:4000], limit=5)
+                    else:
+                        hits = tuple((s, h) for s in by_scope for h in store.search(s, text[:4000], limit=5))
+                    self._require_unchanged_spaces(spaces)
+                    for scope, hit in hits:
+                        if hit.memory_id in where:
+                            continue
+                        try:
+                            revision = store.read(scope, hit.memory_id)
+                        except MemoryNotFoundError:
+                            raise SnapshotChangedError("memory changed during read; retry the request") from None
+                        if revision.revision_id != hit.revision_id:
+                            raise SnapshotChangedError("memory changed during read; retry the request")
+                        where[hit.memory_id] = by_scope[scope]
+                        found.append((hit.memory_id, f"{revision.title}\n{revision.content or ''}"))
+                    return tuple(found), where
                 for space in spaces:
                     for memory_id, other in self._similar(store, text, scope=space.curated):
                         if memory_id not in where:

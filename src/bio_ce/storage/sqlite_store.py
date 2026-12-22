@@ -689,6 +689,12 @@ class SQLiteMemoryStore:
             ).fetchone()
         return int(row[0])
 
+    def data_version(self) -> int:
+        """Observe other connections' commits. Only compare readings on this same open connection."""
+        with self._lock:
+            self._ensure_open()
+            return int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+
     def change_mark(self) -> tuple[int, str]:
         """Where the memories file stands now, for :meth:`current_changed_since`: the newest revision row and the time.
 
@@ -719,7 +725,10 @@ class SQLiteMemoryStore:
                     WHERE r.kind IN ('assertion', 'revision') AND """
         with self._read_transaction():
             chosen = {memory_id for memory_id, title in self._connection.execute(
-                titles + "m.memory_id IN (SELECT memory_id FROM revisions WHERE rowid > ?)", (last_row,))
+                titles + """m.memory_id IN (SELECT memory_id FROM revisions WHERE rowid > ?)
+                         AND (m.project, m.namespace) IN (
+                             SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))""",
+                (last_row, json.dumps(sorted(wanted))))
                 if title_matches(title)}
             for project, namespace in wanted:
                 chosen.update(memory_id for memory_id, title in self._connection.execute(
@@ -1056,6 +1065,33 @@ class SQLiteMemoryStore:
             )
         return hits
 
+    def search_by_scope(
+        self,
+        scopes: Sequence[MemoryScope],
+        query: str,
+        *,
+        limit: int,
+        valid_at: str | datetime | None = None,
+        exclude: Collection[str] = (),
+    ) -> tuple[tuple[MemoryScope, SearchHit], ...]:
+        """Rank independently in each supplied scope, retaining first-occurrence scope order."""
+        requested = tuple(scopes)
+        for scope in requested:
+            _validate_scope(scope)
+        if not isinstance(query, str) or len(query) > 8192:
+            raise ValidationError("query must be text of at most 8192 characters")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValidationError("limit must be an integer from 1 to 50")
+        if not requested:
+            return ()
+        timestamp = normalize_timestamp(valid_at, "valid_at") or utc_now()
+        with self._read_transaction():
+            found = FTS5Retriever(self._connection).search_by_scope(
+                requested, query, limit=limit, valid_at=timestamp, exclude=frozenset(map(str, exclude))
+            )
+        self._verify_scoped_hits(found)
+        return found
+
     def search_scopes(
         self,
         scopes: Sequence[MemoryScope],
@@ -1078,12 +1114,15 @@ class SQLiteMemoryStore:
             found = FTS5Retriever(self._connection).search_scopes(
                 tuple(scopes), query, limit=limit, valid_at=timestamp, exclude=frozenset(map(str, exclude))
             )
+        self._verify_scoped_hits(found)
+        return found
+
+    def _verify_scoped_hits(self, found: Sequence[tuple[MemoryScope, SearchHit]]) -> None:
         by_scope: dict[MemoryScope, list[tuple[str, str]]] = {}
         for scope, hit in found:
             by_scope.setdefault(scope, []).append((hit.memory_id, hit.revision_id))
         for scope, pairs in by_scope.items():
             self._verify_active_snapshot(scope, tuple(pairs))
-        return found
 
     def count_matches(
         self,

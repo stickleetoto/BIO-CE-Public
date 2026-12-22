@@ -1815,6 +1815,8 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.unknown_connection": "This BIO CE connection is unknown. Reconnect the host in BIO CE.",
     "svc.ctrl.credentials_rejected": "BIO CE rejected this connection's credentials.",
     "svc.ctrl.revoked": "Access for this connection was revoked in BIO CE.",
+    "svc.memory.unknown_route": "unknown candidate route",
+    "svc.memory.access_changed": "Access changed during this request.",
     "svc.ctrl.connection_gone": "That connection no longer exists or was revoked.",
     "svc.other.name": "Give the connection a name.",
     "svc.other.name_long": "Connection names can be at most 60 characters.",

@@ -47,7 +47,7 @@ from pydantic import Field
 from bio_ce import dates, display_version, no_data
 from bio_ce.authorship import SELF_CHECK_CLIENT, author_name, normalized_client_name, shown_author
 from bio_ce.flags import askable, flagged_ids, in_force, item as flag_item, pick
-from bio_ce.auto_memory import AutoMemoryWriter, refusal, trusted_category
+from bio_ce.auto_memory import AutoMemoryWriter, CandidateRoute, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration, running as running_servers
 from bio_ce.control_store import (
@@ -358,13 +358,23 @@ class _Access:
             raise ToolError(TOKEN_BLOCKED_MESSAGE if blocked else TOKEN_REPLACED_MESSAGE)
         return grant
 
-    def writer(self, database: Path, scope: MemoryScope, client: dict[str, Any] | None = None) -> AutoMemoryWriter:
+    def writer(self, database: Path, scope: MemoryScope, client: dict[str, Any] | None = None,
+               *, candidate_route: CandidateRoute = "legacy") -> AutoMemoryWriter:
         control = self.control
         if control is None:
             raise ToolError("This is a read-only v0.2 connection. Reconnect the host in BIO CE to use Auto memory.")
         self.checked()  # before the writer opens any write transaction
         self._connections.require_data()  # D-159: every write opens the memories file anew
-        return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client)
+
+        def revalidate() -> None:
+            # The normal per-call check changes busy_timeout and cannot run under held_write.
+            grant = control.grant(self.connection_id)
+            if ((grant.project, grant.namespace) != (self.scope.project, self.scope.namespace)
+                    or not control.token_matches(self.connection_id, self._token)):
+                raise AccessDenied(UNAVAILABLE_MESSAGE)
+
+        return AutoMemoryWriter(database, control, scope=scope, connection_id=self.connection_id, client=client,
+                                candidate_route=candidate_route, revalidate=revalidate)
 
 
 class _StrictArgumentsServer(MCPServer):
@@ -430,6 +440,7 @@ def create_mcp_server(
     activity: Callable[[], AbstractContextManager[Any]] | None = None,
     release_hook: list[Callable[[], None]] | None = None,
     on_call: Callable[[str], None] | None = None,
+    candidate_route: CandidateRoute = "legacy",
 ) -> tuple[MCPServer, Callable[[], None]]:
     """Build a server bound to exactly one existing database scope; also return its close function.
 
@@ -772,7 +783,8 @@ def create_mcp_server(
             # Refuse a paused grant before looking up a name. The writer still rechecks each change.
             access.require_read(for_write=True)
             resolution = resolve(space, project, namespace, write=True)
-            writer = access.writer(database_path, _curated(resolution, scope), client)
+            writer = access.writer(database_path, _curated(resolution, scope), client,
+                                   candidate_route=candidate_route)
             result = action(writer)
             return {**_space_fields(resolution, access), **result}
         except AccessDenied as exc:
@@ -1542,6 +1554,7 @@ def run_mcp_stdio(
     project: str | None = None,
     namespace: str | None = None,
     connection_id: str | None = None,
+    candidate_route: CandidateRoute = "legacy",
 ) -> int:
     """Run the local stdio server; stdout is reserved for MCP protocol frames."""
     _utf8_stderr()
@@ -1571,7 +1584,7 @@ def run_mcp_stdio(
     try:
         server, close = create_mcp_server(
             database, project=project, namespace=namespace, connection_id=connection_id, token=token,
-            activity=activity, release_hook=release,
+            activity=activity, release_hook=release, candidate_route=candidate_route,
             on_call=lambda name: registration[0].count(name) if registration else None,
         )
     except DataFolderMissing as exc:

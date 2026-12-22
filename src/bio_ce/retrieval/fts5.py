@@ -15,6 +15,7 @@ Ranking (night 2026-11-19, query time only; the index and what is stored are unc
 
 from __future__ import annotations
 
+from bisect import insort
 from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -142,6 +143,69 @@ class FTS5Retriever:
             (expression, scope.project, scope.namespace, valid_at, valid_at, *extra, pool),
         ).fetchall()
         return _hits(rows, [float(row["raw_score"]) for row in rows], limit=limit, valid_at=valid_at)
+
+    def search_by_scope(
+        self,
+        scopes: Sequence[MemoryScope],
+        query: str,
+        *,
+        limit: int,
+        valid_at: str,
+        exclude: Collection[str] = (),
+    ) -> tuple[tuple[MemoryScope, SearchHit], ...]:
+        """One MATCH, with the raw cut and final ranking of a separate search in each scope.
+
+        The caller holds a read snapshot across scoring and fetching the selected revisions.
+        Stream keys only, retaining at most one pool per allowed (project, namespace) pair.
+        """
+        terms = search_terms(query)
+        if not scopes or not terms:
+            return ()
+        allowed = {(s.project, s.namespace): s for s in scopes}
+        pools: dict[MemoryScope, list[tuple[float, str, str]]] = {s: [] for s in allowed.values()}
+        pool = min(200, max(limit * 4, 20)) if RECENCY_WEIGHT > 0 else limit
+        left_out = "AND m.memory_id NOT IN (SELECT value FROM json_each(?))" if exclude else ""
+        extra = (json.dumps(sorted(exclude)),) if exclude else ()
+        cursor = self._connection.execute(
+            f"""SELECT m.project, m.namespace, m.memory_id, r.revision_id,
+                       bm25(memory_fts, 0.0, 0.0, 0.0, 0.0, {float(TITLE_WEIGHT)!r}, {float(CONTENT_WEIGHT)!r})
+                FROM memory_fts
+                JOIN memories AS m ON m.memory_id = memory_fts.memory_id
+                JOIN revisions AS r ON r.revision_id = m.current_revision_id
+                WHERE memory_fts MATCH ?
+                  AND memory_fts.revision_id = m.current_revision_id
+                  AND (m.project, m.namespace) IN (
+                      SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))
+                  AND r.kind IN ('assertion', 'revision')
+                  AND (r.valid_from IS NULL OR r.valid_from <= ?)
+                  AND (r.valid_until IS NULL OR r.valid_until > ?)
+                  {left_out}""",
+            (" OR ".join(terms), json.dumps(list(allowed)), valid_at, valid_at, *extra),
+        )
+        for project, namespace, memory_id, revision_id, raw in cursor:
+            best = pools[allowed[project, namespace]]
+            # Memory IDs are ASCII. Their order here is SQLite's BINARY order.
+            key = (float(raw), memory_id, revision_id)
+            if len(best) < pool or key < best[-1]:
+                insort(best, key)
+                if len(best) > pool:
+                    best.pop()
+
+        found = []
+        for scope, best in pools.items():
+            if not best:
+                continue
+            rows = self._connection.execute(
+                """SELECT r.memory_id, r.revision_id, r.title, r.content, r.source_type, r.source_ref,
+                          r.source_metadata_json, r.recorded_at, r.valid_from, r.valid_until
+                   FROM revisions AS r WHERE r.revision_id IN (SELECT value FROM json_each(?))""",
+                (json.dumps([revision for _, _, revision in best]),),
+            )
+            by_id = {row["revision_id"]: row for row in rows}
+            hits = _hits([by_id[revision] for _, _, revision in best], [score for score, _, _ in best],
+                         limit=limit, valid_at=valid_at)
+            found.extend((scope, hit) for hit in hits)
+        return tuple(found)
 
     def search_scopes(
         self,
