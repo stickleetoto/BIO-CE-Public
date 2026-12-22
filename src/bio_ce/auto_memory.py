@@ -18,6 +18,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping
 
+from bio_ce import exact_candidates
 from bio_ce.authorship import (
     AUTHOR,
     OTHER_HOST,
@@ -43,6 +44,7 @@ from bio_ce.core.models import (
     RevisionConflictError,
     SnapshotChangedError,
     SourceProvenance,
+    utc_now,
     validate_revision_id,
 )
 from bio_ce.memory_policy import (
@@ -103,7 +105,7 @@ def trusted_category(revision: Any) -> str:
     return _category_of(revision)
 
 
-CandidateRoute = Literal["legacy", "per_scope", "single_match", "adaptive"]
+CandidateRoute = Literal["legacy", "per_scope", "single_match", "adaptive", "exact"]
 
 
 class AutoMemoryWriter:
@@ -121,7 +123,7 @@ class AutoMemoryWriter:
         candidate_route: CandidateRoute = "legacy",
         revalidate: Callable[[], None] | None = None,
     ) -> None:
-        if candidate_route not in ("legacy", "per_scope", "single_match", "adaptive"):
+        if candidate_route not in ("legacy", "per_scope", "single_match", "adaptive", "exact"):
             raise ValueError("unknown candidate route")
         self._route = candidate_route
         self._revalidate = revalidate
@@ -170,8 +172,9 @@ class AutoMemoryWriter:
             mark = store.change_mark()
             trial = self._route != "legacy"
             for attempt in range(SIMILAR_READ_TRIES):
-                generation = store.data_version() if trial else None
+                generation = exact_candidates._generation(store) if trial else None
                 spaces = self._candidate_spaces() if trial else self._readable_spaces()
+                observed = utc_now() if self._route == "exact" else None
                 existing, where = self._similar_everywhere(store, f"{title}\n{content}", spaces)
                 decision = decide_create(
                     title=title, content=content, category=category, confidence=confidence,
@@ -181,6 +184,17 @@ class AutoMemoryWriter:
                                       decision=decision.summary, paths_redacted=prepared.paths_redacted)
                 if decision.action == REJECT:
                     return self._rejected(host, "create", decision, title, detail)
+                snapshot = None
+                if observed is not None:
+                    self._require_unchanged_spaces(spaces)
+                    try:
+                        snapshot = exact_candidates.collect(
+                            store, tuple(space.curated for space in spaces), title, content, observed,
+                        )
+                    except SnapshotChangedError:
+                        if attempt + 1 == SIMILAR_READ_TRIES:
+                            raise
+                        continue
                 if decision.action == DUPLICATE and not trial:
                     return self._already_exists(host, store, decision.duplicate_of, where[decision.duplicate_of],
                                                 title, detail, decision.reasons)
@@ -188,11 +202,32 @@ class AutoMemoryWriter:
                     stale = False
                     if trial:
                         self._require_unchanged_spaces(spaces)
-                        stale = generation != store.data_version()
-                        if not stale and decision.action == DUPLICATE:
+                        stale = generation != exact_candidates._generation(store)
+                        if snapshot is not None:
+                            # BEGIN IMMEDIATE excludes a later peer write. Invalidate negative
+                            # results as well as positive ones; never rebuild under either lock.
+                            stale = stale or not snapshot.covers(utc_now())
+                            if not stale and snapshot.hit is not None:
+                                scope, memory_id, revision_id = snapshot.hit
+                                current = store.read(scope, memory_id)
+                                if current.revision_id == revision_id and same_text(
+                                    title, content, current.title, current.content,
+                                ):
+                                    target = next(space for space in spaces if space.curated == scope)
+                                    reason = "an equivalent memory already exists"
+                                    return self._already_exists(
+                                        host, store, memory_id, target, title, {**detail, "decision": reason}, (reason,),
+                                    )
+                                stale = True
+                            if decision.action == DUPLICATE:
+                                # A truncated/flattened FTS representation cannot overrule the pair check.
+                                stale = True
+                        elif not stale and decision.action == DUPLICATE:
                             return self._already_exists(host, store, decision.duplicate_of,
                                                         where[decision.duplicate_of], title, detail, decision.reasons)
-                    same = self._same_text_since(store, mark, spaces, title, content)
+                    # A complete exact snapshot is valid only for its generation. Retry on a change
+                    # instead of preferring a recently changed row over a destination match.
+                    same = self._same_text_since(store, mark, spaces, title, content) if snapshot is None else None
                     if same is not None:
                         return self._already_exists(host, store, same[0], same[1], title, detail,
                                                     ("an equivalent memory already exists",))
@@ -331,7 +366,9 @@ class AutoMemoryWriter:
                 if self._route != "legacy":
                     if not spaces:
                         raise AccessDenied("Access changed during this request.")
-                    combined = self._route == "single_match" or (self._route == "adaptive" and len(spaces) > 1)
+                    combined = self._route == "single_match" or (
+                        self._route in ("adaptive", "exact") and len(spaces) > 1
+                    )
                     self._require_unchanged_spaces(spaces)
                     by_scope = {space.curated: space for space in spaces}
                     if combined:
@@ -349,7 +386,10 @@ class AutoMemoryWriter:
                         if revision.revision_id != hit.revision_id:
                             raise SnapshotChangedError("memory changed during read; retry the request")
                         where[hit.memory_id] = by_scope[scope]
-                        found.append((hit.memory_id, f"{revision.title}\n{revision.content or ''}"))
+                        # The policy splits at the first newline. In the exact route preserve
+                        # the pair boundary, with the policy's usual whitespace equivalence.
+                        name = revision.title.replace("\n", " ") if self._route == "exact" else revision.title
+                        found.append((hit.memory_id, f"{name}\n{revision.content or ''}"))
                     return tuple(found), where
                 for space in spaces:
                     for memory_id, other in self._similar(store, text, scope=space.curated):
@@ -628,4 +668,3 @@ class AutoMemoryWriter:
 
 
 __all__ = ["AUTO_SOURCE_TYPE", "AutoMemoryWriter", "MAX_WRITES_PER_HOUR"]
-
