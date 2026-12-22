@@ -115,8 +115,6 @@ class ReviewFlow:
     def _reserve(self, binding: Binding) -> None:
         # DraftQueue releases a slot on approval. Count unclaimed approvals too.
         slots = tuple(self._slots.values())
-        if not any(s.approval is not None for s in slots):
-            return
         active = [s.review.binding for s in slots]
         if (len(active) >= 8 or sum(b.connection == binding.connection for b in active) >= 2
                 or sum(b.server == binding.server for b in active) >= 2
@@ -147,6 +145,9 @@ class ReviewFlow:
                 raise Unavailable(Reason.CONFLICT)
             deadline = min(review.deadline, start + 900)
             slot = _Slot(review, view.current, prior, sha256(proposed.encode()).digest(), deadline)
+            # Authority callbacks may have filled the last slot or approved a
+            # competing draft and removed its ticket from the queue.
+            self._reserve(binding)
             self._slots[ticket] = slot
             slot.alarm = self._timers.at(deadline, lambda: self.cancel(ticket))
             if not callable(getattr(slot.alarm, "cancel", None)):
