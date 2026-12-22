@@ -109,6 +109,16 @@ def trusted_category(revision: Any) -> str:
 CandidateRoute = Literal["legacy", "per_scope", "single_match", "adaptive", "exact", "narrow_exact"]
 
 
+def _valid_at(revision: MemoryRevision, at: str) -> bool:
+    return ((revision.valid_from is None or revision.valid_from <= at)
+            and (revision.valid_until is None or at < revision.valid_until))
+
+
+def _candidate_text(revision: MemoryRevision) -> str:
+    # The policy uses the first newline to separate the title and body.
+    return revision.title.replace("\n", " ") + "\n" + (revision.content or "")
+
+
 class AutoMemoryWriter:
     """Write path for one authenticated host connection."""
 
@@ -182,7 +192,7 @@ class AutoMemoryWriter:
                 collector = narrow_exact.collect
             for attempt in range(SIMILAR_READ_TRIES):
                 generation = exact_candidates._generation(store) if trial else None
-                spaces = self._candidate_spaces() if trial else self._readable_spaces()
+                spaces = self._candidate_spaces()
                 observed = utc_now() if self._route in ("exact", "narrow_exact") else None
                 if window is not None and observed is not None:
                     existing, where = window.ranked(self, store, spaces, f"{title}\n{content}", observed)
@@ -209,9 +219,7 @@ class AutoMemoryWriter:
                         if attempt + 1 == SIMILAR_READ_TRIES:
                             raise
                         continue
-                if decision.action == DUPLICATE and not trial:
-                    return self._already_exists(host, store, decision.duplicate_of, where[decision.duplicate_of],
-                                                title, detail, decision.reasons)
+
                 with ExitStack() as locks:
                     locks.enter_context(self.control.held_write())
                     locks.enter_context(store.together())
@@ -246,11 +254,11 @@ class AutoMemoryWriter:
                             locks.enter_context(self.control.held_write())
                             locks.enter_context(store.together())
                     stale = False
+                    if window is not None:
+                        window.require(self, store, spaces)
+                    else:
+                        self._require_unchanged_spaces(spaces)
                     if trial:
-                        if window is not None:
-                            window.require(self, store, spaces)
-                        else:
-                            self._require_unchanged_spaces(spaces)
                         stale = generation != exact_candidates._generation(store)
                         if snapshot is not None:
                             # BEGIN IMMEDIATE excludes a later peer write. Invalidate negative
@@ -274,9 +282,26 @@ class AutoMemoryWriter:
                         elif not stale and decision.action == DUPLICATE:
                             return self._already_exists(host, store, decision.duplicate_of,
                                                         where[decision.duplicate_of], title, detail, decision.reasons)
+                    elif decision.action == DUPLICATE:
+                        # The unlocked search may now describe a different revision.
+                        # Check the actual pair under both locks, never another FTS search.
+                        key = decision.duplicate_of
+                        target = where[key]
+                        try:
+                            current = store.read(target.curated, key)
+                        except MemoryNotFoundError:
+                            stale = True
+                        else:
+                            stale = not (_valid_at(current, utc_now())
+                                         and same_text(title, content, current.title, current.content))
+                        if not stale and target.curated == self.scope:
+                            return self._already_exists(host, store, key, target, title, detail, decision.reasons)
                     # A complete exact snapshot is valid only for its generation. Retry on a change
                     # instead of preferring a recently changed row over a destination match.
                     same = self._same_text_since(store, mark, spaces, title, content) if snapshot is None else None
+                    if (not trial and decision.action == DUPLICATE and not stale
+                            and (same is None or same[1].curated != self.scope)):
+                        return self._already_exists(host, store, key, target, title, detail, decision.reasons)
                     if same is not None:
                         return self._already_exists(host, store, same[0], same[1], title, detail,
                                                     ("an equivalent memory already exists",))
@@ -297,8 +322,9 @@ class AutoMemoryWriter:
                     if trial:
                         marked = {flag["memory_id"] for flag in self.control.open_flags()}
                         similar = self._similar_notice(store, (m for m in decision.similar if m not in marked), where)
-                if not trial:
-                    similar = self._similar_notice(store, decision.similar, where)
+                    else:
+                        # Only revisit the specific notices while their spaces are still authorized.
+                        similar = self._similar_notice(store, decision.similar, where, expected=dict(existing))
                 break
         finally:
             store.close()
@@ -333,13 +359,16 @@ class AutoMemoryWriter:
         key = normalize_same(title)
         changed = store.current_changed_since(mark, [space.curated for space in spaces],
                                               title_matches=lambda other: normalize_same(other) == key)
-        matches = [revision for revision in changed if same_text(title, content, revision.title, revision.content)]
+        at = utc_now()
+        matches = [revision for revision in changed if _valid_at(revision, at)
+                   and same_text(title, content, revision.title, revision.content)]
         if not matches:
             return None
         first = min(matches, key=lambda revision: order[(revision.scope.project, revision.scope.namespace)][0])
         return first.memory_id, order[(first.scope.project, first.scope.namespace)][1]
 
-    def _similar_notice(self, store: SQLiteMemoryStore, memory_ids, where: Mapping[str, Space]
+    def _similar_notice(self, store: SQLiteMemoryStore, memory_ids, where: Mapping[str, Space], *,
+                        expected: Mapping[str, str] | None = None
                         ) -> list[dict[str, Any]]:
         found = []
         for memory_id in memory_ids:
@@ -348,12 +377,15 @@ class AutoMemoryWriter:
                 revision = store.read(space.curated, memory_id)
             except MemoryNotFoundError:
                 continue
+            if expected is not None and (not _valid_at(revision, utc_now())
+                                         or expected.get(memory_id) != _candidate_text(revision)):
+                continue
             found.append({"memory_id": memory_id, "space": space.display_name, "title": revision.title,
                           "content": revision.content})
         return found
 
     def _candidate_spaces(self) -> list[Space]:
-        """Experimental paths use only the connection's current readable scopes, destination first."""
+        """Use only the connection's current readable scopes, destination first."""
         if self._revalidate is not None:
             self._revalidate()
         grant = self.control.grant(self.connection_id)
@@ -383,25 +415,6 @@ class AutoMemoryWriter:
     def _require_unchanged_spaces(self, expected: list[Space]) -> None:
         if self._candidate_spaces() != expected:
             raise AccessDenied("Access changed during this request.")
-
-    def _readable_spaces(self) -> list[Space]:
-        """M16: the spaces this connection can read, the one written to first. Personal only when writing to it,
-        so a personal memory never shows in the answer to a write elsewhere."""
-        mine: list[Space] = []
-        others: list[Space] = []
-        try:
-            spaces = [*self.control.spaces(), PERSONAL_SPACE]
-        except Exception:  # noqa: BLE001 - without the list, only the space written to is compared
-            spaces = []
-        for space in spaces:
-            if space.curated == self.scope:
-                mine.append(space)
-            elif not space.is_personal and self.control.space_access(self.connection_id, space)[0]:
-                others.append(space)
-        if not mine:  # a grant bound to one scope, or a space the list does not show
-            mine.append(Space("bound", "bound", self.scope.project, self.scope.project,
-                              namespace=self.scope.namespace))
-        return mine + others
 
     def _similar_everywhere(self, store: SQLiteMemoryStore, text: str, spaces: list[Space]
                             ) -> tuple[tuple[tuple[str, str], ...], dict[str, Space]]:
@@ -661,7 +674,7 @@ class AutoMemoryWriter:
                 revision = store.read(scope, hit.memory_id)
             except MemoryNotFoundError:
                 continue
-            result.append((revision.memory_id, f"{revision.title}\n{revision.content or ''}"))
+            result.append((revision.memory_id, _candidate_text(revision)))
         return tuple(result)
 
     def _source(self, kind: str, confidence: str, evidence: str, reason: str, *, stage: str | None = None,

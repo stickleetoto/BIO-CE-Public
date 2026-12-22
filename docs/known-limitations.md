@@ -393,4 +393,6 @@ The [space name and alias limitation](#v12-120) also applies to 1.1.2.
 
 When an AI asks to save a memory, the default check compares the proposed title and body with up to five full-text search results per readable space. Search can rank several memories together even when their punctuation differs. An identical memory outside those results can be saved again, including one in another readable space.
 
+The save path rechecks the connection and readable spaces before it uses a match. If permissions change while a save is being prepared, check the connection before trying again. A changed or expired candidate is checked against the proposed text and its current validity before a duplicate is reported. The title and body are compared separately, including for a title with a line break.
+
 If a save appears twice, compare both entries and their history before retracting either one. A similarity notice means the new memory was saved. An `already_exists` response means the existing entry was found and no new copy was saved.
