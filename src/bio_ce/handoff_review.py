@@ -11,7 +11,7 @@ import json
 import math
 from typing import Protocol
 
-from bio_ce.project_state import Change, ProjectState, changes
+from bio_ce.project_state import Change, Item, ProjectState, changes
 from bio_ce.state_drafts import Decision, Review, Unavailable
 
 
@@ -28,6 +28,21 @@ class Page:
     diff: tuple[Change, ...]
     payload: bytes
 
+    def attention(self) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+        """Display-only change labels. Changing an origin cannot hide its old label."""
+        result = []
+        for change in self.diff:
+            tags = ["deletion"] if change.after is None else []
+            for value in (change.before, change.after):
+                if isinstance(value, Item):
+                    if value.kind in ("purpose", "decision", "constraint"):
+                        tags.append(value.kind)
+                    if value.origin in ("assessment", "proposal"):
+                        tags.append(value.origin)
+            if tags:
+                result.append((change.section, change.key, tuple(dict.fromkeys(tags))))
+        return tuple(result)
+
     def plain_text(self) -> str:
         """Literal snapshots plus an ASCII view for inspecting code points and whitespace.
 
@@ -38,9 +53,12 @@ class Page:
         after = self.payload.decode("utf-8")
         header = json.dumps({"space": self.space, "base": self.base_revision,
                              "generation": self.generation}, ensure_ascii=True)
-        return "\n".join((header, "Before", before, "After", after, "Escaped before",
+        text = "\n".join((header, "Before", before, "After", after, "Escaped before",
                           json.dumps(before, ensure_ascii=True), "Escaped after",
                           json.dumps(after, ensure_ascii=True)))
+        # JSON escape the display copy only. Render it as inert text even
+        # when the literal proposal happens to resemble executable markup.
+        return text.translate({ord("<"): r"\u003c", ord(">"): r"\u003e", ord("&"): r"\u0026"})
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)

@@ -19,7 +19,7 @@ from bio_ce.memory_policy import detect_injection, detect_secrets
 
 
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
-_REFERENCE = ("purpose", "decision")
+_REFERENCE = ("purpose", "decision", "constraint")
 _SHORT = ("last", "failed", "open", "next")
 _USER = ("user_stated", "user_confirmed")
 _ORIGINS = (*_USER, "observation", "result", "assessment", "proposal", "correction", "refutation")
