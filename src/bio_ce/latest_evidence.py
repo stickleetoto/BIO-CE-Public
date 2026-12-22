@@ -98,18 +98,18 @@ class LatestEvidence:
             # invoked under the update lock. Projection rechecks in-flight work.
             self._accepted = None
             by_id = {ref.memory_id: ref for ref in after.readable}
-            retire = {ref.memory_id: ref for ref in invalidated}
+            retire = {ref.memory_id for ref in invalidated}
             for old in before.readable - after.readable:
                 replacement = by_id.get(old.memory_id)
                 if replacement is None or replacement.space != old.space:
-                    retire[old.memory_id] = old
+                    retire.add(old.memory_id)
                 else:
                     # A rollback can never count as an ordinary edit.
                     self._displaced.add(old)
                     if replacement in self._displaced:
-                        retire[old.memory_id] = old
-            for ref in retire.values():
-                self._graph.withdraw(ref)
+                        retire.add(old.memory_id)
+            if retire:
+                self._graph._withdraw_many(retire)
             if carry:
                 self._graph._carry_edits(carry)
             self._accepted = after

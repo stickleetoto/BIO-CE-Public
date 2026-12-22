@@ -94,6 +94,9 @@ class Projection:
         self._edges: dict[str, _Edge] = {}
         self._retired: set[str] = set()
         self._withdrawn: set[str] = set()
+        # A removed destination can be explicitly repaired only in its original
+        # space. This is never a traversable edge or a source of read authority.
+        self._repairable: dict[str, tuple[str, str]] = {}
         self._receipts: dict[str, tuple[Change, int]] = {}
         self._lock = RLock()
         self._generation = 0
@@ -153,6 +156,9 @@ class Projection:
                     raise Refused()
             elif edge is not None:
                 raise Refused()
+            elif action is Action.RECONFIRM:
+                if self._repairable.get(key) != (target.space, target.memory_id):
+                    raise Refused()
             if action is Action.REACTIVATE:
                 if key not in retired:
                     raise Refused()
@@ -189,19 +195,33 @@ class Projection:
                 raise Refused()
             edges, retired, withdrawn = self._plan(request)
             self._edges, self._retired, self._withdrawn = edges, retired, withdrawn
+            for source in request.sources:
+                self._repairable.pop(source.memory_id, None)
             self._generation += 1
             self._receipts[request.request_id] = request, self._generation
             return self._generation
 
     def withdraw(self, revision: Evidence) -> None:
         """Consume a trusted withdrawal event. A later restore cannot recreate removed edges."""
+        self._withdraw_many({revision.memory_id})
+
+    def _withdraw_many(self, keys: set[str]) -> None:
+        """Classify all endpoints against the same graph before removing any edges."""
         with self._lock:
-            key = revision.memory_id
-            self._retired.add(key)
-            self._withdrawn.add(key)
-            self._edges = {k: edge for k, edge in self._edges.items()
-                           if key not in (k, edge.target.memory_id)}
-            self._generation += 1
+            affected = self._retired & keys
+            for source, edge in tuple(self._edges.items()):
+                target = edge.target
+                if target.memory_id in keys:
+                    affected.add(target.memory_id)
+                    if source not in keys:
+                        self._repairable[source] = (target.space, target.memory_id)
+                if source in keys or target.memory_id in keys:
+                    del self._edges[source]
+            for key in affected:
+                self._repairable.pop(key, None)
+            self._retired.update(affected)
+            self._withdrawn.update(affected)
+            self._generation += len(keys)
 
     def _carry_edits(self, edits: dict[Evidence, Evidence]) -> None:
         """Only the trusted lifecycle adapter may supply validated ordinary edits.
