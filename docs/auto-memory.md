@@ -91,7 +91,7 @@ flowchart LR
    | Contains instructions aimed at an AI ("ignore previous instructions", "system prompt", "from now on you must…", Korean equivalents) | **Refused** (`refused_content`) |
    | `evidence` is not `user_stated` or `user_confirmed` (a guess, a file, a page, tool output) | **Refused** (`needs_user_confirmation`): ask the user, save only what they confirm |
    | A greeting, trivial text, or a question | **Refused** (`not_lasting`) |
-   | Exactly the same text as a memory already there | **Not stored**: `already_exists` with that memory and its space |
+   | Same title and body as a memory found by the [duplicate check](known-limitations.md#duplicate-checks) | Returns `already_exists` with that memory and its space. A match outside the candidates can be stored again. |
    | Similar to a memory already there | **Stored**, and the answer lists the `similar` memories |
    | Update with `change_type: conflict` | **Refused** (`needs_user_confirmation`); nothing is overwritten |
    | Update or retraction with a stale `expected_revision_id` | **Refused** (`stale_revision`) with the current revision |

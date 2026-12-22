@@ -14,6 +14,7 @@ approves what an earlier version queued, ``bio_ce.migration.ReviewService``.)
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping
@@ -202,9 +203,8 @@ class AutoMemoryWriter:
                     else:
                         self._require_unchanged_spaces(spaces)
                     try:
-                        snapshot = collector(
-                            store, tuple(space.curated for space in spaces), title, content, observed,
-                        )
+                        scopes = tuple(space.curated for space in spaces)
+                        snapshot = collector(store, scopes, title, content, observed)
                     except SnapshotChangedError:
                         if attempt + 1 == SIMILAR_READ_TRIES:
                             raise
@@ -212,7 +212,39 @@ class AutoMemoryWriter:
                 if decision.action == DUPLICATE and not trial:
                     return self._already_exists(host, store, decision.duplicate_of, where[decision.duplicate_of],
                                                 title, detail, decision.reasons)
-                with self.control.held_write(), store.together():
+                with ExitStack() as locks:
+                    locks.enter_context(self.control.held_write())
+                    locks.enter_context(store.together())
+                    if snapshot is not None and generation is not None:
+                        # Check after BEGIN IMMEDIATE so even a checkpoint while waiting
+                        # for the writer lock can be distinguished from a real change.
+                        current = exact_candidates._generation(store)
+                        if current != generation and current[1:] == generation[1:]:
+                            # No writes yet. Release both locks before any rescan. Allow
+                            # one validation pass, then fence it with the usual locked
+                            # checks below. Local writes and replaced handles never qualify.
+                            locks.close()
+                            try:
+                                if window is not None:
+                                    window.require(self, store, spaces)
+                                else:
+                                    self._require_unchanged_spaces(spaces)
+                                if exact_candidates.unchanged_projection(
+                                    store, scopes, snapshot, narrow_pair=(title, content) if window else None,
+                                ):
+                                    query = f"{title}\n{content}"
+                                    if window is not None:
+                                        ranked = window.ranked(self, store, spaces, query, snapshot.observed)
+                                    else:
+                                        ranked = self._similar_everywhere(store, query, spaces)
+                                    if ranked == (existing, where):
+                                        generation = current
+                            except SnapshotChangedError:
+                                if attempt + 1 == SIMILAR_READ_TRIES:
+                                    raise
+                                continue
+                            locks.enter_context(self.control.held_write())
+                            locks.enter_context(store.together())
                     stale = False
                     if trial:
                         if window is not None:

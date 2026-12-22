@@ -388,3 +388,9 @@ The [space name and alias limitation](#v12-120) also applies to 1.1.2.
 - Uninstalling does not disconnect AI hosts: the uninstaller does not edit Codex or Claude Code settings, so after an uninstall with a host still connected, the host's `bio-ce` MCP server entry and session hooks point to the removed program and may fail to start. Disconnect each host on the Connections page first, or remove those entries afterwards.
 - The installer and the programs it installs are **not code-signed**; Windows SmartScreen may warn about a downloaded copy. Check the SHA-256 in the release notes before running it.
 - The unattended clean install ran on a fresh GitHub-hosted Windows runner, which has Python and Git installed. Other installer runs used the developer's own Windows account, including one inside another app's MSIX package context where Windows redirected `%LOCALAPPDATA%` and one started through Explorer. A Windows PC without Python or Git is still **not verified**.
+
+## Duplicate checks
+
+When an AI asks to save a memory, the default check compares the proposed title and body with up to five full-text search results per readable space. Search can rank several memories together even when their punctuation differs. An identical memory outside those results can be saved again, including one in another readable space.
+
+If a save appears twice, compare both entries and their history before retracting either one. A similarity notice means the new memory was saved. An `already_exists` response means the existing entry was found and no new copy was saved.

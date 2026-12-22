@@ -10,6 +10,7 @@ generation, time window and winning pair inside the write transaction.
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 from bio_ce import exact_candidates as exact
@@ -75,16 +76,9 @@ def collect(store: SQLiteMemoryStore, scopes: tuple[MemoryScope, ...], title: st
         if found is not None and (best is None or found < best):
             best = found
 
+    digest = hashlib.sha256()
     with store._read_transaction():
-        rows = store._connection.execute(
-            """SELECT m.project, m.namespace, m.memory_id, r.revision_id, r.title, r.valid_from, r.valid_until
-               FROM memories AS m JOIN revisions AS r
-                 ON r.revision_id = m.current_revision_id AND r.memory_id = m.memory_id
-               WHERE (m.project, m.namespace) IN (
-                   SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?))
-                 AND r.kind IN ('assertion', 'revision')
-                 AND (r.valid_until IS NULL OR r.valid_until > ?)""", (json.dumps(list(priority)), at))
-        for project, namespace, mid, rid, other_title, start, end in rows:
+        for scope, mid, rid, other_title, _, start, end in exact._rows(store, scopes, at, digest, narrow=True):
             # Keep the same conservative time horizon even for nonmatching titles.
             if start is not None and start > at:
                 until = start if until is None else min(until, start)
@@ -95,7 +89,7 @@ def collect(store: SQLiteMemoryStore, scopes: tuple[MemoryScope, ...], title: st
                 continue
             # Only a verified match can prune later batches. Still account for every time
             # boundary above, and never assume the cursor returns IDs in priority order.
-            candidate = (priority[project, namespace], mid, rid)
+            candidate = (priority[scope.project, scope.namespace], mid, rid)
             if best is not None and candidate >= best:
                 continue
             batch.append(candidate)
@@ -104,7 +98,7 @@ def collect(store: SQLiteMemoryStore, scopes: tuple[MemoryScope, ...], title: st
         if batch:
             flush()
 
-    if exact._generation(store) != generation:
-        raise SnapshotChangedError(_CHANGED)
     hit = None if best is None else (scopes[best[0]], best[1], best[2])
-    return exact.ExactSnapshot(at, until, hit)
+    snapshot = exact.ExactSnapshot(at, until, hit, digest.digest())
+    exact.checked_generation(store, scopes, generation, snapshot, narrow_pair=(title, content))
+    return snapshot

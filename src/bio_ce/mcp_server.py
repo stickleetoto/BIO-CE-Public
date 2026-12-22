@@ -1055,8 +1055,9 @@ def create_mcp_server(
         Pass space with a name from bio_space_list (space='General' when no space fits).
         What happens: what the user stated or confirmed (evidence user_stated / user_confirmed)
         is saved at once. Anything else (a guess, a document, a page, tool output) is refused with
-        code needs_user_confirmation: ask the user first. The same text already stored gives
-        status "already_exists" with its space; a similar memory is saved and listed in "similar".
+        code needs_user_confirmation: ask the user first. When the duplicate check finds the same
+        title and body, it returns status "already_exists" with its space. It can miss matches outside
+        the search candidates. A similar memory is saved and listed in "similar".
         Every refusal has status "refused", a code, and next_step.
         """
         missing = space_required(space, project, namespace)
