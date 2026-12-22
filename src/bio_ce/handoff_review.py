@@ -1,0 +1,99 @@
+# Copyright 2026 stickleetoto
+# SPDX-License-Identifier: Apache-2.0
+"""Display-only data and separate user-input contracts for a volatile batch review.
+
+These are local interfaces. Implementing a trusted renderer, authenticating the origin of
+an action and deciding how peers establish trust are outside this module.
+"""
+
+from dataclasses import dataclass
+import json
+import math
+from typing import Protocol
+
+from bio_ce.project_state import Change, ProjectState, changes
+from bio_ce.state_drafts import Decision, Review, Unavailable
+
+
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class Page:
+    """One render generation. No callback, ticket, credentials or authority to act."""
+
+    space: str
+    base_revision: str | None
+    generation: int
+    deadline: float
+    before: ProjectState | None
+    proposed: ProjectState
+    diff: tuple[Change, ...]
+    payload: bytes
+
+    def plain_text(self) -> str:
+        """Literal snapshots plus an ASCII view for inspecting code points and whitespace.
+
+        A trusted surface must show complete, inert text and distinguish data from UI.
+        Never hand these strings to an HTML interpreter, shell or navigation handler.
+        """
+        before = self.before.encode().decode("utf-8") if self.before is not None else "null"
+        after = self.payload.decode("utf-8")
+        header = json.dumps({"space": self.space, "base": self.base_revision,
+                             "generation": self.generation}, ensure_ascii=True)
+        return "\n".join((header, "Before", before, "After", after, "Escaped before",
+                          json.dumps(before, ensure_ascii=True), "Escaped after",
+                          json.dumps(after, ensure_ascii=True)))
+
+
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class Rendered:
+    page: Page
+    payload: bytes
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Gesture:
+    rendered: Rendered
+    choice: Decision
+
+
+class Surface(Protocol):
+    """Display data only. Clear all transient copies on invalidation, even mid-render."""
+
+    def render(self, page: Page) -> Rendered: ...
+    def clear(self, page: Page) -> None: ...
+
+
+class UserInput(Protocol):
+    """Only a distinct trusted input source may consume an explicit action for this render."""
+
+    def take(self, rendered: Rendered) -> Gesture: ...
+    def discard(self, page: Page) -> None: ...
+
+
+def project_page(review: Review, before: ProjectState | None, deadline: float) -> Page:
+    """Derive exactly one complete comparison from an already authorized review."""
+    if (not math.isfinite(deadline) or not math.isfinite(review.deadline) or deadline > review.deadline
+            or (before is None) != (review.base_revision is None)
+            or (before is not None and before.space != review.binding.space)
+            or review.binding.space != review.proposed.space
+            or changes(before, review.proposed) != review.diff):
+        raise Unavailable()
+    return Page(review.binding.space, review.base_revision, review.generation, deadline, before,
+                review.proposed, review.diff, review.proposed.encode())
+
+
+def require_complete(page: Page, value: object) -> Rendered:
+    """Copies and stale render generations cannot supply an in-process receipt."""
+    if (type(value) is not Rendered or value.page is not page or value.complete is not True
+            or type(value.payload) is not bytes or value.payload != page.payload
+            or page.payload != page.proposed.encode()):
+        raise Unavailable()
+    return value
+
+
+def confirm_action(rendered: Rendered, value: object) -> Decision:
+    require_complete(rendered.page, rendered)
+    if (type(value) is not Gesture or value.rendered is not rendered
+            or type(value.choice) is not Decision):
+        raise Unavailable()
+    return value.choice
