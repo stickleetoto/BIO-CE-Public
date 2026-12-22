@@ -248,8 +248,12 @@ class Projection:
             best: dict[Evidence, tuple[float, bool, str]] = {}
             # Do not block a writer while waiting for an external hit provider.
             for entry, score in hits:
-                if not math.isfinite(score):
+                if type(entry) is not Evidence:
+                    return RankResult(RankStatus.UNAVAILABLE)
+                if entry not in rights.readable:
                     continue
+                if type(score) not in (int, float) or not math.isfinite(score):
+                    return RankResult(RankStatus.UNAVAILABLE)
                 with self._lock:
                     if self._generation != generation:
                         return RankResult(RankStatus.INVALIDATED)

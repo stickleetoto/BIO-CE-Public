@@ -15,7 +15,7 @@ from threading import Lock
 
 from bio_ce.core.models import validate_memory_id, validate_revision_id
 from bio_ce.project_state import Evidence
-from bio_ce.supersession import Change, Projection, Refused, Rights
+from bio_ce.supersession import Change, Projection, RankResult, RankStatus, Refused, Rights
 
 
 def _checked(live: Callable[[], Rights]) -> Rights:
@@ -135,6 +135,18 @@ class LatestEvidence:
         budget: int = 200,
         scan_limit: int = 4096,
     ) -> tuple[Evidence, ...]:
+        """Compatibility only. Empty rows do not certify absence or a valid grant."""
+        return self.search_checked(space, acquire, limit=limit, budget=budget, scan_limit=scan_limit).rows
+
+    def search_checked(
+        self,
+        space: str,
+        acquire: Callable[[], Iterable[tuple[Evidence, float]]],
+        *,
+        limit: int = 10,
+        budget: int = 200,
+        scan_limit: int = 4096,
+    ) -> RankResult:
         """Resolve a complete bounded stream, then cut. No partial result on overflow.
 
         The provider must search authorized entry points before any final cut,
@@ -145,7 +157,7 @@ class LatestEvidence:
         if (type(space) is not str or not space or type(limit) is not int or not 1 <= limit <= 50
                 or type(budget) is not int or budget <= 0
                 or type(scan_limit) is not int or scan_limit <= 0):
-            return ()
+            return RankResult(RankStatus.UNAVAILABLE)
         try:
             initial = self._snapshot()
             generation = self.generation
@@ -153,17 +165,17 @@ class LatestEvidence:
             for index, (ref, value) in enumerate(acquire()):
                 if (index >= scan_limit or type(ref) is not Evidence or type(ref.space) is not str
                         or type(ref.memory_id) is not str or type(ref.revision_id) is not str):
-                    return ()
+                    return RankResult(RankStatus.UNAVAILABLE)
                 if ref.space != space or ref not in initial.readable:
                     continue
                 if len(candidates) >= budget or type(value) not in (int, float) or not math.isfinite(value):
-                    return ()
+                    return RankResult(RankStatus.UNAVAILABLE)
                 candidates.append((ref, value))
             if self._snapshot() is not initial or self.generation != generation:
-                return ()
-            ranked = self._graph.rank(candidates, limit=limit)
+                return RankResult(RankStatus.INVALIDATED)
+            ranked = self._graph.rank_checked(candidates, limit=limit)
             if self._snapshot() is not initial or self.generation != generation:
-                return ()
+                return RankResult(RankStatus.INVALIDATED)
             return ranked
         except Exception:
-            return ()
+            return RankResult(RankStatus.UNAVAILABLE)
