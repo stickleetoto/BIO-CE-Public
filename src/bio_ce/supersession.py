@@ -237,10 +237,14 @@ class Projection:
         """Compatibility view. Never infer absence or authorize writes from this tuple."""
         return self.rank_checked(hits, limit=limit).rows
 
-    def rank_checked(self, hits: Iterable[tuple[Evidence, float]], *, limit: int = 10) -> RankResult:
-        """Resolve before the cut. A lifecycle race discards all rows, even an empty set."""
-        if type(limit) is not int or not 1 <= limit <= 50:
+    def rank_checked(
+        self, hits: Iterable[tuple[Evidence, float]], *, limit: int = 10, budget: int | None = None,
+    ) -> RankResult:
+        """Charge each eligible route before deduplication. Never return a partial result."""
+        if (type(limit) is not int or not 1 <= limit <= 50
+                or (budget is not None and (type(budget) is not int or budget <= 0))):
             return RankResult(RankStatus.UNAVAILABLE)
+        eligible = 0
         try:
             with self._lock:
                 generation = self._generation
@@ -252,13 +256,15 @@ class Projection:
                     return RankResult(RankStatus.UNAVAILABLE)
                 if entry not in rights.readable:
                     continue
-                if type(score) not in (int, float) or not math.isfinite(score):
-                    return RankResult(RankStatus.UNAVAILABLE)
                 with self._lock:
                     if self._generation != generation:
                         return RankResult(RankStatus.INVALIDATED)
                     terminal = self._terminal(entry, rights)
                 if terminal is not None:
+                    eligible += 1
+                    if ((budget is not None and eligible > budget)
+                            or type(score) not in (int, float) or not math.isfinite(score)):
+                        return RankResult(RankStatus.UNAVAILABLE)
                     order = (-score, terminal != entry, terminal.memory_id)
                     if terminal not in best or order < best[terminal]:
                         best[terminal] = order

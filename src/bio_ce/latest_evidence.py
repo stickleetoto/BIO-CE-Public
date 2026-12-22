@@ -10,7 +10,6 @@ Never use request-local search filters as authority updates. No persistence.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-import math
 from threading import Lock
 
 from bio_ce.core.models import validate_memory_id, validate_revision_id
@@ -161,19 +160,16 @@ class LatestEvidence:
         try:
             initial = self._snapshot()
             generation = self.generation
-            candidates = []
-            for index, (ref, value) in enumerate(acquire()):
-                if (index >= scan_limit or type(ref) is not Evidence or type(ref.space) is not str
-                        or type(ref.memory_id) is not str or type(ref.revision_id) is not str):
-                    return RankResult(RankStatus.UNAVAILABLE)
-                if ref.space != space or ref not in initial.readable:
-                    continue
-                if len(candidates) >= budget or type(value) not in (int, float) or not math.isfinite(value):
-                    return RankResult(RankStatus.UNAVAILABLE)
-                candidates.append((ref, value))
-            if self._snapshot() is not initial or self.generation != generation:
-                return RankResult(RankStatus.INVALIDATED)
-            ranked = self._graph.rank_checked(candidates, limit=limit)
+
+            def candidates() -> Iterable[tuple[Evidence, float]]:
+                for index, (ref, value) in enumerate(acquire()):
+                    if (index >= scan_limit or type(ref) is not Evidence or type(ref.space) is not str
+                            or type(ref.memory_id) is not str or type(ref.revision_id) is not str):
+                        raise Refused()
+                    if ref.space == space and ref in initial.readable:
+                        yield ref, value
+
+            ranked = self._graph.rank_checked(candidates(), limit=limit, budget=budget)
             if self._snapshot() is not initial or self.generation != generation:
                 return RankResult(RankStatus.INVALIDATED)
             return ranked
