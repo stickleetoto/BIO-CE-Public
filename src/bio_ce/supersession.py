@@ -32,6 +32,20 @@ class Action(Enum):
     RECONFIRM = auto()
 
 
+class RankStatus(Enum):
+    COMPLETE = auto()
+    INVALIDATED = auto()
+    UNAVAILABLE = auto()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RankResult:
+    """Internal only. Only a COMPLETE empty result represents a verified miss."""
+
+    status: RankStatus
+    rows: tuple[Evidence, ...] = ()
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Rights:
     epoch: int
@@ -205,25 +219,34 @@ class Projection:
             current = edge.target
 
     def rank(self, hits: Iterable[tuple[Evidence, float]], *, limit: int = 10) -> tuple[Evidence, ...]:
-        """Resolve authorized entry points before the final cut. Never return a blocked ancestor."""
+        """Compatibility view. Never infer absence or authorize writes from this tuple."""
+        return self.rank_checked(hits, limit=limit).rows
+
+    def rank_checked(self, hits: Iterable[tuple[Evidence, float]], *, limit: int = 10) -> RankResult:
+        """Resolve before the cut. A lifecycle race discards all rows, even an empty set."""
         if type(limit) is not int or not 1 <= limit <= 50:
-            return ()
-        with self._lock:
-            generation = self._generation
-            try:
+            return RankResult(RankStatus.UNAVAILABLE)
+        try:
+            with self._lock:
+                generation = self._generation
                 rights = self._snapshot()
-                best: dict[Evidence, tuple[float, bool, str]] = {}
-                for entry, score in hits:
-                    if not math.isfinite(score):
-                        continue
+            best: dict[Evidence, tuple[float, bool, str]] = {}
+            # Do not block a writer while waiting for an external hit provider.
+            for entry, score in hits:
+                if not math.isfinite(score):
+                    continue
+                with self._lock:
+                    if self._generation != generation:
+                        return RankResult(RankStatus.INVALIDATED)
                     terminal = self._terminal(entry, rights)
-                    if terminal is not None:
-                        order = (-score, terminal != entry, terminal.memory_id)
-                        if terminal not in best or order < best[terminal]:
-                            best[terminal] = order
-                ranked = tuple(sorted(best, key=best.__getitem__)[:limit])
+                if terminal is not None:
+                    order = (-score, terminal != entry, terminal.memory_id)
+                    if terminal not in best or order < best[terminal]:
+                        best[terminal] = order
+            ranked = tuple(sorted(best, key=best.__getitem__)[:limit])
+            with self._lock:
                 if rights != self._snapshot() or self._generation != generation:
-                    return ()
-                return ranked
-            except Refused:
-                return ()
+                    return RankResult(RankStatus.INVALIDATED)
+                return RankResult(RankStatus.COMPLETE, ranked)
+        except Exception:
+            return RankResult(RankStatus.UNAVAILABLE)
