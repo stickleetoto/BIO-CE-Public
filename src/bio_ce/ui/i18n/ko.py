@@ -1797,6 +1797,7 @@ STRINGS: dict[str, object] = {
     "svc.store.readonly_schema": "읽기 전용 데이터베이스에 BIO CE가 지원하는 스키마가 없습니다",
     "svc.store.not_retracted": "삭제한 기억이 아닙니다",
     "svc.store.changed": "읽는 동안 기억이 바뀌었습니다. 다시 요청하세요",
+    "svc.store.exact_lock": "쓰기 잠금을 해제한 후 같은 글을 확인하세요",
     "svc.store.query": "검색어는 8192자 이하의 글이어야 합니다",
     "svc.store.readonly": "기억 저장소가 읽기 전용으로 열려 있습니다",
     "svc.copy.budget": "분량은 1자 이상이거나 전부여야 합니다",

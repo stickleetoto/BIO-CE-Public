@@ -198,6 +198,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("read-only database does not contain a supported BIO CE schema", "svc.store.readonly_schema"),
     ("memory is not retracted", "svc.store.not_retracted"),
     ("memory changed during read; retry the request", "svc.store.changed"),
+    ("exact candidate collection requires an unlocked reader", "svc.store.exact_lock"),
     ("query must be text of at most 8192 characters", "svc.store.query"),
     ("memory store was opened read-only", "svc.store.readonly"),
     # context_copy.py (v0.4.5 "Copy my context", engine part)

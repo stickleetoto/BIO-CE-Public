@@ -1902,6 +1902,7 @@ STRINGS: dict[str, object] = {
     "svc.store.readonly_schema": "read-only database does not contain a supported BIO CE schema",
     "svc.store.not_retracted": "memory is not retracted",
     "svc.store.changed": "memory changed during read; retry the request",
+    "svc.store.exact_lock": "exact candidate collection requires an unlocked reader",
     "svc.store.query": "query must be text of at most 8192 characters",
     "svc.store.readonly": "memory store was opened read-only",
     "svc.copy.budget": "budget must be a positive number of characters, or None for everything",
