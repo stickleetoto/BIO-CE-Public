@@ -203,6 +203,21 @@ class Projection:
                            if key not in (k, edge.target.memory_id)}
             self._generation += 1
 
+    def _carry_edits(self, edits: dict[Evidence, Evidence]) -> None:
+        """Only the trusted lifecycle adapter may supply validated ordinary edits.
+
+        Preserve original approvals in receipts. Exact keys keep an older, already
+        broken edge from inheriting a later edit. No link is created or restored.
+        """
+        with self._lock:
+            edges = {
+                key: _Edge(edits.get(edge.source, edge.source), edits.get(edge.target, edge.target))
+                for key, edge in self._edges.items()
+            }
+            if edges != self._edges:
+                self._edges = edges
+                self._generation += 1
+
     def _terminal(self, start: Evidence, rights: Rights) -> Evidence | None:
         current = start
         visited = set()
