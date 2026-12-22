@@ -53,7 +53,11 @@ class ProposalPort:
         except Exception:
             pass
         if ticket is not None:
-            self._flow.cancel(ticket)
+            try:
+                self._flow.cancel(ticket)
+            except Exception:
+                # The owner handles teardown. The proposer learns no lifecycle details.
+                pass
         return {"status": "unavailable"}
 
     def latest(self) -> dict[str, str]:

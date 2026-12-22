@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from hashlib import sha256
 import math
+from threading import current_thread
 import time
 from typing import Protocol
 
@@ -72,6 +73,7 @@ class _Slot:
 class ReviewFlow:
     def __init__(self, authority: Authority, surface: Surface, user: UserInput, timers: Timers,
                  *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._owner = current_thread()
         self._authority = authority
         self._surface = surface
         self._user = user
@@ -81,6 +83,12 @@ class ReviewFlow:
         self._slots: dict[Ticket, _Slot] = {}
         self._closed = False
         self._queue = DraftQueue(authority.current, self._action, clock=self._now)
+
+    def _require_owner(self) -> None:
+        # Timer and transport adapters must post work to the creating thread.
+        # Thread identifiers alone can be reused after an owner exits.
+        if current_thread() is not self._owner:
+            raise Unavailable()
 
     def _now(self) -> float:
         try:
@@ -127,6 +135,7 @@ class ReviewFlow:
 
     def submit(self, binding: Binding, expected_revision: str | None, proposed: ProjectState) -> Ticket:
         """Trusted ingress supplies a resolved binding and an explicit base, including absence."""
+        self._require_owner()
         if (self._closed or type(binding) is not Binding or not binding.valid()
                 or type(proposed) is not ProjectState or proposed.space != binding.space
                 or (expected_revision is not None and (type(expected_revision) is not str or not expected_revision))):
@@ -234,6 +243,7 @@ class ReviewFlow:
             raise Unavailable() from None
 
     def show(self, ticket: Ticket) -> Page:
+        self._require_owner()
         slot = self._active(ticket)
         try:
             self._clear(slot)
@@ -256,6 +266,7 @@ class ReviewFlow:
             raise Unavailable(exc.reason if type(exc) is Unavailable else Reason.UNAVAILABLE) from None
 
     def _edit(self, page: Page, transform: Callable[[_Slot], ProjectState]) -> Page:
+        self._require_owner()
         slot = self._visible(page)
         self._clear(slot)
         try:
@@ -288,6 +299,7 @@ class ReviewFlow:
 
     def decide(self, page: Page) -> Outcome:
         """Consume a distinct trusted user action. No decision flag is accepted here."""
+        self._require_owner()
         slot = self._visible(page)
         ticket = slot.review.ticket
         slot.deciding = True
@@ -327,6 +339,7 @@ class ReviewFlow:
         A future writer must reauthenticate and revalidate under its own locks, compare
         the exact head and bytes, and resolve an uncertain result without automatic retry.
         """
+        self._require_owner()
         slot = self._slots.get(ticket)
         if slot is None or slot.approval is None or slot.deciding:
             raise Unavailable()
@@ -343,6 +356,7 @@ class ReviewFlow:
 
     def refresh(self) -> None:
         """Called on authority changes, activation and owner-loop liveness checks."""
+        self._require_owner()
         for slot in tuple(self._slots.values()):
             try:
                 self._validate(slot)
@@ -359,6 +373,7 @@ class ReviewFlow:
                 raise Unavailable() from None
 
     def cancel(self, ticket: Ticket) -> None:
+        self._require_owner()
         slot = self._slots.pop(ticket, None)
         self._queue.cancel(ticket)
         if slot is not None:
@@ -369,18 +384,21 @@ class ReviewFlow:
                 self._disarm(slot)
 
     def disconnect(self, binding: Binding) -> None:
+        self._require_owner()
         for ticket, slot in tuple(self._slots.items()):
             b = slot.review.binding
             if (b.repository, b.connection) == (binding.repository, binding.connection):
                 self.cancel(ticket)
 
     def peer_lost(self, instance: str) -> None:
+        self._require_owner()
         for ticket, slot in tuple(self._slots.items()):
             b = slot.review.binding
             if instance in (b.server, b.app):
                 self.cancel(ticket)
 
     def close(self) -> None:
+        self._require_owner()
         self._closed = True
         self._queue.close()
         for ticket in tuple(self._slots):

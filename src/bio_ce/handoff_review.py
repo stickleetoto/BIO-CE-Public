@@ -15,6 +15,19 @@ from bio_ce.project_state import Change, Item, ProjectState, changes
 from bio_ce.state_drafts import Decision, Review, Unavailable
 
 
+def _visible(text: str) -> str:
+    """Keep ordinary text legible. The separate ASCII view disambiguates literal markers."""
+    def reveal(char: str) -> str:
+        code = ord(char)
+        if (code in (0x034F, 0x115F, 0x1160, 0x180F, 0x2028, 0x2029, 0x3164, 0xFFA0)
+                or 0x180B <= code <= 0x180D or 0xFE00 <= code <= 0xFE0F
+                or 0xE0100 <= code <= 0xE01EF):
+            return f"[U+{code:04X}]"
+        return char
+
+    return "".join(map(reveal, text))
+
+
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
 class Page:
     """One render generation. No callback, ticket, credentials or authority to act."""
@@ -44,7 +57,7 @@ class Page:
         return tuple(result)
 
     def plain_text(self) -> str:
-        """Literal snapshots plus an ASCII view for inspecting code points and whitespace.
+        """Readable snapshots plus an ASCII view for inspecting code points and whitespace.
 
         A trusted surface must show complete, inert text and distinguish data from UI.
         Never hand these strings to an HTML interpreter, shell or navigation handler.
@@ -53,7 +66,7 @@ class Page:
         after = self.payload.decode("utf-8")
         header = json.dumps({"space": self.space, "base": self.base_revision,
                              "generation": self.generation}, ensure_ascii=True)
-        text = "\n".join((header, "Before", before, "After", after, "Escaped before",
+        text = "\n".join((header, "Before", _visible(before), "After", _visible(after), "Escaped before",
                           json.dumps(before, ensure_ascii=True), "Escaped after",
                           json.dumps(after, ensure_ascii=True)))
         # JSON escape the display copy only. Render it as inert text even

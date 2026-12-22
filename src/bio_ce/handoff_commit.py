@@ -45,17 +45,20 @@ class ReviewedFlow(ReviewFlow):
         self._in_flight: Ticket | None = None
 
     def cancel(self, ticket: Ticket) -> None:
+        self._require_owner()
         if self._in_flight is ticket:
             self._lost = True
         super().cancel(ticket)
 
     def disconnect(self, binding: Binding) -> None:
+        self._require_owner()
         b = self._finishing
         if b is not None and (binding.repository, binding.connection) == (b.repository, b.connection):
             self._lost = True
         super().disconnect(binding)
 
     def peer_lost(self, instance: str) -> None:
+        self._require_owner()
         b = self._finishing
         if b is not None and instance in (b.app, b.server):
             self._lost = True
@@ -78,6 +81,7 @@ class ReviewedFlow(ReviewFlow):
         self._live(receipt)
 
     def finish(self, page: Page, origin: Binding) -> Result:
+        self._require_owner()
         if self._finishing is not None:
             raise Unavailable()
         slot = self._visible(page)
@@ -118,18 +122,25 @@ class ReviewedFlow(ReviewFlow):
             raise Unavailable()
         # Rebuild from immutable bytes. Never store an object retained by the display.
         state = decode_state(receipt.payload)
-        with self._repository.writing(origin):
-            view = self._read(origin, state)
-            if (view.revision != receipt.base_revision or (view.current is None) != (before is None)
-                    or (view.current is not None and view.current.encode() != before)):
-                raise Unavailable(Reason.CONFLICT)
-            if state.encode() != receipt.payload:
-                raise Unavailable()
-            self._live(receipt)
-            head = self._repository.append(origin, receipt.base_revision, state)
-            if type(head) is not str or not head.strip() or head == receipt.base_revision:
-                raise Unavailable()
+        committing = False
+        try:
+            with self._repository.writing(origin):
+                view = self._read(origin, state)
+                if (view.revision != receipt.base_revision or (view.current is None) != (before is None)
+                        or (view.current is not None and view.current.encode() != before)):
+                    raise Unavailable(Reason.CONFLICT)
+                if state.encode() != receipt.payload:
+                    raise Unavailable()
+                self._live(receipt)
+                head = self._repository.append(origin, receipt.base_revision, state)
+                if type(head) is not str or not head.strip() or head == receipt.base_revision:
+                    raise Unavailable()
+                self._confirm(receipt, head, state)
+                # From context exit onward even a failure may leave a durable revision.
+                committing = True
             self._confirm(receipt, head, state)
-        # Authentication can change between a successful commit and the response.
-        self._confirm(receipt, head, state)
-        return Result.SAVED
+            return Result.SAVED
+        except Exception:
+            if not committing:
+                raise
+        raise Unavailable(Reason.UNKNOWN)

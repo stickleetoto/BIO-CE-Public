@@ -32,6 +32,7 @@ class Reason(Enum):
     EXPIRED = auto()
     DENIED = auto()
     CONFLICT = auto()
+    UNKNOWN = auto()  # Trusted owner only. Commit may have succeeded.
 
 
 class Unavailable(Exception):
@@ -150,21 +151,26 @@ class DraftQueue:
             raise Unavailable(Reason.DENIED)
         return view
 
+    def _check_capacity(self, binding: Binding) -> None:
+        if self._closed or type(binding) is not Binding or not binding.valid():
+            raise Unavailable()
+        active = [p.review.binding for p in self._pending.values()]
+        if (len(active) >= 8 or sum(b.connection == binding.connection for b in active) >= 2
+                or sum(b.server == binding.server for b in active) >= 2
+                or any((b.connection, b.space) == (binding.connection, binding.space) for b in active)):
+            raise Unavailable()
+
     def propose(self, binding: Binding, proposed: ProjectState) -> Ticket:
         with self._lock:
             self.expire()
-            if self._closed or type(binding) is not Binding or not binding.valid():
-                raise Unavailable()
-            active = [p.review.binding for p in self._pending.values()]
-            if (len(active) >= 8 or sum(b.connection == binding.connection for b in active) >= 2
-                    or sum(b.server == binding.server for b in active) >= 2
-                    or any((b.connection, b.space) == (binding.connection, binding.space) for b in active)):
-                raise Unavailable()
+            self._check_capacity(binding)
             view = self._view(binding, proposed)
             ticket = Ticket()
             payload = proposed.encode()
             review = Review(ticket, binding, view.revision, proposed, changes(view.current, proposed),
                             0, self._now() + 900)
+            # Both the view and clock may reenter under the recursive lock.
+            self._check_capacity(binding)
             self._pending[ticket] = _Pending(review, sha256(payload).digest(), payload, view.current)
             return ticket
 

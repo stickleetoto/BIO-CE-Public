@@ -850,6 +850,18 @@ class ControlStore:
                                            (connection_id,)).fetchone()
         return row is not None and hmac.compare_digest(row[0], hash_token(token or ""))
 
+    def access_stamp(self) -> tuple[object, int, int]:
+        """Conservative in-process fence, valid only across the same open handle.
+
+        Both local writes and peer commits matter. A checkpoint may also roll
+        the stamp. Never treat a matching stamp alone as proof of permission.
+        """
+        with self._lock:
+            conn = self._connection
+            if conn.in_transaction:
+                raise ControlStoreError("check access outside the transaction")
+            return conn, conn.total_changes, int(conn.execute("PRAGMA data_version").fetchone()[0])
+
     def connection_check(self, connection_id: str, token: str | None) -> tuple[Grant | None, bool]:
         """The MCP server's per-call check (owner 2026-12-08, A): ONE read of the connection's row gives its grant
         (None when the connection is unknown) and whether ``token`` is its current token.

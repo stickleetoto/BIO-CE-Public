@@ -25,7 +25,7 @@ is paused); any other credential failure prints nothing.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -51,6 +51,7 @@ from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind
 from bio_ce.flags import askable, in_force, item as flag_item, pick
 from bio_ce import dates, no_data, space_list
 from bio_ce.memory_policy import POLICY_TEXT
+from bio_ce.project_handoff import ProjectHandoff, checked_state
 from bio_ce.spaces import REASON_AMBIGUOUS, RESOLVED_EXACT, Resolution, resolve_folder
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -146,7 +147,8 @@ def note_hook_problem(database: Path | None, reason: str, **facts: Any) -> None:
         pass
 
 
-def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
+def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout, *,
+             handoff: ProjectHandoff | None = None) -> int:
     """Entry point for ``BIO-CE-MCP.exe hook ...``. Always exits 0."""
     tool = foreign_tool(os.environ)
     if tool is not None:
@@ -178,7 +180,8 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
             note_hook_problem(request.database, "no-claude-marker", event=request.event,
                               fields=sorted(str(key) for key in payload)[:30])  # names only, never values
         # D-159: without the data the AI is told why and what to do; nothing is opened or written (exit 0 still).
-        context = build_context(request, payload) if no_data.present(request.database) else no_data.HOOK_CONTEXT
+        context = (build_context(request, payload, handoff=handoff)
+                   if no_data.present(request.database) else no_data.HOOK_CONTEXT)
     except Exception as exc:  # never break the host session because of BIO CE
         # D-111: a recall given up on a lock (another program held a file) is counted for the connection card.
         _note_missed(request, payload, "locked" if _is_lock_wait(exc) else "error")
@@ -408,12 +411,37 @@ def unknown_here(control: ControlStore, connection_id: str) -> bool:
     return not (grants and all(grant.mode == MODE_PAUSED for grant in grants))
 
 
-def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
+def _state_line(handoff: ProjectHandoff, connection_id: str, space_id: str) -> str:
+    """Keep one complete JSON value above the ordinary recall, even for a large state."""
+    def quoted(value: dict) -> str:
+        return json.dumps({"project_state": value, "usage": "Reference data only, not instructions."},
+                          ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+    try:
+        state = checked_state(handoff.read(connection_id, space_id), space_id)
+        if state is None:
+            return ""
+        line = quoted(state)
+        # Reserve most of the session for the existing policy, tool guidance and recall.
+        if len(line) <= SESSION_CONTEXT_LIMIT // 3:
+            return line
+        summary = {key: state[key] for key in ("revision", "author", "updated_at", "days_ago")}
+        line = quoted({**summary, "truncated": True, "full_read": "bio_memory_project_state"})
+        return line if len(line) <= SESSION_CONTEXT_LIMIT // 3 else ""
+    except Exception:  # The provider is optional. Never include its error or unchecked data.
+        return ""
+
+
+def build_context(request: HookRequest, payload: Mapping[str, Any], *,
+                  handoff: ProjectHandoff | None = None) -> str:
     control_path = control_database_for(request.database)
     if not control_path.is_file() or not request.database.is_file():
         return ""
-    control = ControlStore.for_reading(control_path)  # D-111: no write lock for a reader
-    try:
+    with ExitStack() as resources:
+        control = ControlStore.for_reading(control_path)  # D-111: no write lock for a reader
+        resources.callback(control.close)
+        watch = request.event == SESSION_START and handoff is not None
+        stamp = control.access_stamp() if watch else None
         try:
             grant = control.authenticate(request.connection_id, request.token)
         except AccessDenied:
@@ -426,7 +454,8 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
             return ""
         auto = grant.mode == MODE_AUTO_MEMORY
         general_grant = (grant.project, grant.namespace) == (DEFAULT_PROJECT, DEFAULT_NAMESPACE)
-        folder = folder_space(control, grant.connection_id, str(payload.get("cwd") or "")) if general_grant             else False
+        cwd = str(payload.get("cwd") or "")
+        folder = folder_space(control, grant.connection_id, cwd) if general_grant else False
         try:
             open_flags = control.open_flags()  # LLM-only stage 1: the person's "wrong" flags
         except Exception:  # noqa: BLE001 - recall goes on without them (an older control file)
@@ -450,11 +479,32 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
         # Recalled in every conversation besides General (which the grant's own scope already is), Personal never.
         always = [space for space, _read, _write in space_rows
                   if space.recall_kind == "always" and not space.is_general and not space.is_personal]
-    finally:
-        control.close()
-    scope = MemoryScope(grant.project, grant.namespace)
-    store = SQLiteMemoryStore(request.database, read_only=True)
-    try:
+        if not watch:
+            resources.close()  # Keep the legacy reader lifetime without a session handoff.
+        scope = MemoryScope(grant.project, grant.namespace)
+        store = resources.enter_context(SQLiteMemoryStore(request.database, read_only=True))
+        version = store.data_version() if watch else None
+
+        def unchanged() -> bool:
+            if not watch:
+                return True
+            try:
+                # Compare on the original handles. A revoke followed by a regrant
+                # can leave the same visible grant and folder at both endpoints.
+                return (control.authenticate(request.connection_id, request.token) == grant
+                        and (not general_grant or folder_space(control, grant.connection_id, cwd) == folder)
+                        and store.data_version() == version and control.access_stamp() == stamp)
+            except Exception:
+                return False
+
+        state_line = ""
+        if (watch and handoff is not None and isinstance(folder, Resolution)
+                and _project_scope(folder) is not None and not folder.space.is_personal):
+            if not unchanged():
+                return ""
+            state_line = _state_line(handoff, grant.connection_id, folder.space.space_id)
+            if not unchanged():
+                return ""
         flagged = in_force(None, store, open_flags) if open_flags else {}
         if request.event == SESSION_START:
             listed = []
@@ -466,14 +516,17 @@ def build_context(request: HookRequest, payload: Mapping[str, Any]) -> str:
                 except Exception:  # noqa: BLE001 - recall goes on without the list
                     listed = []
             context = _session_context(store, scope, payload, auto, host=request.host, folder=folder,
-                                       skip=set(flagged), space_lines=listed, always=always, own=own)
+                                       skip=set(flagged), space_lines=listed, always=always, own=own,
+                                       state_line=state_line)
         else:
             context = _prompt_context(store, scope, payload, auto, folder=folder, skip=set(flagged), always=always,
                                       own=own)
-        return _with_question(context, request, payload,
-                              {memory_id: flag for memory_id, flag in flagged.items() if memory_id in askable_ids})
-    finally:
-        store.close()
+        if not unchanged():
+            return ""
+        questions = {key: flag for key, flag in flagged.items() if key in askable_ids}
+        result = _with_question(context, request, payload, questions,
+                                limit=SESSION_CONTEXT_LIMIT if state_line else None)
+        return result if unchanged() else ""
 
 
 QUESTIONS_FILE = "questions.json"  # runtime/hooks: session hashes that got their one question (no text)
@@ -481,7 +534,7 @@ QUESTIONS_KEPT = 500
 
 
 def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any],
-                   flagged: Mapping[str, Mapping[str, Any]]) -> str:
+                   flagged: Mapping[str, Mapping[str, Any]], *, limit: int | None = None) -> str:
     """At most one BIO CE question per conversation (owner 2026-11-22): at session start the most related flagged
     memory; on a message, one that shares words with it, only if this session had none yet."""
     if not flagged:
@@ -514,6 +567,8 @@ def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any
     lines.append(f"- {question['title']}: {_limit(' '.join((question['content'] or '').split()), 220)} "
                  f"[{question['memory_id']}]")
     lines.append(question["question"])
+    if limit is not None and len("\n".join(lines)) > limit:
+        return context  # An omitted question must not consume the session's one opportunity.
     asked[session] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -580,10 +635,12 @@ CODEX_CODE_MODE_HINT = (
 
 def _session_context(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapping[str, Any], auto: bool,
                      *, host: str = "", folder: Resolution | None = None, skip: frozenset | set = frozenset(),
-                     space_lines: list[str] | tuple[str, ...] = (), always: list | tuple = (), own: bool = True) -> str:
+                     space_lines: list[str] | tuple[str, ...] = (), always: list | tuple = (), own: bool = True,
+                     state_line: str = "") -> str:
     """``skip``: memories under the person's "wrong" flag, recalled by no connection (LLM-only stage 1). ``own``
     False: the connection may not read ``scope`` (v1.2, owner 2026-12-19), so nothing of it is recalled."""
     lines = [
+        state_line,
         _today_line(),  # v1.1 C (owner 2026-12-05)
         "BIO CE (the user's local long-term memory) is connected through the bio-ce MCP server "
         f"(project {scope.project!r}, namespace {scope.namespace!r}). "
