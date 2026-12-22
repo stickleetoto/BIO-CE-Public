@@ -105,7 +105,7 @@ def trusted_category(revision: Any) -> str:
     return _category_of(revision)
 
 
-CandidateRoute = Literal["legacy", "per_scope", "single_match", "adaptive", "exact"]
+CandidateRoute = Literal["legacy", "per_scope", "single_match", "adaptive", "exact", "narrow_exact"]
 
 
 class AutoMemoryWriter:
@@ -123,7 +123,7 @@ class AutoMemoryWriter:
         candidate_route: CandidateRoute = "legacy",
         revalidate: Callable[[], None] | None = None,
     ) -> None:
-        if candidate_route not in ("legacy", "per_scope", "single_match", "adaptive", "exact"):
+        if candidate_route not in ("legacy", "per_scope", "single_match", "adaptive", "exact", "narrow_exact"):
             raise ValueError("unknown candidate route")
         self._route = candidate_route
         self._revalidate = revalidate
@@ -171,11 +171,22 @@ class AutoMemoryWriter:
             # fails before anything is stored, and every writer takes the two locks in the same order).
             mark = store.change_mark()
             trial = self._route != "legacy"
+            window = None
+            collector = exact_candidates.collect
+            if self._route == "narrow_exact":
+                from bio_ce import narrow_exact
+                from bio_ce.candidate_window import CandidateWindow
+
+                window = CandidateWindow.capture(self, store)
+                collector = narrow_exact.collect
             for attempt in range(SIMILAR_READ_TRIES):
                 generation = exact_candidates._generation(store) if trial else None
                 spaces = self._candidate_spaces() if trial else self._readable_spaces()
-                observed = utc_now() if self._route == "exact" else None
-                existing, where = self._similar_everywhere(store, f"{title}\n{content}", spaces)
+                observed = utc_now() if self._route in ("exact", "narrow_exact") else None
+                if window is not None and observed is not None:
+                    existing, where = window.ranked(self, store, spaces, f"{title}\n{content}", observed)
+                else:
+                    existing, where = self._similar_everywhere(store, f"{title}\n{content}", spaces)
                 decision = decide_create(
                     title=title, content=content, category=category, confidence=confidence,
                     evidence=evidence, existing=existing,
@@ -186,9 +197,12 @@ class AutoMemoryWriter:
                     return self._rejected(host, "create", decision, title, detail)
                 snapshot = None
                 if observed is not None:
-                    self._require_unchanged_spaces(spaces)
+                    if window is not None:
+                        window.require(self, store, spaces)
+                    else:
+                        self._require_unchanged_spaces(spaces)
                     try:
-                        snapshot = exact_candidates.collect(
+                        snapshot = collector(
                             store, tuple(space.curated for space in spaces), title, content, observed,
                         )
                     except SnapshotChangedError:
@@ -201,7 +215,10 @@ class AutoMemoryWriter:
                 with self.control.held_write(), store.together():
                     stale = False
                     if trial:
-                        self._require_unchanged_spaces(spaces)
+                        if window is not None:
+                            window.require(self, store, spaces)
+                        else:
+                            self._require_unchanged_spaces(spaces)
                         stale = generation != exact_candidates._generation(store)
                         if snapshot is not None:
                             # BEGIN IMMEDIATE excludes a later peer write. Invalidate negative
