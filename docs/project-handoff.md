@@ -91,6 +91,18 @@ author in **Approved history**. **Withdraw current state** takes the current sta
 After withdrawal, select an eligible earlier revision and use **Restore this revision as a new
 state** to review it again. Missing or changed evidence can make a revision unavailable.
 
+If the evidence was edited, moved, withdrawn, marked wrong, replaced or expired, BIO CE may hide
+the current state. Check the space and revision number in the app. You can
+withdraw that revision without displaying the invalid text. This does not
+repair the source or approve a new state. A damaged record or unverified access
+can still prevent this action.
+
+After withdrawal, ask a tool with write access to read the project explicitly.
+It can receive `withdrawn` and the withdrawal revision ID without text. Propose
+a complete new state against that exact ID. Review it in the desktop app and
+approve separately. Rejecting it leaves the project withdrawn. No old item or
+evidence is carried over automatically.
+
 A stricter content filter still lets you inspect approved history and withdraw the current
 revision in the app. Access and integrity checks still apply. Check the revision ID in the
 withdrawal prompt. BIO CE checks the current filter before passing text to an AI. An explicit

@@ -42,6 +42,9 @@ _ACTIONS = {
     "erase": "Permanently erase all state history / 모든 상태 이력 완전 삭제",
 }
 _BUSY = local()
+_EVIDENCE_CHANGED = ("Evidence changed / 근거 변경\r\n"
+                     "Withdraw this revision without displaying its contents. History will be kept.\r\n"
+                     "본문을 표시하지 않고 이 개정을 철회합니다. 이력은 유지됩니다.")
 
 
 def _require(value):
@@ -54,10 +57,87 @@ def _stamp(store, control):
                  for db in (control._connection, store._connection))
 
 
+def _retired_source(ledger, control, space, parts):
+    """Prove expiry or an approved replacement, never infer either from a failed read."""
+    from bio_ce.core.models import normalize_timestamp
+    from bio_ce.project_state import Evidence
+    from bio_ce.storage.project_restore import _relations, _spaces
+    from bio_ce.storage.replacement_store import ReplacementStore
+    from bio_ce.supersession import Rights
+
+    refs = frozenset(Evidence(space.space_id, p["memory"], p["evidence_rev"])
+                     for p in parts if p["invalid"] == 0)
+    if not refs:
+        return False
+    rights = Rights(0, refs, frozenset())
+    links = ReplacementStore(ledger.store, lambda: rights, scope_of={space.space_id: space.curated}.__getitem__)
+    retired = checked_graph = False
+    with links._read_view() as view:
+        for ref in refs:
+            source = view.db.execute(
+                """SELECT r.valid_from,r.valid_until FROM memories m JOIN revisions r
+                     ON m.memory_id=r.memory_id AND m.current_revision_id=r.revision_id
+                   WHERE m.memory_id=? AND m.project=? AND m.namespace=? AND r.revision_id=?
+                     AND r.kind IN ('assertion','revision')""",
+                (ref.memory_id, space.curated.project, space.curated.namespace, ref.revision_id)).fetchone()
+            _require(source is not None)
+            start, end = (normalize_timestamp(value, "validity") for value in source)
+            _require(not start or (start <= view.now and (not end or start < end)))
+            expired = end is not None and end <= view.now
+            _require(view.eligible(ref) == (not expired))
+            # current_checked short-circuits expired rows; still verify their projection.
+            edge = view.edge(ref.memory_id)
+            if edge is not None:
+                if not checked_graph:
+                    _relations(view.db, _spaces(control._connection))
+                    checked_graph = True
+                if edge["event_seq"] is None:
+                    # Only an explicit, intact cancellation proves why the source is stopped.
+                    last = view.db.execute(
+                        "SELECT action,space,src_rev FROM replacement_event WHERE src=? ORDER BY seq DESC LIMIT 1",
+                        (ref.memory_id,)).fetchone()
+                    _require(last is not None and tuple(last) == ("cancel", space.space_id, ref.revision_id))
+                else:
+                    _require(edge["space"] == space.space_id and edge["src_rev"] == ref.revision_id)
+                    ledger._check_reference(edge["dst"], edge["dst_rev"], stale=not edge["usable"])
+            retired = retired or expired or edge is not None
+    return retired
+
+
+def _stale_head(ledger, control, space, revision):
+    """Recognize positive evidence of invalidation, never a failed read or failed policy check."""
+    db = ledger.store._connection
+    parts = db.execute("SELECT memory,evidence_rev,invalid FROM state_part WHERE rev=? AND memory IS NOT NULL",
+                       (revision,)).fetchall()
+    if not parts:
+        return False
+    _require(ledger.space == space.space_id and not space.is_personal and space.archived_at is None
+             and control.space(space.space_id) == space)
+    # Always read the live flags, even if a trigger has already invalidated a part.
+    # A control error must not be mistaken for an empty set or a stale reference.
+    keys = {part["memory"] for part in parts}
+    marked = False
+    for flag in control.open_flags():
+        if flag["memory_id"] in keys:
+            _require(db.execute("SELECT 1 FROM revisions WHERE memory_id=? AND revision_id=?",
+                                (flag["memory_id"], flag["revision_id"])).fetchone() is not None)
+            marked = True
+    retired = _retired_source(ledger, control, space, parts)
+    if not retired and not marked and not any(part["invalid"] == 1 for part in parts):
+        return False
+    # The ledger independently checks chain, encoding, actor and evidence links.
+    # Stale evidence never licenses us to display the old payload.
+    head = ledger.withdrawable_head()
+    _require(head.revision == revision and head.action in ("approve", "restore"))
+    return True
+
+
 def _entry(ledger, control, space, chain, revision):
     _require(type(revision) is str and re.fullmatch(r"s[0-9a-f]{32}-[0-8]-(?:[0-9]|[1-3][0-9]|4[0-8])", revision))
     current = revision == chain[0]
     try:
+        if current and _stale_head(ledger, control, space, revision):
+            return Entry(revision, True, "stale", "Current / 현재\r\n" + revision + "\r\n" + _EVIDENCE_CHANGED)
         row = ledger._load(chain, revision)
         # Owner history is structural. Policy is reapplied only on a request
         # to publish an earlier revision as a newly confirmed state.
@@ -97,8 +177,10 @@ def _review_document(space, head, selected, action):
         lines.append(selected.document)
     else:
         # Identify the exact target without copying old text into the withdrawal prompt.
-        _require(action == "withdraw" and selected == head and head.document
-                 and head.action in ("approve", "restore"))
+        _require(action == "withdraw" and selected == head and head.current and head.document
+                 and head.action in ("approve", "restore", "stale"))
+        if head.action == "stale":
+            lines.append(_EVIDENCE_CHANGED)
     return _bounded("\r\n".join(lines))
 
 
@@ -265,7 +347,7 @@ class _Forms:
         def buttons(i):
             head, item = entries[0], entries[i]
             if i == 0:
-                return (["withdraw"] if head.action in ("approve", "restore") else []) + ["erase"]
+                return (["withdraw"] if head.action in ("approve", "restore", "stale") else []) + ["erase"]
             return ["restore"] if head.action == "withdraw" and item.action in ("approve", "restore") else []
 
         actions = [(_ACTIONS[key], lambda i, key=key: Selection(key, entries[i].revision)) for key in _ACTIONS]

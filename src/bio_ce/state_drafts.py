@@ -67,7 +67,8 @@ class View:
     revision: str | None
     current: ProjectState | None
     sources: frozenset[Evidence]  # readable, current and unflagged, pending a trusted review
-    filtered: bool = False  # only for a validated but policy-hidden, nonempty history
+    filtered: bool = False  # a validated base exists but has no displayable state
+    withdrawn: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
@@ -85,6 +86,7 @@ class Review:
     generation: int
     deadline: float
     filtered: bool = False
+    withdrawn: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -143,7 +145,8 @@ class DraftQueue:
             view = None
         if (type(view) is not View or type(view.binding) is not Binding or not view.binding.valid()
                 or view.binding != binding or type(view.sources) is not frozenset
-                or type(view.filtered) is not bool
+                or type(view.filtered) is not bool or type(view.withdrawn) is not bool
+                or (view.withdrawn and not view.filtered)
                 or view.filtered != (view.current is None and view.revision is not None)
                 or (view.current is not None and view.revision is None)
                 or (view.revision is not None and (type(view.revision) is not str or not view.revision))
@@ -172,7 +175,7 @@ class DraftQueue:
             ticket = Ticket()
             payload = proposed.encode()
             review = Review(ticket, binding, view.revision, proposed, changes(view.current, proposed),
-                            0, self._now() + 900, filtered=view.filtered)
+                            0, self._now() + 900, filtered=view.filtered, withdrawn=view.withdrawn)
             # Both the view and clock may reenter under the recursive lock.
             self._check_capacity(binding)
             self._pending[ticket] = _Pending(review, sha256(payload).digest(), payload, view.current)
@@ -187,7 +190,8 @@ class DraftQueue:
             if self._now() >= r.deadline:
                 raise Unavailable(Reason.EXPIRED)
             view = self._view(r.binding, r.proposed)
-            if view.revision != r.base_revision or view.current != entry.base:
+            if (view.revision != r.base_revision or view.current != entry.base
+                    or view.withdrawn != r.withdrawn):
                 raise Unavailable(Reason.CONFLICT)
             if r.proposed.encode() != entry.payload or self._pending.get(ticket) is not entry:
                 raise Unavailable()
@@ -210,7 +214,8 @@ class DraftQueue:
                 view = self._view(review.binding, proposed)
                 if self._pending.get(review.ticket) is not entry:
                     raise Unavailable()
-                if view.revision != review.base_revision or view.current != entry.base:
+                if (view.revision != review.base_revision or view.current != entry.base
+                        or view.withdrawn != review.withdrawn):
                     raise Unavailable(Reason.CONFLICT)
             except Unavailable:
                 if self._pending.get(review.ticket) is entry:

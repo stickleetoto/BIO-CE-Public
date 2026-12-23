@@ -40,6 +40,7 @@ class Page:
     proposed: ProjectState
     diff: tuple[Change, ...]
     payload: bytes
+    withdrawn: bool = False
 
     def attention(self) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
         """Display-only change labels. Changing an origin cannot hide its old label."""
@@ -63,7 +64,10 @@ class Page:
         Never hand these strings to an HTML interpreter, shell or navigation handler.
         """
         before = self.before.encode().decode("utf-8") if self.before is not None else "null"
-        if self.before is None and self.base_revision is not None:
+        if self.withdrawn:
+            before = ("The previous state was withdrawn. Approve a fresh state without restoring it. / "
+                      "기존 상태는 철회됐습니다. 이전 판을 복구하지 않고 새 상태를 승인합니다.")
+        elif self.before is None and self.base_revision is not None:
             before = ("The previous state is hidden. Approval replaces the entire state. / "
                       "이전 상태의 내용이 숨겨져 있습니다. 승인하면 전체 상태를 교체합니다.")
         after = self.payload.decode("utf-8")
@@ -107,7 +111,8 @@ class UserInput(Protocol):
 def project_page(review: Review, before: ProjectState | None, deadline: float) -> Page:
     """Derive exactly one complete comparison from an already authorized review."""
     if (not math.isfinite(deadline) or not math.isfinite(review.deadline) or deadline > review.deadline
-            or type(review.filtered) is not bool
+            or type(review.filtered) is not bool or type(review.withdrawn) is not bool
+            or (review.withdrawn and not review.filtered)
             or review.filtered != (before is None and review.base_revision is not None)
             or (before is not None and review.base_revision is None)
             or (review.base_revision is not None and
@@ -117,7 +122,7 @@ def project_page(review: Review, before: ProjectState | None, deadline: float) -
             or changes(before, review.proposed) != review.diff):
         raise Unavailable()
     return Page(review.binding.space, review.base_revision, review.generation, deadline, before,
-                review.proposed, review.diff, review.proposed.encode())
+                review.proposed, review.diff, review.proposed.encode(), withdrawn=review.withdrawn)
 
 
 def require_complete(page: Page, value: object) -> Rendered:

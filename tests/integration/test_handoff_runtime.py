@@ -84,7 +84,10 @@ def gui(database, name, ready, presented, proceed, stop, saved, action):
                     form = forms[-1]
                     if action == "exit":
                         return
-                    if action == "reject":
+                    if action in ("restart", "decline-restart"):
+                        assert "The previous state was withdrawn" in form.document
+                        assert "Retired synthetic decision" not in form.document
+                    if action in ("reject", "decline-restart"):
                         form.events.reject()
                     elif action == "tamper":
                         form.document += "changed"
@@ -112,7 +115,8 @@ def invoke(server, name, **kwargs):
     return reply.structured_content
 
 
-@pytest.mark.parametrize("action", ["approve", "evidence", "reject", "revoke", "tamper", "exit", "offline", "interrupt"])
+@pytest.mark.parametrize("action", ["approve", "evidence", "reject", "revoke", "tamper", "exit", "offline",
+                                     "interrupt", "restart", "decline-restart"])
 def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action):
     from bio_ce import handoff_pipe as pipe
     from bio_ce.handoff_runtime import HandoffClient
@@ -129,6 +133,15 @@ def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action)
         ensure_schema(store, initialize=True)
         with ctl.held_write():
             ctl.install_flag_cutover()
+        restarted = action in ("restart", "decline-restart")
+        base = None
+        if restarted:
+            from bio_ce.storage.state_ledger import StateLedger
+            with store.together():
+                ledger = StateLedger(store, sid)
+                old = ProjectState(sid, (Task("retired", "Retired synthetic decision", "done"),), ())
+                revision = ledger.append(None, old, author="codex", editor="user_app", confirmed_by="user_app")
+                base = ledger.withdraw(revision)
         if action == "evidence":
             from bio_ce.core.models import SourceProvenance
             from bio_ce.project_state import Evidence
@@ -158,14 +171,19 @@ def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action)
             with HandoffClient(db, cid, token, trusted) as client:
                 server, close = create_mcp_server(db, connection_id=cid, token=token, handoff=client)
                 try:
-                    result = invoke(server, "bio_memory_propose_state", space="Atlas", payload=body)
+                    if restarted:
+                        assert invoke(server, "bio_memory_project_state", space="Atlas") == {
+                            "status": "withdrawn", "revision": base}
+                    result = invoke(server, "bio_memory_propose_state", space="Atlas", payload=body,
+                                    **({"base_revision": base} if restarted else {}))
                     if action == "offline":
                         assert result == {"status": "unavailable"}
                     else:
                         assert result == {"status": "pending"} and presented.wait(6)
                         assert not saved.is_set()
                         with SQLiteMemoryStore(db, read_only=True) as active:
-                            assert not active._connection.execute("SELECT 1 FROM state_revision").fetchall()
+                            assert active._connection.execute("SELECT count(*) FROM state_revision").fetchone()[0] == (
+                                2 if restarted else 0)
                         for path in tmp_path.iterdir():
                             if path.is_file():
                                 assert b"Original synthetic marker" not in path.read_bytes()
@@ -174,7 +192,7 @@ def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action)
                                 ctl.revoke(cid)
                         proceed.set()
                         assert client.wait_idle(14)
-                        if action in ("approve", "evidence"):
+                        if action in ("approve", "evidence", "restart"):
                             assert saved.wait(5)
                 finally:
                     close()
@@ -194,7 +212,7 @@ def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action)
     server, close = create_mcp_server(db, connection_id=other.connection_id, token=secret, handoff=reader)
     try:
         response = invoke(server, "bio_memory_start", space="Atlas")
-        if action in ("approve", "evidence"):
+        if action in ("approve", "evidence", "restart"):
             assert response["project_state"]["payload"]["items"][0]["body"] == "User edited this reason."
             assert "Original synthetic marker" not in str(response)
             if action == "evidence":
@@ -205,7 +223,8 @@ def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action)
         close()
     with SQLiteMemoryStore(db, read_only=True) as store:
         assert store._connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert store._connection.execute("SELECT COUNT(*) FROM state_revision").fetchone()[0] == int(action in ("approve", "evidence"))
+        expected = (2 if restarted else 0) + int(action in ("approve", "evidence", "restart"))
+        assert store._connection.execute("SELECT COUNT(*) FROM state_revision").fetchone()[0] == expected
         assert store.count_current(space.curated) == int(action == "evidence")
 
 

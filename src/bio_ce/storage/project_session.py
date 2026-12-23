@@ -157,6 +157,12 @@ def _target(control, cid, sid, token, *, display=False, write=False):
     return grant, space, tuple(settings or ()), tuple(explicit or ()), tuple(archive or ())
 
 
+def _is_withdrawal(record):
+    # The ledger has already verified chain membership, a parent and an empty body.
+    return (record is not None and record.action == "withdraw" and record.state is None
+            and record.author == record.editor == record.confirmed_by == "user_app")
+
+
 class ProjectReader:
     def __init__(self, database, connection_id, token):
         self.database = Path(database).resolve()
@@ -169,31 +175,41 @@ class ProjectReader:
         """For an explicit replacement request. Never return filtered content, history or a withdrawal."""
         return self._read(connection_id, space_id, filtered=True)
 
-    def _read(self, connection_id, space_id, *, filtered):
+    def withdrawn_revision(self, connection_id, space_id):
+        """Only an explicit writer lookup gets the exact empty base, never the preceding approval."""
+        return self._read(connection_id, space_id, filtered=False, withdrawn=True)
+
+    def _read(self, connection_id, space_id, *, filtered, withdrawn=False):
         try:
             _require(connection_id == self._cid)
             identity = repository_id(self.database)
             with ControlStore(control_database_for(self.database), read_only=True) as control, \
                     SQLiteMemoryStore(self.database, read_only=True) as store:
                 initial = control.access_stamp(), store.data_version()
-                target = _target(control, self._cid, space_id, self._token, write=filtered)
+                write = filtered or withdrawn
+                target = _target(control, self._cid, space_id, self._token, write=write)
                 record = StateLedger(store, space_id)._internal_head()
-                if record is None or record.state is None:
-                    return None
-                # A filtered ID can itself disclose the existence of an invalid source.
-                require_evidence(store, control, target[1], record.state)
-                current = record.screened()
-                if current.filtered != filtered:
-                    return None
-                if filtered:
-                    result = current.revision
+                if withdrawn:
+                    if not _is_withdrawal(record):
+                        return None
+                    result = record.revision
                 else:
-                    when = datetime.fromisoformat(current.recorded_at)
-                    result = {"revision": current.revision, "author": current.author.split(".")[0],
-                              "updated_at": current.recorded_at,
-                              "days_ago": max(0, (datetime.now(timezone.utc) - when).days),
-                              "payload": json.loads(current.state.encode())}
-                _require(_target(control, self._cid, space_id, self._token, write=filtered) == target)
+                    if record is None or record.state is None:
+                        return None
+                    # A filtered ID can itself disclose the existence of an invalid source.
+                    require_evidence(store, control, target[1], record.state)
+                    current = record.screened()
+                    if current.filtered != filtered:
+                        return None
+                    if filtered:
+                        result = current.revision
+                    else:
+                        when = datetime.fromisoformat(current.recorded_at)
+                        result = {"revision": current.revision, "author": current.author.split(".")[0],
+                                  "updated_at": current.recorded_at,
+                                  "days_ago": max(0, (datetime.now(timezone.utc) - when).days),
+                                  "payload": json.loads(current.state.encode())}
+                _require(_target(control, self._cid, space_id, self._token, write=write) == target)
                 _require(repository_id(self.database) == identity)
                 _require((control.access_stamp(), store.data_version()) == initial)
                 return result
@@ -279,7 +295,9 @@ class ProjectSession:
             self._initial = self._original.screened() if self._original is not None else None
             self._before = None if self._initial is None else self._initial.state
             self._filtered = self._initial is not None and self._initial.filtered
-            _require(self._initial is None or self._before is not None or self._filtered)
+            self._withdrawn = _is_withdrawal(self._initial)
+            _require(self._initial is None or self._before is not None or self._filtered or self._withdrawn)
+            _require(self._expected is None or type(self._expected) is str)
             _require((None if self._initial is None else self._initial.revision) == self._expected)
             self._actor = self._target[0].host + "." + b.connection
             self._other = self._initial is not None and self._initial.author != self._actor
@@ -357,7 +375,8 @@ class ProjectSession:
             refs = set(self._proposal.sources)
             if self._before is not None:
                 refs.update(self._before.sources)
-            return View(binding, self._expected, self._before, frozenset(refs), filtered=self._filtered)
+            return View(binding, self._expected, self._before, frozenset(refs),
+                        filtered=self._filtered or self._withdrawn, withdrawn=self._withdrawn)
         except Exception:
             return None
 
@@ -388,7 +407,10 @@ class ProjectSession:
                 with self._store.together():
                     _require(evidence_digest == _digest(self._check()))
                     require_evidence(self._store, self._control, self._target[1], final)
-                    revision = self._ledger.append(
+                    # Restart is an independent approval with no inherited items or evidence.
+                    # The writer checks the same withdrawal ID again inside this transaction.
+                    save = self._ledger.restart if self._withdrawn else self._ledger.append
+                    revision = save(
                         self._expected, final, author=self._actor,
                         editor="user_app" if generation else self._actor, confirmed_by="user_app")
                     self._live()

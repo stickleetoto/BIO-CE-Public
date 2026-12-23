@@ -323,6 +323,12 @@ class HandoffClient(ProjectReader):
         result = super().filtered_revision(connection_id, space_id)
         return None if self.closed else result
 
+    def withdrawn_revision(self, connection_id, space_id):
+        if self.closed:
+            return None
+        result = super().withdrawn_revision(connection_id, space_id)
+        return None if self.closed else result
+
     def _consume(self, request, decision, pin):
         if (decision.approver != request.binding.principal or decision.status != "APPROVED"
                 or decision.decision_id is None or not _alive(pin)):

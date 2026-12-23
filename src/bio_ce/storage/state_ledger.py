@@ -12,10 +12,11 @@ import json
 import re
 from secrets import token_hex
 
+from bio_ce.core.models import validate_revision_id
 from bio_ce.handoff_payload import _parse_stored_state, _screen_state, decode_state
 from bio_ce.project_state import ProjectState, _StoredFields, _key
 from bio_ce.storage.project_schema import ensure_schema
-from bio_ce.storage.sqlite_store import SQLiteMemoryStore
+from bio_ce.storage.sqlite_store import SQLiteMemoryStore, _revision_id
 
 
 class StateUnavailable(RuntimeError):
@@ -81,7 +82,37 @@ class StateLedger:
             raise StateUnavailable()
         return chain
 
-    def _load(self, chain: list[str], revision: str) -> StoredState:
+    def _check_reference(self, memory: str, revision: str, *, stale: bool) -> None:
+        """A stale source must still be an intact revision of this particular memory."""
+        conn = self.store._connection
+        target = conn.execute("SELECT current_revision_id FROM memories WHERE memory_id=?", (memory,)).fetchone()
+        if target is None or (not stale and target[0] != revision):
+            raise StateUnavailable()
+        previous = None
+        found = False
+        for number, row in enumerate(conn.execute(
+                "SELECT revision_id,revision_number,previous_revision_id,kind FROM revisions "
+                "WHERE memory_id=? ORDER BY revision_number", (memory,)), 1):
+            if (row["revision_number"] != number or row["previous_revision_id"] != previous
+                    or (number == 1) != (row["kind"] == "assertion")):
+                raise StateUnavailable()
+            previous = validate_revision_id(row["revision_id"])
+            if previous == revision:
+                found = row["kind"] in ("assertion", "revision")
+        if not found or previous != target[0]:
+            raise StateUnavailable()
+        # Check the referenced revision against its original immutable fields.
+        # A move changes the memory's scope, never this revision's contents.
+        original = conn.execute(
+            "SELECT * FROM revisions WHERE memory_id=? AND revision_id=?", (memory, revision)).fetchone()
+        if original is None:
+            raise StateUnavailable()
+        values = dict(original)
+        del values["revision_id"]
+        if _revision_id(values) != revision:
+            raise StateUnavailable()
+
+    def _load(self, chain: list[str], revision: str, *, withdrawal_only: bool = False) -> StoredState:
         if revision not in chain:
             raise StateUnavailable()
         conn = self.store._connection
@@ -104,8 +135,8 @@ class StateLedger:
             size = 0
             for part in conn.execute("SELECT * FROM state_part WHERE rev=? ORDER BY section,pos", (revision,)):
                 fragment, name = part["fragment"], part["section"]
-                if (part["invalid"] != 0 or name not in sections or part["pos"] != len(sections[name])
-                        or type(fragment) is not bytes):
+                if (part["invalid"] not in (0, 1) or (part["invalid"] and not withdrawal_only)
+                        or name not in sections or part["pos"] != len(sections[name]) or type(fragment) is not bytes):
                     raise StateUnavailable()
                 size += len(fragment)
                 if size > 32 * 1024:
@@ -117,21 +148,35 @@ class StateLedger:
                 expected = (None, None) if source is None else (source["memory_id"], source["revision_id"])
                 if (part["memory"], part["evidence_rev"]) != expected:
                     raise StateUnavailable()
+                if part["invalid"] and (name != "items" or source is None):
+                    raise StateUnavailable()
+                if withdrawal_only and source is not None:
+                    self._check_reference(*expected, stale=bool(part["invalid"]))
                 sections[name].append(value)
             # The two counts in the opaque ID also catch loss of a final part.
             counts = f"-{len(sections['tasks'])}-{len(sections['items'])}"
             if not re.fullmatch(r"s[0-9a-f]{32}" + counts, revision):
                 raise StateUnavailable()
             if action == "withdraw":
-                if size or row["parent"] is None:
+                if size or row["parent"] is None or withdrawal_only:
                     raise StateUnavailable()
                 state = None
             else:
                 state = _parse_stored_state(_encoded({"space": self.space, "version": 1, **sections}))
+                if withdrawal_only:
+                    state = None  # Never expose an invalid source or its associated document.
             return StoredState(revision, row["parent"], action, restored, row["author"], row["editor"],
                                row["confirmed_by"], stamp, state)
         except (KeyError, ValueError, TypeError, RecursionError, OverflowError):
             raise StateUnavailable() from None
+
+    def withdrawable_head(self) -> StoredState:
+        """Owner-only comparison target. No payload, policy fallback or implicit restoration."""
+        with self.store._read_transaction():
+            chain = self._chain()
+            if not chain:
+                raise StateUnavailable()
+            return self._load(chain, chain[0], withdrawal_only=True)
 
     def head(self) -> StoredState | None:
         current = self._internal_head()
@@ -151,16 +196,16 @@ class StateLedger:
             raise StateUnavailable()
 
     def _write(self, expected: str | None, state: ProjectState | None, action: str, restored: str | None,
-               author: str, editor: str, confirmed_by: str) -> str:
+               author: str, editor: str, confirmed_by: str, *, restart: bool = False) -> str:
         self._require_transaction()
         _validate_actor(author, editor, confirmed_by)
-        head = self._internal_head()
+        head = self.withdrawable_head() if action == "withdraw" else self._internal_head()
         if (None if head is None else head.revision) != expected:
             raise StateUnavailable()
-        # A hidden head is still an approval. Only explicit withdrawal opens restoration.
-        if (action == "restore" and (head is None or head.action != "withdraw")
-                or action != "restore" and head is not None and head.action == "withdraw"
-                or action == "withdraw" and head is None):
+        # A withdrawal is never an empty ledger. Only an explicit restore or
+        # a separately reviewed new approval can follow this exact withdrawal.
+        withdrawn = head is not None and head.action == "withdraw"
+        if withdrawn != (action == "restore" or restart):
             raise StateUnavailable()
         if state is not None:
             if (type(state) is not ProjectState or state.space != self.space
@@ -203,6 +248,13 @@ class StateLedger:
             if type(state) is not ProjectState:
                 raise StateUnavailable()
             return self._write(expected, state, "approve", None, author, editor, confirmed_by)
+
+    def restart(self, expected: str, state: ProjectState, *, author: str, editor: str, confirmed_by: str) -> str:
+        """Append a fresh approval only against the reviewed withdrawal, never its prior payload."""
+        with self.store._lock:
+            if type(expected) is not str or type(state) is not ProjectState:
+                raise StateUnavailable()
+            return self._write(expected, state, "approve", None, author, editor, confirmed_by, restart=True)
 
     def withdraw(self, expected: str) -> str:
         with self.store._lock:
