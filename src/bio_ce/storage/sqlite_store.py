@@ -801,7 +801,9 @@ class SQLiteMemoryStore:
                 deleted += 1
             if deleted:
                 self._connection.execute("INSERT INTO memory_fts(memory_fts) VALUES ('optimize')")
-        return PurgeResult(deleted, self.checkpoint())
+        # An outer together() still owns this transaction. Its caller must
+        # checkpoint after COMMIT before reporting a completed deletion.
+        return PurgeResult(deleted, not self._together and self.checkpoint())
 
     def move(self, source: MemoryScope, target: MemoryScope, memory_ids: list[str] | tuple[str, ...]) -> int:
         """Move memories to another space in one transaction; ids, revisions, and history stay as they are.

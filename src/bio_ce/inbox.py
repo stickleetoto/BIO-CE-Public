@@ -24,6 +24,7 @@ another memory still names (an Undo gave it back and it was used again) stays un
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 
 from bio_ce.control_store import (
@@ -215,76 +216,104 @@ class ForgetResult:
     completed: bool
 
 
+class _StillPresent(RuntimeError):
+    """The original cleanup remains pending. Do not report a checkpoint-only delay."""
+
+
+def _remove_pending(store: SQLiteMemoryStore, control: ControlStore, ids: list[str], *,
+                    curated: bool = False) -> tuple[int, int, int]:
+    """Apply a durable cleanup by ID, including dependencies of an interrupted forget.
+
+    Acquire control first. Redact dependencies before losing their revision metadata.
+    Keep each target's safety marks until its erase commits. The pending item contains
+    its ID, so final redaction is idempotent even after a crash between those steps.
+    """
+    deleted = kept = reviews = 0
+    with ExitStack() as memory, control.held_write():
+        memory.enter_context(store.together())
+        inbox: dict[MemoryScope, list[str]] = {}
+        for key in ids:
+            location = store.location(key)
+            if location is None:
+                continue
+            where = MemoryScope(*location)
+            if is_inbox_namespace(where.namespace):
+                if curated:
+                    raise _StillPresent("The memory changed stage during cleanup.")
+                inbox.setdefault(where, []).append(key)
+                continue
+
+            try:
+                history = store.history(where, key)
+            except MemoryNotFoundError:
+                history = store.retracted_history(where, key)
+            review_ids = sorted({int(row.source.metadata["review_id"]) for row in history
+                                 if type(row.source.metadata.get("review_id")) is int})
+            # Recompute claims under the memory lock. A different curated memory may
+            # now need the same original, which can live in another space.
+            originals = kept_to_forget(store, where, key)
+            groups: dict[MemoryScope, list[str]] = {}
+            for original, place in store.kept_locations(originals).items():
+                groups.setdefault(place, []).append(original)
+            for place, group in groups.items():
+                kept += store.purge(place, group).deleted
+            if any(store.location(original) is not None for original in originals):
+                raise _StillPresent("An original could not be removed.")
+            if originals:
+                control.forget_memories(originals)
+            reviews += control.forget_reviews([key], review_ids=review_ids)
+            deleted += store.erase(where, [key]).deleted
+        for place, group in inbox.items():
+            deleted += store.purge(place, group).deleted
+        if any(store.location(key) is not None for key in ids):
+            raise _StillPresent("The requested cleanup is still pending.")
+    control.forget_memories(ids)
+    return deleted, kept, reviews
+
+
 def forget_memory(store: SQLiteMemoryStore, control: ControlStore, scope: MemoryScope, memory_id: str, *,
                   host: str = DESKTOP_HOST) -> ForgetResult:
-    """Forget a curated memory completely (v0.4.4 §7.1): no undo, and only a person asks for it. A retracted memory
-    can be forgotten too: its earlier revisions still hold what it said.
-
-    In this order: the inbox items kept for it are discarded first (as a retraction does); the review items about
-    it are closed and lose their text; the control file's other text about it goes (:meth:`forget_memories`); the
-    memory, every revision, and its search rows are erased like a discard. The erase is recorded as a clean-up
-    first, so an interruption, or another process that holds a snapshot, leaves it to
-    :func:`finish_pending_cleanups`. The audit entry keeps counts only.
-    """
+    """Validate the person's selection before recording a resumable, ID-based erase."""
     if is_inbox_namespace(scope.namespace):
         raise PermissionError("inbox items are discarded, not forgotten")
     try:
-        history = store.history(scope, memory_id)
-        originals = kept_originals(store, scope, [memory_id])
+        store.history(scope, memory_id)
     except MemoryNotFoundError:
-        # A retracted memory (owner decision 2026-11-16): its earlier revisions still say what it said. The kept
-        # originals come from its last revision before the retraction. Retracting in this version discards them
-        # (the app and an approved host request both do), but a memory retracted by an earlier build, or by a
-        # direct store write, may still have some. A missing memory raises here before anything changes.
-        history = store.retracted_history(scope, memory_id)
-        live = [revision for revision in history if revision.kind is not RevisionKind.RETRACTION]
-        seeds = _kept_in(dict(live[-1].source.metadata)) if live else []
-        originals = _kept_chain(store, scope, [], found=list(dict.fromkeys(seeds)))
-    review_ids = sorted({int(revision.source.metadata["review_id"]) for revision in history
-                         if type(revision.source.metadata.get("review_id")) is int})
-    kept = erase_kept_for(store, control, scope, originals, host=host, leaving=[memory_id])
-    reviews = control.forget_reviews([memory_id], review_ids=review_ids)
-    control.forget_memories([memory_id])
+        store.retracted_history(scope, memory_id)
     item_id = control.open_discard([memory_id], status=CURATION_CLEANUP_PENDING)
-    erased = store.erase(scope, [memory_id])
-    completed = erased.checkpointed and control.checkpoint()
+    try:
+        deleted, kept, reviews = _remove_pending(store, control, [memory_id], curated=True)
+    except _StillPresent:
+        control.record(host=host, connection_id=None, action="forget", outcome="not-erased",
+                       detail={"count": 0, "project": scope.project, "item_id": item_id})
+        raise
+    completed = store.checkpoint() and control.checkpoint()
     if completed:
         control.set_curation_status(item_id, CURATION_DISCARDED)
     control.record(host=host, connection_id=None, action="forget",
                    outcome="forgotten" if completed else "cleanup-pending",
-                   detail={"count": erased.deleted, "kept": kept, "reviews": reviews, "project": scope.project,
+                   detail={"count": deleted, "kept": kept, "reviews": reviews, "project": scope.project,
                            "item_id": item_id})
     if completed:
         control.checkpoint()
-    return ForgetResult(item_id, erased.deleted, kept, reviews, completed)
+    return ForgetResult(item_id, deleted, kept, reviews, completed)
 
 
 def finish_pending_cleanups(store: SQLiteMemoryStore, control: ControlStore) -> int:
-    """Retry the checkpoints of discards (and forgotten memories) that were waiting; returns how many are now done."""
-    waiting = control.curation_items(statuses=(CURATION_CLEANUP_PENDING,))
-    if not waiting:
+    """Finish only verified removals whose two checkpoints succeeded."""
+    ready = []
+    for item in control.curation_items(statuses=(CURATION_CLEANUP_PENDING,)):
+        try:
+            _remove_pending(store, control, item["memory_ids"])
+        except _StillPresent:
+            continue
+        ready.append(int(item["item_id"]))
+    if not ready or not (store.checkpoint() and control.checkpoint()):
         return 0
-    # A discard or a forget interrupted before its delete (for example the app was closed) is carried out first.
-    # Only those two open a clean-up, and a forget is the only one that names a curated memory (ids never change
-    # stage), so the namespace decides the path: purge for inbox items, erase for a forgotten memory.
-    present = {memory_id: MemoryScope(project, namespace) for memory_id, project, namespace in store.inventory()}
-    for item in waiting:
-        by_scope: dict[MemoryScope, list[str]] = {}
-        for memory_id in item["memory_ids"]:
-            if memory_id in present:
-                by_scope.setdefault(present[memory_id], []).append(memory_id)
-        for scope, ids in by_scope.items():
-            if is_inbox_namespace(scope.namespace):
-                store.purge(scope, ids)
-            else:
-                store.erase(scope, ids)
-        control.forget_memories(item["memory_ids"])
-    if not (store.checkpoint() and control.checkpoint()):
-        return 0
-    for item in waiting:
-        control.set_curation_status(int(item["item_id"]), CURATION_DISCARDED)
+    for item_id in ready:
+        control.set_curation_status(item_id, CURATION_DISCARDED)
     control.checkpoint()
-    return len(waiting)
+    return len(ready)
 
 
 # v0.5 V5: the daily inbox pass (run_expiry; its expiry was off since V1 and it only retried clean-ups) is gone with
