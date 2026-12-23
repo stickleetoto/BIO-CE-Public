@@ -180,7 +180,7 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
             note_hook_problem(request.database, "no-claude-marker", event=request.event,
                               fields=sorted(str(key) for key in payload)[:30])  # names only, never values
         # D-159: without the data the AI is told why and what to do; nothing is opened or written (exit 0 still).
-        context = (build_context(request, payload, handoff=handoff, replacements=replacements)
+        context = (build_context(request, payload, handoff=handoff, replacements=replacements, _raise_lock_wait=True)
                    if no_data.present(request.database) else no_data.HOOK_CONTEXT)
     except Exception as exc:  # never break the host session because of BIO CE
         # D-111: a recall given up on a lock (another program held a file) is counted for the connection card.
@@ -433,10 +433,14 @@ def _state_line(handoff: ProjectHandoff, connection_id: str, space_id: str) -> s
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any], *,
-                  handoff: ProjectHandoff | None = None, replacements: bool = False) -> str:
+                  handoff: ProjectHandoff | None = None, replacements: bool = False,
+                  _raise_lock_wait: bool = False) -> str:
     try:
         return _build_context(request, payload, handoff, replacements)
-    except Exception:
+    except Exception as exc:
+        # Only run_hook records a missed recall. Direct readers and authority failures stay silent.
+        if _raise_lock_wait and isinstance(exc, (sqlite3.OperationalError, TimeoutError)) and _is_lock_wait(exc):
+            raise
         # No partial disclosure and no fallback to legacy rows on a failed authority check.
         return ""
 

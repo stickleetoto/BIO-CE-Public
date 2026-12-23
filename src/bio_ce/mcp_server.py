@@ -554,7 +554,7 @@ def create_mcp_server(
     on_call: Callable[[str], None] | None = None,
     candidate_route: CandidateRoute = "legacy",
     handoff: ProjectHandoff | None = None,
-    replacements: bool = False,
+    replacements: bool | None = False,
 ) -> tuple[MCPServer, Callable[[], None]]:
     """Build a server bound to exactly one existing database scope; also return its close function.
 
@@ -604,7 +604,8 @@ def create_mcp_server(
     access = _Access(connections, connection_id, scope, token)
     store = _StoreProxy(connections)
     try:
-        connections.store()  # fail at startup, not on the first call, if the database cannot be opened
+        if replacements is not None:
+            connections.store()  # An inconclusive installed probe is retried at the request boundary.
     except ToolError:
         pass  # D-127: a -wal BIO CE did not write for the file: every call says so (a tool error), nothing opened
     legacy_space = Space("bound", "general", scope.project, f"{scope.project}/{scope.namespace}")
@@ -780,7 +781,7 @@ def create_mcp_server(
         except (ControlStoreError, sqlite3.Error):
             return []
 
-    names = readable_spaces()
+    names = readable_spaces() if replacements is not None else []
     # v0.5 V4 (BIO_CE_V05_MODEL.md §1.1, §10): one write rule for every connection; no saving mode. It comes first,
     # within the first 512 characters, since a host may show the model only the start of the instructions.
     write_rule = ("Long-term memory for the user, stored locally by BIO CE. Save only what the user stated or "
@@ -808,7 +809,7 @@ def create_mcp_server(
         return entries
 
     try:
-        listed = space_list.describe(space_entries())
+        listed = space_list.describe(space_entries()) if replacements is not None else []
     except Exception:  # noqa: BLE001 - the instructions still go out; bio_space_list gives the list
         listed = []
     newline = chr(10)
@@ -847,10 +848,23 @@ def create_mcp_server(
         ),
     )
 
-    if connection_id is not None:
+    if connection_id is not None or replacements is None:
         def check_access() -> Grant | None:
+            nonlocal replacements
             with request_activity():  # like a request: the idle release does not close the files meanwhile
                 grant = access.check()
+                if replacements is None:
+                    # No client note, question or mutation until both files agree. Only an
+                    # unknown startup can be resolved here. Never downgrade a selected mode.
+                    from bio_ce.project_entry import confirm_filtering
+
+                    try:
+                        selected = confirm_filtering(connections.store(), access.control)
+                    except Exception:
+                        raise ToolError("Memory storage is unavailable.") from None
+                    if access.check() != grant:
+                        raise ToolError("Memory storage is unavailable.")
+                    replacements = selected
                 if replacements:
                     try:
                         access.control.require_flag_cutover()
@@ -864,9 +878,10 @@ def create_mcp_server(
             except Exception:
                 return None  # The live check is mandatory if an earlier stamp cannot be established.
 
-        server.read_stamp = read_stamp
         server.check_access = check_access
-        server.on_client = _client_noter(access, request_activity)
+        if connection_id is not None:
+            server.read_stamp = read_stamp
+            server.on_client = _client_noter(access, request_activity)
 
     def recall_reader() -> ManagedRecall | None:
         if not replacements:
@@ -1533,6 +1548,15 @@ def create_mcp_server(
 
         def create_it(writer: AutoMemoryWriter) -> dict[str, Any]:
             with writer.control.held_write():
+                # A space write has no memory row whose writer would check the
+                # layout. Bind the same verified pair here, under the control lock.
+                if writer.require_migrated or writer.require_unmigrated:
+                    from bio_ce.storage.project_schema import ProjectSchemaError
+
+                    try:
+                        writer.check_layout(connections.store())
+                    except ProjectSchemaError:
+                        raise ToolError("Memory storage is unavailable.") from None
                 writer._candidate_spaces()  # bind the grant and token to this transaction
                 result = create_locked(writer)
                 if result["status"] == "created":
@@ -2010,7 +2034,7 @@ def run_mcp_stdio(
 
     projects = host_projects(database, connection_id, token) if handoff is None else nullcontext(handoff)
     with projects as adapter:
-        filtering = adapter is not None or filtering_required(database)
+        filtering = True if adapter is not None else filtering_required(database)
         return _serve(database, project, namespace, connection_id, candidate_route, adapter, token, filtering)
 
 

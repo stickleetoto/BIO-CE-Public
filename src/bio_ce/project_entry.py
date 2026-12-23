@@ -54,16 +54,35 @@ def resume_moves(control, store) -> int:
     return recover_moves(control, store)
 
 
-def filtering_required(database):
-    """An absent approval server must never turn off filtering in a migrated installation."""
-    if not getattr(sys, "frozen", False) or not Path(database).is_file():
+def filtering_required(database) -> bool | None:
+    """None means the installed server must confirm the layout before dispatching any tool."""
+    if not getattr(sys, "frozen", False):
         return False
     try:
         with SQLiteMemoryStore(database, read_only=True) as store, store._read_transaction():
             return _installed(store._connection)
     except Exception:
-        # Unknown or damaged schema: the managed reader must refuse before returning records.
-        return True
+        return None
+
+
+def confirm_filtering(store, control) -> bool:
+    """Resolve an inconclusive startup probe using the server's live read-only memory handle."""
+    from bio_ce import flag_cutover
+
+    version = store.data_version()
+    stamp = control.access_stamp() if control is not None else None
+    with store._read_transaction():
+        active = _installed(store._connection)
+    if control is not None:
+        with control._lock, flag_cutover.snapshot(control._connection):
+            boundary = flag_cutover.read(control._connection, required=active)
+        if active != (boundary is not None) or control.access_stamp() != stamp:
+            raise RuntimeError("Memory layout is unavailable.")
+    elif active:
+        raise RuntimeError("A managed connection is required.")
+    if store.data_version() != version:
+        raise RuntimeError("Memory layout changed.")
+    return active
 
 
 def _eligible(database, cid, token):
