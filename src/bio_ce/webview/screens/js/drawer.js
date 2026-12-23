@@ -53,7 +53,8 @@ BIO.drawer = {
     root.appendChild(BIO.el("h2", { cls: "drawer-title", text: m.title }));
     root.appendChild(BIO.el("p", { cls: "muted small", text:
       BIO.t("drawer.first", { who: data.first.name, when: BIO.when(m.created_at) }) + " · " +
-      (m.status === "suspended" ? BIO.t("row.suspended") : m.status === "superseded" ? BIO.t("row.superseded") :
+      (m.status === "flagged" ? BIO.t("row.flagged") : m.status === "suspended" ? BIO.t("row.suspended") :
+        m.status === "superseded" ? BIO.t("row.superseded") :
         BIO.t("drawer.now", { who: data.now.name, number: m.number, when: BIO.when(m.changed_at) })) }));
     root.appendChild(BIO.el("div", { cls: "drawer-body", text: m.content }));
     if (data.flag.on) {
@@ -93,6 +94,7 @@ BIO.drawer = {
         BIO.el("span", { cls: "spacer" }),
         version.latest && !version.current ? BIO.el("span", { cls: "chip info", text: BIO.t("drawer.latest") }) : null,
         version.status === "superseded" ? BIO.el("span", { cls: "chip info", text: BIO.t("row.superseded") }) : null,
+        version.status === "flagged" ? BIO.el("span", { cls: "chip warn", text: BIO.t("row.flagged") }) : null,
         version.status === "suspended" ? BIO.el("span", { cls: "chip warn", text: BIO.t("row.suspended") }) : null,
         version.current || version.latest ? null : BIO.button(BIO.t("drawer.revert"), () => this.revert(m, version), "small")),
       BIO.el("div", { cls: "version-text", text: version.content }));

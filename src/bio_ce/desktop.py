@@ -9,6 +9,7 @@ service. The window itself lives in :mod:`bio_ce.webview`.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
 from datetime import datetime
@@ -74,21 +75,69 @@ DATABASE_IN_USE = (
 USER_APP_CLOSER = "user_app"  # who closed a "wrong" mark in the app (owner, dev9 review)
 
 
-def _close_mark(control: ControlStore | None, database: Path, memory_id: str) -> None:
-    """A deleted memory's open "wrong" mark is resolved as retracted, by the person. Never fails the delete."""
-    owned = None
-    try:
-        if control is None:
-            path = control_database_for(database)
-            if not path.is_file():
-                return
-            control = owned = ControlStore(path)
-        control.close_flag(memory_id, "retracted", closed_by=USER_APP_CLOSER)
-    except Exception:  # noqa: BLE001 - the memory is deleted either way; the mark only stays open
-        _LOG.warning("a deleted memory's mark could not be closed", exc_info=True)
-    finally:
-        if owned is not None:
-            owned.close()
+class _OwnerOutput:
+    """A single sharing request. Never change what the owner can inspect in Memories."""
+
+    def __init__(self, store, control, current=None):
+        self._store, self._control, self._current = store, control, current
+        self._access = control.access_stamp()
+        self._version = self._memory_version()
+        self._flags = self._marked()
+        self._pages = {}
+        self.validate()
+
+    def _marked(self):
+        try:
+            return frozenset(row["memory_id"] for row in self._control.open_flags())
+        except Exception:
+            # A control error is not an empty exclusion set or a page diagnostic.
+            raise SnapshotChangedError() from None
+
+    def _memory_version(self):
+        db = self._store._connection
+        return db, db.total_changes, self._store.data_version()
+
+    def validate(self):
+        if self._current is not None:
+            self._current.validate()
+        if (self._control.access_stamp() != self._access or self._memory_version() != self._version
+                or self._marked() != self._flags):
+            raise SnapshotChangedError()
+
+    def list_current(self, scope, *, limit, offset):
+        if self._current is not None:
+            return self._current.list_current(scope, limit=limit, offset=offset)
+        if not self._flags:
+            return self._store.list_current(scope, limit=limit, offset=offset)
+        # Offsets are in the filtered stream. A page of entirely marked rows
+        # must not hide the clean rows on the next physical page.
+        if scope not in self._pages:
+            kept = []
+            cursor = 0
+            while True:
+                page = self._store.list_current(scope, limit=500, offset=cursor)
+                kept.extend(row for row in page if row.memory_id not in self._flags)
+                if len(page) < 500:
+                    break
+                cursor += len(page)
+            self._pages[scope] = kept
+        return self._pages[scope][offset:offset + limit]
+
+    def created_dates(self, scope):
+        return self._store.created_dates(scope)
+
+    @contextmanager
+    def publish(self):
+        # No lock spans the file picker or formatting. Prevent another owner
+        # mark from committing between the last check and the actual output.
+        self.validate()
+        with self._control.held_write():
+            db = self._control._connection
+            stamp = db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0]
+            if (self._access != stamp or self._marked() != self._flags
+                    or self._memory_version() != self._version):
+                raise SnapshotChangedError()
+            yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,7 +277,7 @@ class DesktopMemoryService:
             expected_revision_id=current.revision_id,
             source=with_author(SourceProvenance("user-requested-retraction", "bio-ce-desktop"), user_author()),
         )
-        _close_mark(control, self.database, current.memory_id)  # a deleted memory's "wrong" mark is resolved
+        # Restorable deletion is not a decision to clear the mark. It follows this ID on restore.
         if kept:
             owned = control is None
             control = control or ControlStore(control_database_for(self.database))
@@ -464,12 +513,16 @@ class DesktopMemoryService:
 
         created = self._store.created_dates(self.scope)
         lines = []
-        for memory_id in memory_ids:
-            try:
-                revision = self._store.read(self.scope, memory_id)
-            except MemoryNotFoundError:
-                continue
-            lines.append(export_line(revision, created.get(memory_id), include_claimed=False))
+        with self._output_source(None) as source:
+            excluded = source._flags if isinstance(source, _OwnerOutput) else frozenset()
+            for memory_id in memory_ids:
+                if memory_id in excluded:
+                    continue
+                try:
+                    revision = self._store.read(self.scope, memory_id)
+                except MemoryNotFoundError:
+                    continue
+                lines.append(export_line(revision, created.get(memory_id), include_claimed=False))
         return "\n".join(lines)
 
     def project_view(self, control, spaces):
@@ -477,15 +530,36 @@ class DesktopMemoryService:
         from bio_ce.storage.desktop_view import DesktopView
         return DesktopView(self._store, control, spaces)
 
-    def export_text(self, spaces, options, *, personal_allowed: bool, aliases: dict | None = None):
+    def output_view(self, control, current=None):
+        """Bind the active app's control handle before any external output is prepared."""
+        return _OwnerOutput(self._store, control, current)
+
+    @contextmanager
+    def _output_source(self, view):
+        if view is not None:
+            yield view
+            return
+        # Service-only callers can also read a standalone memories file.
+        path = control_database_for(self.database)
+        if not path.is_file():
+            yield self._store
+            return
+        with ControlStore(path, read_only=True) as control:
+            source = self.output_view(control)
+            yield source
+            source.validate()
+
+    def export_text(self, spaces, options, *, personal_allowed: bool, aliases: dict | None = None, view=None):
         """The text of an export (v0.4.3 D); reading only. ``aliases``: space_id -> aliases (v0.5 V2)."""
         from bio_ce.exporter import build_export
-        return build_export(self._store, spaces, options, personal_allowed=personal_allowed, aliases=aliases)
+        with self._output_source(view) as source:
+            return build_export(source, spaces, options, personal_allowed=personal_allowed, aliases=aliases)
 
-    def copy_text(self, spaces, *, budget: int | None, language: str):
+    def copy_text(self, spaces, *, budget: int | None, language: str, view=None):
         """The text of "Copy my context" (design R2 §8.1); reading only."""
         from bio_ce.context_copy import build_copy_text
-        return build_copy_text(self._store, spaces, budget=budget, language=language)
+        with self._output_source(view) as source:
+            return build_copy_text(source, spaces, budget=budget, language=language)
 
     def move_memories(self, control: ControlStore, memory_ids: list[str] | tuple[str, ...],
                       target: MemoryScope) -> dict:

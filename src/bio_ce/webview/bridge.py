@@ -305,7 +305,7 @@ class Bridge:
         try:
             for space in self._spaces():
                 self._use(space)
-                count = service.count() if view is None else len(view.current(space.curated))
+                count = service.count() if view is None else view.listed_count(space.curated)
                 total += count
                 deleted += service.retracted_count()
                 rows.append({"id": space.space_id, "name": self._space_name(space), "kind": space.recall_kind,
@@ -994,47 +994,47 @@ class Bridge:
             return {"ok": False, "error": self._translated(exc), "refused": problem}
         return {}
 
+    def _output_view(self):
+        try:
+            return self._service.output_view(self._control, self._desktop_view())
+        except Exception:
+            raise SnapshotChangedError() from None
+
     @_call
     def export_memories(self, space_ids: list) -> dict:
-        from bio_ce.exporter import ExportOptions, build_export, write_export
-        view = self._desktop_view()
+        from bio_ce.exporter import ExportOptions, write_export
+        view = self._output_view()
         spaces = self._spaces()
         stamp = _now().astimezone().strftime("%Y%m%d")
         path = self._ctx.dialogs.ask_save_file(f"BIO-CE-memories-{stamp}.md")
         if not path:
             return {"cancelled": True}
         chosen = tuple(space_ids or [s.space_id for s in spaces if not s.is_personal])
-        if view is None:
-            result = self._service.export_text(spaces, ExportOptions(chosen), personal_allowed=True,
-                                               aliases=self._control.space_aliases())
-        else:
-            view.validate()
-            if set(chosen) - {s.space_id for s in spaces}:
-                raise ValueError("That space no longer exists.")
-            result = build_export(view, spaces, ExportOptions(chosen), personal_allowed=True,
-                                  aliases=self._control.space_aliases())
-            view.validate()
-        written = write_export(path, result.text)
+        view.validate()
+        if set(chosen) - {s.space_id for s in spaces}:
+            raise ValueError("That space no longer exists.")
+        result = self._service.export_text(spaces, ExportOptions(chosen), personal_allowed=True,
+                                           aliases=self._control.space_aliases(), view=view)
+        with view.publish():
+            written = write_export(path, result.text)
         return {"path": str(written), "count": result.count}
 
     @_call
     def copy_context(self, space_ids: list, short: bool = False) -> dict:
-        from bio_ce.context_copy import NORMAL, SHORT, build_copy_text
-        view = self._desktop_view()
+        from bio_ce.context_copy import NORMAL, SHORT
+        view = self._output_view()
         requested = set(space_ids or ["general"])
         spaces = [s for s in self._spaces() if s.space_id in requested]
-        if view is None:
-            copied = self._service.copy_text(spaces, budget=SHORT if short else NORMAL, language=self._language())
-        else:
-            if requested != {s.space_id for s in spaces}:
-                raise ValueError("That space no longer exists.")
-            copied = build_copy_text(view, spaces, budget=SHORT if short else NORMAL, language=self._language())
-            view.validate()
-        text = getattr(copied, "text", copied)
+        if requested != {s.space_id for s in spaces}:
+            raise ValueError("That space no longer exists.")
+        copied = self._service.copy_text(spaces, budget=SHORT if short else NORMAL, language=self._language(),
+                                         view=view)
+        text = str(getattr(copied, "text", copied))
         if self._ctx.clipboard is None:
             raise RuntimeError("The clipboard is not available")
-        self._ctx.clipboard(str(text))
-        return {"characters": len(str(text))}
+        with view.publish():
+            self._ctx.clipboard(text)
+        return {"characters": len(text)}
 
     @_call
     def import_preview(self, source: str, space_id: str) -> dict:

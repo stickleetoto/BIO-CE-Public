@@ -124,6 +124,13 @@ read it, even if the mark was added elsewhere. With read access, `bio_memory_rea
 (`flagged_revision_id`) and `current_evidence: false`. A requested historical revision retains
 its own text and ID. If BIO CE cannot check the mark, it withholds the result.
 
+Restoring a memory that you deleted in this version keeps its wrong mark. The
+app still lets you inspect its history. The Memories list identifies a marked
+memory as wrong. A separate replacement or suspension still keeps it out of
+the default list. **Copy my context** and text exports
+omit marked memories. If the app cannot verify the marks before sharing, it
+stops the operation. A database backup may still contain the marked text.
+
 An authorized AI can ask one question through the start or pending tool, or through a session hook.
 BIO CE uses the mark's question time and the hooks' bounded local record to avoid asking again.
 If the local note is lost, the question may recur. Chat answers never clear a mark.

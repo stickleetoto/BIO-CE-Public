@@ -29,10 +29,11 @@ def test_marked_owner_history_is_readable_without_implicitly_clearing_the_mark(d
         assert detail["ok"] and detail["flag"]["on"]
         assert detail["memory"]["id"] == key
         if migrated:
-            assert detail["memory"]["status"] == "suspended"
+            assert detail["memory"]["status"] == "flagged"
             assert detail["versions"][0]["latest"]
             assert not any(item["current"] for item in detail["versions"])
-            assert key not in {row["id"] for row in rows(bridge)}
+            listed, = (row for row in rows(bridge) if row["id"] == key)
+            assert listed["flagged"] and listed["status"] == "flagged"
         assert d.control.open_flags() == (mark,)
         return detail["versions"]
 

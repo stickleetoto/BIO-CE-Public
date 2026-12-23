@@ -185,7 +185,9 @@ def test_forget_uses_native_confirmation_and_the_original_id(active):
 def test_flagged_target_blocks_route_but_stays_manageable(active):
     d = active
     assert d.bridge.flag_wrong("general", d.b.memory_id)["ok"]
-    assert rows(d.bridge) == []
+    tagged, = rows(d.bridge)
+    assert tagged["id"] == d.b.memory_id and tagged["flagged"] and tagged["status"] == "flagged"
+    assert rows(d.bridge, "cedar") == []  # No indirect match through a marked destination.
     assert status_by_id(d)[d.a.memory_id] == "suspended"
     flagged, = rows(d.bridge, flagged=True)
     assert flagged["id"] == d.b.memory_id and flagged["flagged"]

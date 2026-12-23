@@ -49,12 +49,16 @@ class DesktopView:
                 break
             offset += len(page)
         refs = {key: Evidence(space.space_id, key, row.revision_id) for key, row in rows.items()}
-        allowed = frozenset(ref for key, ref in refs.items() if key not in self.flagged)
-        rights = Rights(0, allowed, frozenset())
+        # This local owner may inspect marked revisions. Never route a
+        # search hit through one or promote it to current output.
+        rights = Rights(0, frozenset(refs.values()), frozenset())
         links = ReplacementStore(self._store, lambda: rights, scope_of={space.space_id: scope}.__getitem__)
         with links._read_view() as view:
             for key, ref in refs.items():
-                target = view.terminal(ref)
+                if key in self.flagged and view.eligible(ref) and view.edge(key) is None:
+                    self._status[key] = "flagged"
+                    continue
+                target = view.terminal(ref, exclude=self.flagged)
                 if target is None:
                     self._status[key] = "suspended"
                 else:
@@ -78,10 +82,15 @@ class DesktopView:
                 continue
             if words and not all(word in f"{rev.title}\n{rev.content or ''}".casefold() for word in words):
                 continue
-            target = key if management or flagged_only else self._destinations.get(key)
+            direct = management or flagged_only or self._status[key] == "flagged"
+            target = key if direct else self._destinations.get(key)
             if target is not None and target not in seen:
                 seen.add(target)
                 yield rows[target], self._status[target]
+
+    def listed_count(self, scope):
+        self._load(scope)
+        return sum(self._status[key] in ("current", "flagged") for key in self._rows[scope])
 
     def current(self, scope):
         self._load(scope)
