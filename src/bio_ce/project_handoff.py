@@ -125,7 +125,16 @@ class HandoffTools:
                 state = self.read(name, target)
                 if state is not None:
                     return {"status": "ready", "state": state}
-            except AccessChanged:
+                # Only an explicit project read by a writer may receive a hidden base.
+                # Never attach a filtered snapshot to search, a hook or a start message.
+                hidden = getattr(self._service, "filtered_revision", None)
+                if callable(hidden) and self.target(name, write=True) == target:
+                    stamp = self._control().access_stamp()
+                    rev = hidden(target.grant.connection_id, target.space.space_id)
+                    if (type(rev) is str and re.fullmatch(r"s[0-9a-f]{32}-[0-8]-(?:[0-9]|[1-3][0-9]|4[0-8])", rev)
+                            and self.target(name, write=True) == target and self._control().access_stamp() == stamp):
+                        return {"status": "filtered", "revision": rev}
+            except Exception:
                 pass
         return {"status": "unavailable"}
 

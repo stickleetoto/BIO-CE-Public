@@ -1441,8 +1441,17 @@ class ControlStore:
         if space_id == GENERAL_SPACE_ID:
             raise ControlStoreError("General can't be archived.")
         with self._write():
-            self._connection.execute("UPDATE spaces SET archived_at = ? WHERE space_id = ? AND archived_at IS NULL",
-                                     (_now(), space_id))
+            stamp = _now()
+            changed = self._connection.execute(
+                "UPDATE spaces SET archived_at = ? WHERE space_id = ? AND archived_at IS NULL",
+                (stamp, space_id))
+            if changed.rowcount:
+                # A subsequent unarchive must not revive any already open review.
+                # Existing control settings store only an opaque permission generation, never draft data.
+                self._connection.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, lower(hex(randomblob(16))), ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                    ("archive." + space_id, stamp))
 
     def unarchive_space(self, space_id: str) -> Space:
         """Show an archived space again (owner 2026-11-30, dev7: a memory of it was brought back). When another space

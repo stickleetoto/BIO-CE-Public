@@ -304,7 +304,7 @@ class ReviewFlow:
         ticket = slot.review.ticket
         slot.deciding = True
         try:
-            if not page.diff:
+            if not page.diff and not slot.review.filtered:
                 # An unchanged request has no winner and cannot invalidate another editor.
                 choice = self._action(slot.review)
                 self.cancel(ticket)
@@ -371,6 +371,11 @@ class ReviewFlow:
             except Exception:
                 self.close()
                 raise Unavailable() from None
+
+    def contains(self, ticket: Ticket) -> bool:
+        """Report ownership only. This does not authorize a decision."""
+        self._require_owner()
+        return not self._closed and ticket in self._slots
 
     def cancel(self, ticket: Ticket) -> None:
         self._require_owner()

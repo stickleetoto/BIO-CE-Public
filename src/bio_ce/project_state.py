@@ -39,9 +39,18 @@ def _bound(size: int, maximum: int, field: str) -> None:
         raise InvalidState(field, size - maximum)
 
 
+class _PolicyRejected(InvalidState):
+    """Only after the complete structure has passed validation."""
+
+
 def _key(value: str) -> None:
-    if type(value) is not str or not _KEY.fullmatch(value) or detect_secrets(value):
+    if type(value) is not str or not _KEY.fullmatch(value):
         raise InvalidState("key")
+
+
+def _key_policy(value: str) -> None:
+    if detect_secrets(value):
+        raise _PolicyRejected("key")
 
 
 def _text(text: str, size: int, field: str) -> None:
@@ -51,8 +60,11 @@ def _text(text: str, size: int, field: str) -> None:
     # Pending an approved display, refuse invisible formatting and noncanonical line endings.
     if any(unicodedata.category(c) in ("Cc", "Cf", "Cs") and c != "\n" for c in text):
         raise InvalidState(field)
+
+
+def _text_policy(text: str, field: str) -> None:
     if detect_secrets(text) or detect_injection(text):
-        raise InvalidState(field)
+        raise _PolicyRejected(field)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -81,6 +93,16 @@ class Item:
     source: Evidence | None = None
 
     def check(self, space: str, tasks: set[str]) -> None:
+        self._shape(space, tasks)
+        self._policy()
+
+    def _policy(self) -> None:
+        _key_policy(self.key)
+        _key_policy(self.author)
+        if self.kind in _SHORT:
+            _text_policy(self.body, "body")
+
+    def _shape(self, space: str, tasks: set[str]) -> None:
         _key(self.key)
         _key(self.author)
         if self.task is not None and (type(self.task) is not str or self.task not in tasks):
@@ -113,6 +135,12 @@ class Item:
             raise InvalidState("kind")
 
 
+def _encode_fields(space: str, tasks: tuple[Task, ...], items: tuple[Item, ...]) -> bytes:
+    return json.dumps({"version": 1, "space": space, "tasks": [asdict(t) for t in tasks],
+                       "items": [asdict(i) for i in items]}, ensure_ascii=False, sort_keys=True,
+                      separators=(",", ":")).encode("utf-8")
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ProjectState:
     space: str
@@ -139,16 +167,23 @@ class ProjectState:
         for item in self.items:
             if type(item) is not Item:
                 raise InvalidState("item")
-            item.check(self.space, task_keys)
+            item._shape(self.space, task_keys)
             if item.key in item_keys:
                 raise InvalidState("key")
             item_keys.add(item.key)
         _bound(len(self.encode()), 32 * 1024, "bytes")
 
+        # A policy match must never mask damage in a later field.
+        _key_policy(self.space)
+        for task in self.tasks:
+            _key_policy(task.key)
+            _text_policy(task.title, "title")
+        for item in self.items:
+            item._policy()
+
     def encode(self) -> bytes:
         """All fields, list order and metadata included. No rewriting after review."""
-        return json.dumps({"version": 1, **asdict(self)}, ensure_ascii=False, sort_keys=True,
-                          separators=(",", ":")).encode("utf-8")
+        return _encode_fields(self.space, self.tasks, self.items)
 
     @property
     def sources(self) -> tuple[Evidence, ...]:

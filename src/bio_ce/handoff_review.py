@@ -63,6 +63,9 @@ class Page:
         Never hand these strings to an HTML interpreter, shell or navigation handler.
         """
         before = self.before.encode().decode("utf-8") if self.before is not None else "null"
+        if self.before is None and self.base_revision is not None:
+            before = ("The previous state is hidden. Approval replaces the entire state. / "
+                      "이전 상태의 내용이 숨겨져 있습니다. 승인하면 전체 상태를 교체합니다.")
         after = self.payload.decode("utf-8")
         header = json.dumps({"space": self.space, "base": self.base_revision,
                              "generation": self.generation}, ensure_ascii=True)
@@ -104,7 +107,11 @@ class UserInput(Protocol):
 def project_page(review: Review, before: ProjectState | None, deadline: float) -> Page:
     """Derive exactly one complete comparison from an already authorized review."""
     if (not math.isfinite(deadline) or not math.isfinite(review.deadline) or deadline > review.deadline
-            or (before is None) != (review.base_revision is None)
+            or type(review.filtered) is not bool
+            or review.filtered != (before is None and review.base_revision is not None)
+            or (before is not None and review.base_revision is None)
+            or (review.base_revision is not None and
+                (type(review.base_revision) is not str or not review.base_revision))
             or (before is not None and before.space != review.binding.space)
             or review.binding.space != review.proposed.space
             or changes(before, review.proposed) != review.diff):

@@ -66,7 +66,8 @@ class View:
     binding: Binding
     revision: str | None
     current: ProjectState | None
-    sources: frozenset[Evidence]  # exact current, readable, confirmed and unflagged references
+    sources: frozenset[Evidence]  # readable, current and unflagged, pending a trusted review
+    filtered: bool = False  # only for a validated but policy-hidden, nonempty history
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
@@ -83,6 +84,7 @@ class Review:
     diff: tuple[Change, ...]
     generation: int
     deadline: float
+    filtered: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -141,7 +143,9 @@ class DraftQueue:
             view = None
         if (type(view) is not View or type(view.binding) is not Binding or not view.binding.valid()
                 or view.binding != binding or type(view.sources) is not frozenset
-                or (view.current is None) != (view.revision is None)
+                or type(view.filtered) is not bool
+                or view.filtered != (view.current is None and view.revision is not None)
+                or (view.current is not None and view.revision is None)
                 or (view.revision is not None and (type(view.revision) is not str or not view.revision))
                 or not view.sources.issuperset(proposed.sources)):
             raise Unavailable(Reason.DENIED)
@@ -168,7 +172,7 @@ class DraftQueue:
             ticket = Ticket()
             payload = proposed.encode()
             review = Review(ticket, binding, view.revision, proposed, changes(view.current, proposed),
-                            0, self._now() + 900)
+                            0, self._now() + 900, filtered=view.filtered)
             # Both the view and clock may reenter under the recursive lock.
             self._check_capacity(binding)
             self._pending[ticket] = _Pending(review, sha256(payload).digest(), payload, view.current)

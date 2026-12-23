@@ -39,6 +39,7 @@ from bio_ce.core.models import (
 from bio_ce.storage.backup import (
     PAIR_MATCHED,
     BackupConflictError,
+    BackupError,
     check_pair,
     clean_backup_leftovers,
     create_backup,
@@ -297,7 +298,7 @@ class DesktopMemoryService:
 
     def flag_wrong(self, control: ControlStore, memory_id: str) -> int:
         """The person marks a memory wrong (LLM-only stage 1). Its text is not touched; no connection recalls it until
-        an AI resolves it with the user (kept, fixed, retracted) or the person clears it."""
+        the person clears the mark in the app. AI proposals cannot change it."""
         current = self._store.read(self.scope, memory_id)
         return control.flag_wrong(memory_id, current.revision_id, project=self.scope.project,
                                   namespace=self.scope.namespace)
@@ -460,6 +461,11 @@ class DesktopMemoryService:
             lines.append(export_line(revision, created.get(memory_id), include_claimed=False))
         return "\n".join(lines)
 
+    def project_view(self, control, spaces):
+        """Build a checked, one-request view. The presentation layer never obtains the raw store."""
+        from bio_ce.storage.desktop_view import DesktopView
+        return DesktopView(self._store, control, spaces)
+
     def export_text(self, spaces, options, *, personal_allowed: bool, aliases: dict | None = None):
         """The text of an export (v0.4.3 D); reading only. ``aliases``: space_id -> aliases (v0.5 V2)."""
         from bio_ce.exporter import build_export
@@ -554,7 +560,11 @@ class DesktopMemoryService:
 
     def create_backup(self, destination: str | Path) -> Path:
         """Memory snapshot X.sqlite3 plus the connection records X.control.sqlite3 beside it."""
+        from bio_ce.storage import project_restore
+
         self._store.checkpoint(wait=False)  # D-127 a: the -wal folded in first (a busy file is left as it is)
+        if project_restore.installed(self._store):
+            return project_restore.create_project_backup(self._store, destination, __version__)
         return create_backup(self.database, destination, control=control_database_for(self.database),
                              app_version=__version__)
 
@@ -570,9 +580,16 @@ class DesktopMemoryService:
         source = Path(backup).expanduser().resolve()
         if source == self.database:
             raise BackupConflictError("The active database cannot be restored from itself.")
+        from bio_ce.storage import project_restore
+
         pair_status, pair = check_pair(source)
+        selected = (project_restore.selection(self._store, source, pair)
+                    if project_restore.installed(self._store) else None)
+        project_restore.verify_restore(self._store, source, pair, control=control)
         safety = self.automatic_backup("before-restore", control=control, protect=(source,))
-        self._replace_database(source)
+        report = self._replace_database(source, pair=pair, control=control, selected=selected, safety=safety)
+        if selected is not None:
+            return {**report, "safety_backup": safety}
         owned = None
         if control is None and control_database_for(self.database).is_file():
             control = owned = ControlStore(control_database_for(self.database))
@@ -589,23 +606,37 @@ class DesktopMemoryService:
             if owned is not None:
                 owned.close()
 
-    def _replace_database(self, source: Path) -> None:
+    def _replace_database(self, source: Path, *, pair: Path | None = None, control: ControlStore | None = None,
+                          selected=None, safety: Path | None = None) -> dict | None:
+        from bio_ce.storage import project_restore
+
         staged = stage_restore(source, self.database.parent)
-        closed = False
+        closed = replaced = False
         try:
-            try:
-                self._store.prepare_for_database_replacement()
-            except RuntimeError as exc:
-                raise BackupConflictError(DATABASE_IN_USE) from exc
-            self._store.close()
-            closed = True
-            for suffix in ("-wal", "-shm"):
-                if self.database.with_name(self.database.name + suffix).exists():
-                    raise BackupConflictError(DATABASE_IN_USE)
-            os.replace(staged, self.database)
+            with project_restore.prepare_replacement(self._store, source, pair, staged, control,
+                                                     selected, safety) as report:
+                try:
+                    self._store.prepare_for_database_replacement()
+                except RuntimeError as exc:
+                    raise BackupConflictError(DATABASE_IN_USE) from exc
+                self._store.close()
+                closed = True
+                for suffix in ("-wal", "-shm"):
+                    if self.database.with_name(self.database.name + suffix).exists():
+                        raise BackupConflictError(DATABASE_IN_USE)
+                os.replace(staged, self.database)
+                replaced = True
+            # Publish a usable handle only after control reconciliation commits.
             self._store = SQLiteMemoryStore(self.database)
             closed = False
+            return report
         except Exception:
+            if selected is not None and replaced:
+                # The two files cannot commit atomically. Leave this service
+                # closed and the safety pair intact for explicit recovery.
+                raise BackupError(
+                    "Restore could not be confirmed. Keep both database pairs and check them before retrying."
+                ) from None
             if closed:
                 # D-127: opening the live file again goes through the same check; a -wal BIO CE did not write for
                 # it raises LeftoverSidecarsError (chained to the refusal) and nothing is opened or changed.

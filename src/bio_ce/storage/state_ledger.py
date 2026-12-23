@@ -12,8 +12,8 @@ import json
 import re
 from secrets import token_hex
 
-from bio_ce.handoff_payload import decode_state
-from bio_ce.project_state import ProjectState
+from bio_ce.handoff_payload import _decode_stored_state, decode_state
+from bio_ce.project_state import ProjectState, _key
 from bio_ce.storage.project_schema import ensure_schema
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -34,6 +34,7 @@ class StoredState:
     confirmed_by: str
     recorded_at: str
     state: ProjectState | None
+    filtered: bool = False
 
 
 def _encoded(value: object) -> bytes:
@@ -53,7 +54,7 @@ class StateLedger:
     """Never infer first use from a missing revision. Withdrawals retain their own head."""
 
     def __init__(self, store: SQLiteMemoryStore, space: str):
-        ProjectState(space, (), ())
+        _key(space)  # A policy change must not prevent withdrawal by stable space ID.
         self.store = store
         self.space = space
         ensure_schema(store)
@@ -119,9 +120,9 @@ class StateLedger:
                     raise StateUnavailable()
                 state = None
             else:
-                state = decode_state(_encoded({"space": self.space, "version": 1, **sections}))
+                state = _decode_stored_state(_encoded({"space": self.space, "version": 1, **sections}))
             return StoredState(revision, row["parent"], action, restored, row["author"], row["editor"],
-                               row["confirmed_by"], stamp, state)
+                               row["confirmed_by"], stamp, state, filtered=action != "withdraw" and state is None)
         except (KeyError, ValueError, TypeError, RecursionError, OverflowError):
             raise StateUnavailable() from None
 
@@ -145,8 +146,9 @@ class StateLedger:
         head = self.head()
         if (None if head is None else head.revision) != expected:
             raise StateUnavailable()
-        if (action == "restore" and (head is None or head.state is not None)
-                or action != "restore" and head is not None and head.state is None
+        # A hidden head is still an approval. Only explicit withdrawal opens restoration.
+        if (action == "restore" and (head is None or head.action != "withdraw")
+                or action != "restore" and head is not None and head.action == "withdraw"
                 or action == "withdraw" and head is None):
             raise StateUnavailable()
         if state is not None:
