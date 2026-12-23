@@ -38,7 +38,8 @@ from bio_ce.server_registry import COUNTED_TOOLS, ended_records, running
 
 HOOKS_FOLDER = ("runtime", "hooks")
 RECALL_EVENTS = ("session-start", "user-prompt")  # the hooks that recall (host_hooks.HOOK_EVENTS)
-MISSED_PREFIX = "recall.missed."  # + connection id: recalls given up on a lock that day (D-111)
+MISSED_PREFIX = "recall.missed."  # + connection ID, across all supported interruption reasons
+MISSED_REASONS = ("locked", "changed", "error")
 LOCK_WAIT = 0.5  # seconds a hook waits for another hook's line; then its line is left out
 KEYS = ("sessions", "mcp_calls", "hook_items")
 
@@ -58,7 +59,7 @@ def note_hook(data_folder: str | Path, *, connection_id: str, event: str, sessio
               now: datetime | None = None, missed: str | None = None) -> bool:
     """Append one line for one hook call; False when it could not be written. Never raises, and never makes the
     data folder: only ``runtime/hooks`` inside an existing one. ``missed`` (D-111): the hook gave up ("locked":
-    another program held a file; "error") and added nothing."""
+    another program held a file, "changed": a stale result, "error": an internal failure) and added nothing."""
     try:
         data = Path(data_folder)
         if not data.is_dir():
@@ -123,7 +124,7 @@ def collect(data_folder: str | Path, control, *, today: date | None = None) -> d
             except (ValueError, KeyError, TypeError):
                 continue
             if line.get("missed"):  # D-111: a hook that gave up; kept per connection, not a recall
-                if line.get("missed") == "locked" and line.get("event") in RECALL_EVENTS:
+                if line.get("missed") in MISSED_REASONS and line.get("event") in RECALL_EVENTS:
                     missed[(day, connection)] += 1
                 continue
             days[day]["hook_items"] += max(0, items)
@@ -160,7 +161,7 @@ def collect(data_folder: str | Path, control, *, today: date | None = None) -> d
 
 def missed_recalls(data_folder: str | Path, control, connection_id: str, *, days: int = 7,
                    today: date | None = None) -> int:
-    """Recalls this connection's hooks gave up on a lock in the last ``days`` days, today included (D-111): the
+    """Recalls this connection's hooks could not safely finish in the last ``days`` days, today included (D-111): the
     daily sums (``control`` may be None: today's lines only) and the lines not summed yet. Never raises."""
     today = today or datetime.now().astimezone().date()
     since = today - timedelta(days=days - 1)
@@ -183,7 +184,7 @@ def missed_recalls(data_folder: str | Path, control, connection_id: str, *, days
                     line = json.loads(raw)
                 except ValueError:
                     continue
-                if line.get("missed") == "locked" and line.get("event") in RECALL_EVENTS and \
+                if line.get("missed") in MISSED_REASONS and line.get("event") in RECALL_EVENTS and \
                         line.get("connection_id") == connection_id:
                     total += 1
     except Exception:  # noqa: BLE001 - a count never breaks the screen

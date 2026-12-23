@@ -206,6 +206,15 @@ memories it added. The MCP server likewise counts its search and read calls in i
 once a day for Settings → Measurements ("recalls per session") and then deletes the files. If a count can't be
 written, the hook still answers exactly as it would have.
 
+A concurrent change can interrupt recall. Before writing a question receipt, the hook can compare a second
+read at session start or on a prompt in an unconverted store. It delivers the result only if access, source
+revisions and rendered context still agree. A prompt in a project-enabled store or a connection with explicit
+Personal access does not get that retry. If the hook cannot safely finish, it sends no partial context.
+
+The connection card counts interrupted recalls over the last seven days. The local count record uses a short
+reason (`locked`, `changed` or `error`) and zero items. It excludes memory text, prompt text and error details.
+An ordinary search with no match and a denied connection do not by themselves count as interruptions.
+
 **Without hooks** (not installed, or not trusted in Codex), BIO CE still works through MCP, but nothing reminds
 the model at session start. Whether it searches or saves then depends entirely on the model reading the tool
 descriptions. Automatic recall at session start and per prompt is **not** available without hooks.
