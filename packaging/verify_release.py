@@ -249,6 +249,91 @@ def sqlite_check(payload: Path, lock: dict) -> tuple[bool, dict]:
     return bool(found) and not problems, detail
 
 
+_SHARED = {
+    "bio_ce", "bio_ce.project_entry", "bio_ce.handoff_install", "bio_ce.handoff_peer",
+    "bio_ce.handoff_pipe", "bio_ce.handoff_wire", "bio_ce.handoff_runtime",
+    "bio_ce.storage.project_session", "bio_ce.storage.project_schema", "bio_ce.storage.state_ledger",
+}
+PROJECT_MODULES = {
+    "gui": _SHARED | {"bio_ce.webview.app", "bio_ce.desktop_projects", "bio_ce.native_menu",
+                      "bio_ce.native_review", "bio_ce.native_state", "bio_ce.native_replacements"},
+    "mcp": _SHARED | {"bio_ce.cli", "bio_ce.mcp_server", "bio_ce.host_hooks", "bio_ce.storage.managed_recall"},
+}
+_IMAGES = {"gui": "BIO-CE.exe", "mcp": "MCP/BIO-CE-MCP.exe"}
+_GUIDES = {"desktop-installation.md", "desktop-security.md"}
+_MANIFEST = "handoff-manifest.json"
+
+
+def frozen_role_matches(pyz, role: str, version: str) -> bool:
+    """Read the package version assignment without executing archived code."""
+    import dis
+    from build_assets import display_version
+
+    if role not in PROJECT_MODULES or not PROJECT_MODULES[role].issubset(pyz.toc):
+        return False
+    code = pyz.extract("bio_ce")
+    if code is None:
+        return False
+    previous = None
+    versions = []
+    for op in dis.get_instructions(code):
+        if op.opname in ("STORE_NAME", "STORE_GLOBAL") and op.argval == "__version__":
+            if not previous or previous.opname != "LOAD_CONST" or type(previous.argval) is not str:
+                return False
+            versions.append(display_version(previous.argval))
+        previous = op
+    return versions == [version]
+
+
+def _records(payload: Path, ignored: set[str]) -> list[dict]:
+    """Never follow path strings supplied by a prior manifest."""
+    import stat
+
+    result = []
+    pending = [payload]
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Unexpected link in payload.")
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+            continue
+        name = path.relative_to(payload).as_posix()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or re.fullmatch(r"unins[0-9]{3}\.(?:exe|dat|msg)", name, re.I)):
+            raise ValueError("Unexpected setup input.")
+        if name not in ignored:
+            result.append({"path": name, "bytes": info.st_size, "sha256": sha256(path)})
+    return sorted(result, key=lambda row: row["path"])
+
+
+def reusable_payload(payload: Path, version: str, previous: dict) -> bool:
+    """Allow repackaging only one previously recorded pair of complete onedir trees."""
+    regenerated = _GUIDES | {_MANIFEST, "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"}
+    try:
+        if previous["version"] != version:
+            return False
+        rows = [row for row in previous["files"] if row["path"] not in regenerated]
+        return (set(_IMAGES.values()).issubset(row["path"] for row in rows)
+                and sorted(rows, key=lambda row: row["path"]) == _records(payload, regenerated))
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+
+
+def handoff_payload_matches(payload: Path, version: str, digest: str) -> bool:
+    """Reconstruct the canonical role manifest independently of the outer build inventory."""
+    try:
+        records = _records(payload, _GUIDES | {_MANIFEST})
+        if not set(_IMAGES.values()).issubset(row["path"] for row in records):
+            return False
+        expected = json.dumps({"version": version, "roles": _IMAGES, "files": records},
+                              sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(expected).hexdigest() == digest and (payload / _MANIFEST).read_bytes() == expected
+    except (ValueError, OSError):
+        return False
+
+
 def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
     checks: dict[str, dict] = {}
 
@@ -268,7 +353,13 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
           and sums[:2] == [actual, installer.name], installer=installer.name, sha256=actual,
           bytes=installer.stat().st_size if actual else None, signature=manifest.get("installer_signature"))
 
+    import tomllib
+    from build_assets import display_version
+
+    version = display_version(tomllib.loads((repo / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"])
     payload = build / "payload"
+    check("handoff manifest", manifest.get("version") == version
+          and handoff_payload_matches(payload, version, manifest.get("handoff_manifest_sha256")))
     mismatched = [entry["path"] for entry in manifest["files"]
                   if not (payload / entry["path"]).is_file() or sha256(payload / entry["path"]) != entry["sha256"]]
     on_disk = {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()}
@@ -295,8 +386,10 @@ def verify(repo: Path, build: Path, dist: Path, hash_list: str | None) -> dict:
     check("payload leak scan", not leaks, findings={k: v[:5] for k, v in leaks.items()},
           private_hash_list="used" if private is not None else "not usable (see the self-test)")
 
-    for exe in (payload / "BIO-CE.exe", payload / "MCP" / "BIO-CE-MCP.exe"):
+    for role, image in _IMAGES.items():
+        exe = payload / image
         pyz = archive_modules(exe)
+        check(f"{exe.name} handoff modules and version", frozen_role_matches(pyz, role, version))
         test_modules = sorted(n for n in pyz.toc if n.split(".")[0] in {"tests", "pytest", "_pytest", "unittest_mock"})
         absolute, code_leaks = [], set()
         for name in pyz.toc:

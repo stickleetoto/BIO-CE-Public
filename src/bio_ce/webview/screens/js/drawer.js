@@ -5,12 +5,14 @@
 "use strict";
 
 BIO.drawer = {
+  request: 0,
   current: null, // {row, deleted}
   tab: "versions",
 
   node() { return document.getElementById("drawer"); },
 
   close() {
+    this.request++;
     this.current = null;
     const node = this.node();
     node.hidden = true;
@@ -27,11 +29,13 @@ BIO.drawer = {
 
   async reload() {
     if (!this.current) return;
+    const ticket = ++this.request;
     const { row, deleted } = this.current;
-    const node = this.node();
+    const node = BIO.clear(this.node());
     node.hidden = false;
     if (deleted) { this.renderDeleted(row); return; }
     const result = await BIO.call("memory", row.space_id, row.id);
+    if (ticket !== this.request) return;
     if (!result.ok) { this.close(); return; }
     this.render(result);
   },
@@ -49,7 +53,8 @@ BIO.drawer = {
     root.appendChild(BIO.el("h2", { cls: "drawer-title", text: m.title }));
     root.appendChild(BIO.el("p", { cls: "muted small", text:
       BIO.t("drawer.first", { who: data.first.name, when: BIO.when(m.created_at) }) + " · " +
-      BIO.t("drawer.now", { who: data.now.name, number: m.number, when: BIO.when(m.changed_at) }) }));
+      (m.status === "suspended" ? BIO.t("row.suspended") : m.status === "superseded" ? BIO.t("row.superseded") :
+        BIO.t("drawer.now", { who: data.now.name, number: m.number, when: BIO.when(m.changed_at) })) }));
     root.appendChild(BIO.el("div", { cls: "drawer-body", text: m.content }));
     if (data.flag.on) {
       root.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("drawer.flag.on") }),
@@ -86,7 +91,10 @@ BIO.drawer = {
         version.current ? BIO.el("span", { cls: "chip info", text: BIO.t("drawer.current") }) : null,
         BIO.el("span", { cls: "muted small", text: version.author + " · " + BIO.when(version.at, true) }),
         BIO.el("span", { cls: "spacer" }),
-        version.current ? null : BIO.button(BIO.t("drawer.revert"), () => this.revert(m, version), "small")),
+        version.latest && !version.current ? BIO.el("span", { cls: "chip info", text: BIO.t("drawer.latest") }) : null,
+        version.status === "superseded" ? BIO.el("span", { cls: "chip info", text: BIO.t("row.superseded") }) : null,
+        version.status === "suspended" ? BIO.el("span", { cls: "chip warn", text: BIO.t("row.suspended") }) : null,
+        version.current || version.latest ? null : BIO.button(BIO.t("drawer.revert"), () => this.revert(m, version), "small")),
       BIO.el("div", { cls: "version-text", text: version.content }));
   },
 

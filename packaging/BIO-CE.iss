@@ -8,6 +8,11 @@
 ; removed by Setup (Setup only makes the empty folder when it is missing, D-159);
 ; uninstall removes it only after an explicit opt-in prompt.
 
+; A packaging fixture without the pinned digest cannot enable handoff.
+#ifndef HandoffManifestSHA256
+  #define HandoffManifestSHA256 ""
+#endif
+
 #ifndef AppVersion
   #error Define AppVersion (for example 0.2.0-rc1).
 #endif
@@ -145,6 +150,86 @@ Root: HKCU; Subkey: "Software\BIO CE"; ValueType: string; ValueName: "InstallLan
 Filename: "{app}\BIO-CE.exe"; Description: "{cm:LaunchApp}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  HandoffKey = 'Software\BIO-CE\Handoff';
+
+  Error_File_Not_Found = 2;
+  HandoffKeyAccess = $0103;  { KEY_WOW64_64KEY, KEY_QUERY_VALUE and KEY_SET_VALUE }
+
+function OpenHandoffKey(Root: HKEY; SubKey: String; Options, Access: DWORD;
+  var Opened: THandle): Integer;
+  external 'RegOpenKeyExW@{sys}\advapi32.dll stdcall';
+function CloseHandoffKey(Opened: THandle): Integer;
+  external 'RegCloseKey@{sys}\advapi32.dll stdcall';
+
+function HandoffKeyExists: Boolean;
+var
+  Opened: THandle;
+  Status: Integer;
+begin
+  Result := False;
+  Status := OpenHandoffKey(HKCU, HandoffKey, 0, HandoffKeyAccess, Opened);
+  { A first installation or an upgrade from an older version may have no key. }
+  if Status = Error_File_Not_Found then
+    Exit;
+  if Status <> 0 then
+    RaiseException('Unable to access the BIO CE handoff registration.');
+  if CloseHandoffKey(Opened) <> 0 then
+    RaiseException('Unable to close the BIO CE handoff registration.');
+  Result := True;
+end;
+
+procedure ClearHandoff;
+begin
+  if not HandoffKeyExists then
+    Exit;
+  { Keep every other product and user setting intact. Remove trust first. }
+  if RegValueExists(HKCU, HandoffKey, 'ManifestSHA256') then
+    if not RegDeleteValue(HKCU, HandoffKey, 'ManifestSHA256') then
+      RaiseException('Unable to remove the BIO CE handoff value.');
+  if RegValueExists(HKCU, HandoffKey, 'ManifestSHA256') then
+    RaiseException('Unable to confirm removal of the BIO CE handoff value.');
+  if RegValueExists(HKCU, HandoffKey, 'InstallRoot') then
+    if not RegDeleteValue(HKCU, HandoffKey, 'InstallRoot') then
+      RaiseException('Unable to remove the BIO CE handoff value.');
+  if RegValueExists(HKCU, HandoffKey, 'InstallRoot') then
+    RaiseException('Unable to confirm removal of the BIO CE handoff value.');
+  if RegValueExists(HKCU, HandoffKey, 'Version') then
+    if not RegDeleteValue(HKCU, HandoffKey, 'Version') then
+      RaiseException('Unable to remove the BIO CE handoff value.');
+  if RegValueExists(HKCU, HandoffKey, 'Version') then
+    RaiseException('Unable to confirm removal of the BIO CE handoff value.');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Expected, Installed, RegisteredRoot, RegisteredVersion, RegisteredDigest: String;
+begin
+  if CurStep = ssInstall then
+    ClearHandoff;
+  if CurStep <> ssPostInstall then
+    Exit;
+  Expected := '{#HandoffManifestSHA256}';
+  if Expected = '' then
+    Exit;
+  Installed := ExpandConstant('{app}\handoff-manifest.json');
+  if (Length(Expected) <> 64) or (not FileExists(Installed)) then
+    RaiseException('Missing BIO CE handoff manifest.');
+  if Lowercase(GetSHA256OfFile(Installed)) <> Lowercase(Expected) then
+    RaiseException('The BIO CE handoff manifest does not match this installer.');
+  if RegWriteStringValue(HKCU, HandoffKey, 'InstallRoot', ExpandConstant('{app}')) then
+    if RegWriteStringValue(HKCU, HandoffKey, 'Version', '{#AppVersion}') then
+      if RegWriteStringValue(HKCU, HandoffKey, 'ManifestSHA256', Lowercase(Expected)) then
+        if RegQueryStringValue(HKCU, HandoffKey, 'InstallRoot', RegisteredRoot) and
+           RegQueryStringValue(HKCU, HandoffKey, 'Version', RegisteredVersion) and
+           RegQueryStringValue(HKCU, HandoffKey, 'ManifestSHA256', RegisteredDigest) then
+          if (RegisteredRoot = ExpandConstant('{app}')) and (RegisteredVersion = '{#AppVersion}') and
+             (RegisteredDigest = Lowercase(Expected)) then
+            Exit;
+  ClearHandoff;
+  RaiseException('Unable to register the BIO CE handoff manifest.');
+end;
+
 function DataRoot(): String;
 begin
   Result := ExpandConstant('{localappdata}\BIO-CE');
@@ -287,7 +372,18 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  RegisteredRoot: String;
 begin
+  if CurUninstallStep = usUninstall then
+    if RegQueryStringValue(HKCU, HandoffKey, 'InstallRoot', RegisteredRoot) then
+    begin
+      if CompareText(RegisteredRoot, ExpandConstant('{app}')) = 0 then
+        ClearHandoff;
+    end
+    else if HandoffKeyExists then
+      if RegValueExists(HKCU, HandoffKey, 'InstallRoot') then
+        RaiseException('Unable to verify the BIO CE handoff installation folder.');
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent()) and DirExists(DataRoot()) then
   begin
     if MsgBox(FmtMessage(CustomMessage('RemoveDataPrompt'), [DataRoot()]),

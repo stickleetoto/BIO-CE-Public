@@ -1763,6 +1763,7 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.revoked": "이 연결의 접근 권한은 BIO CE에서 해제되었습니다.",
     "svc.memory.unknown_route": "알 수 없는 저장 후보 조회 방식입니다.",
     "svc.memory.access_changed": "요청을 처리하는 동안 접근 권한이 변경되었습니다.",
+    "svc.memory.reconnect_layout": "프로젝트 설정이 변경되었습니다. 기록하기 전에 AI 도구를 다시 연결하세요.",
     "svc.ctrl.connection_gone": "그 연결은 더 이상 없거나 해제되었습니다.",
     "svc.other.name": "연결 이름을 적어 주세요.",
     "svc.other.name_long": "연결 이름은 60자까지 쓸 수 있습니다.",

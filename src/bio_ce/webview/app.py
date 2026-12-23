@@ -253,6 +253,66 @@ def focus_existing_window() -> bool:
     return bool(user32.SetForegroundWindow(ctypes.c_void_p(hwnd)))
 
 
+def _project_pump(window, context, active, exiting):
+    """Install once on the WinForms owner. Stop before its message loop goes away."""
+    from System.Windows.Forms import Timer
+    from bio_ce.desktop_projects import DesktopProjects
+
+    owner = window.native
+    if owner.InvokeRequired or owner.IsDisposed or not owner.IsHandleCreated:
+        return
+    timer = Timer()
+    projects = DesktopProjects(owner, context)
+    closed = False
+
+    def changed():
+        # A single, data-free invalidation. The page reads through the ordinary bridge
+        # after the menu action releases its lock. Never wait for JavaScript here.
+        if (closed or exiting.is_set() or context.state != "ready" or owner.IsDisposed
+                or not owner.IsHandleCreated or owner.InvokeRequired):
+            return
+        core = owner.browser.webview.CoreWebView2
+        core.ExecuteScriptAsync("window.dispatchEvent(new Event('bio-projects-changed'));")
+
+    def stop(*_):
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        context._project_changed = None
+        active.discard(projects)
+        try:
+            projects.close()
+        finally:
+            try:
+                timer.Stop()
+                timer.Tick -= tick
+                owner.FormClosing -= stop
+            finally:
+                timer.Dispose()
+
+    def tick(*_):
+        if not closed:
+            try:
+                projects.tick()
+            except Exception:
+                stop()
+
+    try:
+        timer.Interval = 1000
+        timer.Tick += tick
+        owner.FormClosing += stop
+        context._project_changed = changed
+        active.add(projects)
+        if exiting.is_set():
+            stop()
+            return
+        timer.Start()
+        tick()
+    except Exception:
+        stop()
+
+
 def run(argv: list[str] | None = None) -> int:
     from bio_ce.desktop import AppDataPaths, claim_single_instance, privacy_acknowledged
 
@@ -282,7 +342,10 @@ def run(argv: list[str] | None = None) -> int:
         open_data(context)
     else:
         context.state = "privacy"
-    bridge = Bridge(context)
+    from bio_ce.project_entry import current_mode
+
+    bridge = Bridge(context, current_only=lambda: current_mode(context))
+    context._project_lock = bridge._lock
     for key, value in (("ALLOW_FILE_URLS", False), ("OPEN_EXTERNAL_LINKS_IN_BROWSER", False),
                        ("ALLOW_DOWNLOADS", False)):
         webview.settings[key] = value
@@ -291,15 +354,32 @@ def run(argv: list[str] | None = None) -> int:
     dialogs.window = window
     maintenance = Maintenance(bridge, context)
 
+    shown_lock = threading.Lock()
+    active_projects = set()
+    exiting = threading.Event()
+
     def shown() -> None:
+        if not shown_lock.acquire(blocking=False):
+            return
         guard_navigation(window)
         dark_title_bar(window)
         maintenance.start()
+        if getattr(sys, "frozen", False):
+            try:
+                on_ui_thread(window, lambda: _project_pump(window, context, active_projects, exiting))
+            except Exception:
+                # No native owner or runtime. Leave the optional project entry closed.
+                pass
 
     window.events.shown += shown
     try:
         webview.start(gui="edgechromium", **{k: v for k, v in rules.START_OPTIONS.items() if k != "gui"})
     finally:
+        exiting.set()
+        # Normally FormClosing has already cleaned up on the owner thread. If the
+        # loop itself failed, signal the pipe worker without invoking a dead UI.
+        for projects in tuple(active_projects):
+            projects.abort()
         maintenance.stop.set()
         with bridge._lock:
             for item in (context.connections, context.service):

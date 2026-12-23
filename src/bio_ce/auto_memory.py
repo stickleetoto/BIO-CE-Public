@@ -138,6 +138,8 @@ class AutoMemoryWriter:
             raise ValueError("unknown candidate route")
         self._route = candidate_route
         self._revalidate = revalidate
+        self.require_unmigrated = False
+        self.on_commit_attempt: Callable[[], None] | None = None
         self.database = Path(database).expanduser().resolve()
         self.control = control
         self.scope = scope
@@ -149,6 +151,20 @@ class AutoMemoryWriter:
         self.model: str | None = None
 
     # Public operations ------------------------------------------------------
+
+    def check_layout(self, store: SQLiteMemoryStore) -> None:
+        """An already running legacy host must reconnect after the app opts in."""
+        if self.require_unmigrated:
+            from bio_ce.storage.project_schema import _installed
+
+            if _installed(store._connection):
+                raise AccessDenied("Project settings changed. Reconnect this host before writing.")
+
+    def committing(self) -> None:
+        # Two independent databases. Once memory COMMIT starts, even an error in
+        # the subsequent control COMMIT cannot guarantee an unchanged memory.
+        if self.on_commit_attempt is not None:
+            self.on_commit_attempt()
 
     def create(
         self,
@@ -253,6 +269,7 @@ class AutoMemoryWriter:
                                 continue
                             locks.enter_context(self.control.held_write())
                             locks.enter_context(store.together())
+                    self.check_layout(store)
                     stale = False
                     if window is not None:
                         window.require(self, store, spaces)
@@ -325,6 +342,7 @@ class AutoMemoryWriter:
                     else:
                         # Only revisit the specific notices while their spaces are still authorized.
                         similar = self._similar_notice(store, decision.similar, where, expected=dict(existing))
+                    self.committing()
                 break
         finally:
             store.close()
@@ -497,7 +515,7 @@ class AutoMemoryWriter:
                 return self._stale(host, "update", current)
             decision = decide_update(
                 title=title, content=content, change_type=change_type, confidence=confidence, evidence=evidence,
-                current_text=f"{current.title}\n{current.content or ''}",
+                current_text=_candidate_text(current),
             )
             detail = self._detail(change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
                                   decision=decision.summary, previous_revision_id=expected_revision_id,
@@ -505,15 +523,26 @@ class AutoMemoryWriter:
             if decision.action not in (STORE, DUPLICATE):
                 return self._rejected(host, "update", decision, title, detail, memory_id=memory_id)
             if decision.action == DUPLICATE:
-                self.control.record(host=host, connection_id=self.connection_id, action="update",
-                                    outcome="duplicate", memory_id=memory_id, title=title, detail=detail)
-                return {"status": "unchanged", "memory_id": memory_id, "revision_id": current.revision_id,
-                        "reasons": list(decision.reasons)}
+                # An unchanged reply still attests to a specific live revision.
+                # A non-write consumes neither a quota slot nor a change brake.
+                with self.control.held_write(), store.together():
+                    self.check_layout(store)
+                    self._candidate_spaces()
+                    if self._open_mark(memory_id):
+                        return self._refused(host, "update", "marked_wrong", memory_id=memory_id)
+                    live = store.read(self.scope, memory_id)
+                    if live.revision_id != expected_revision_id:
+                        return self._stale(host, "update", live)
+                    self.control.record(host=host, connection_id=self.connection_id, action="update",
+                                        outcome="duplicate", memory_id=memory_id, title=title, detail=detail)
+                    return {"status": "unchanged", "memory_id": memory_id, "revision_id": live.revision_id,
+                            "reasons": list(decision.reasons)}
             other = self._other_author(current)
             if other:
                 detail["other_author"] = True
             try:
-                with self.control.held_write():  # a locked control file fails here, before the memory changes
+                with self.control.held_write(), store.together():
+                    self.check_layout(store)
                     refused = self._change_refusal(host, "update", memory_id, other)
                     if refused is not None:
                         return refused
@@ -527,6 +556,7 @@ class AutoMemoryWriter:
                     self.control.record(host=host, connection_id=self.connection_id, action="update",
                                         outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
                                         title=title, detail=detail)
+                    self.committing()
             except RevisionConflictError:
                 return self._stale(host, "update", store.read(self.scope, memory_id))
         finally:
@@ -553,7 +583,8 @@ class AutoMemoryWriter:
             if other:
                 detail["other_author"] = True
             try:
-                with self.control.held_write():  # a locked control file fails here, before the memory changes
+                with self.control.held_write(), store.together():
+                    self.check_layout(store)
                     refused = self._change_refusal(host, "retract", memory_id, other)
                     if refused is not None:
                         return refused
@@ -562,6 +593,7 @@ class AutoMemoryWriter:
                     self.control.record(host=host, connection_id=self.connection_id, action="retract",
                                         outcome="retracted", memory_id=memory_id, revision_id=revision.revision_id,
                                         title=current.title, detail=detail)
+                    self.committing()
             except RevisionConflictError:
                 return self._stale(host, "retract", store.read(self.scope, memory_id))
         finally:

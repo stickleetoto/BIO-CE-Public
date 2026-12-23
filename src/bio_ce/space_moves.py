@@ -15,7 +15,7 @@ A move changes only where a memory lives: no new revision, text and history stay
 from __future__ import annotations
 
 import secrets
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from bio_ce.core.models import MemoryNotFoundError
 from bio_ce.memory_policy import normalize_same, same_text
@@ -28,7 +28,8 @@ def normalize_text(text: str) -> str:
     return normalize_same(text)
 
 
-def find_same(store, space: Space, title: str, content: str | None) -> str | None:
+def find_same(store, space: Space, title: str, content: str | None, *,
+              visible: Callable | None = None) -> str | None:
     """A current memory in ``space`` with the same text, or None."""
     query = " ".join(part for part in (title, content or "") if part)[:4000]
     for hit in store.search(space.curated, query, limit=10):
@@ -36,26 +37,30 @@ def find_same(store, space: Space, title: str, content: str | None) -> str | Non
             other = store.read(space.curated, hit.memory_id)
         except MemoryNotFoundError:
             continue
-        if same_text(title, content, other.title, other.content):
+        if same_text(title, content, other.title, other.content) and (visible is None or visible(space, other)):
             return other.memory_id
     return None
 
 
 def move_memories(store, control, *, connection_id: str | None, source: Space, target: Space,
-                  memory_ids: Iterable[str], marked: set[str] | frozenset = frozenset()) -> dict[str, Any]:
+                  memory_ids: Iterable[str], marked: set[str] | frozenset = frozenset(),
+                  visible: Callable | None = None) -> dict[str, Any]:
     """Move what can be moved and say what was not (the caller checked access, Personal and the limit)."""
     moved, already, refused, missing = [], [], [], []
     for memory_id in dict.fromkeys(memory_ids):
-        if memory_id in marked:
-            refused.append({"memory_id": memory_id, "code": "marked_wrong",
-                            "reason": "The user marked this memory wrong; ask the user first (bio_memory_pending)."})
-            continue
         try:
             current = store.read(source.curated, memory_id)
         except MemoryNotFoundError:
             missing.append(memory_id)
             continue
-        twin = find_same(store, target, current.title, current.content)
+        if memory_id in marked:
+            refused.append({"memory_id": memory_id, "code": "marked_wrong",
+                            "reason": "The user marked this memory wrong; ask the user first (bio_memory_pending)."})
+            continue
+        if visible is not None and not visible(source, current):
+            missing.append(memory_id)
+            continue
+        twin = find_same(store, target, current.title, current.content, visible=visible)
         if twin is not None:
             already.append({"memory_id": memory_id, "existing_id": twin})
             continue

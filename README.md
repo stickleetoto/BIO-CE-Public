@@ -215,6 +215,11 @@ session hooks share the local data files. See the [temporal and revision model](
 
 ## Developer setup
 
+**Development preview** · [Project handoff](docs/project-handoff.md) is off by default.
+The [Windows trust checks](docs/project-install-trust.md) and a user-confirmed
+[backup and migration](docs/project-backup-and-recovery.md) are required before use.
+The v1.2.0 downloads above do not include this workflow.
+
 Use the official python.org CPython 3.12 x64 build. Builds and tests use 3.12.10. Start a fresh PowerShell session
 at the repository root.
 

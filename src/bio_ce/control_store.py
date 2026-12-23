@@ -702,13 +702,19 @@ class ControlStore:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield
-            except Exception:
-                self._connection.rollback()
-                raise
-            else:
                 self._connection.commit()
-                if getattr(self, "_session", None) is not None:
-                    self._session.after_commit(self._connection)
+            except BaseException:
+                # A denied COMMIT can leave the transaction active. Never let
+                # another request inherit pending rows or a reserved lock.
+                if self._connection.in_transaction:
+                    try:
+                        self._connection.rollback()
+                    except BaseException:
+                        self._connection.close()
+                        raise
+                raise
+            if getattr(self, "_session", None) is not None:
+                self._session.after_commit(self._connection)
 
     # Grants ---------------------------------------------------------------
 

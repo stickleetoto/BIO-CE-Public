@@ -65,7 +65,7 @@ def hook_main(words: list[str]) -> int:
     wrong it exits 0 and prints nothing; the cause goes to ``runtime/diagnostics/hook-errors.jsonl`` only. Under
     another tool that runs Claude Code's hooks (Grok Build), nothing is recalled or saved."""
     try:
-        from bio_ce.host_hooks import HookRequest, foreign_tool, note_hook_problem, run_hook
+        from bio_ce.host_hooks import SESSION_START, HookRequest, foreign_tool, note_hook_problem, run_hook
     except BaseException:  # noqa: BLE001 - a broken install must not block the AI tool either
         return 0
     database: Path | None = None
@@ -95,6 +95,10 @@ def hook_main(words: list[str]) -> int:
         stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace") if sys.stdin else None
         stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\n")
         try:
+            from bio_ce.project_entry import hook_reader
+            reader = hook_reader(request) if request.event == SESSION_START else None
+            if reader is not None or getattr(sys, "frozen", False):
+                return run_hook(request, stdin, stdout, handoff=reader, replacements=True)
             return run_hook(request, stdin, stdout)
         finally:
             stdout.detach()

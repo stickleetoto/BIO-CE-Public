@@ -10,24 +10,40 @@ BIO.memories = {
   query: "",
   sort: "changed",
   flaggedOnly: false,
+  canViewHistory: false,
+  includeHistory: false,
   optionsOpen: false,
   spaces: [],
   totals: { total: 0, deleted: 0 },
   selected: null,
   searchTimer: null,
+  spaceRequest: 0,
+  listRequest: 0,
 
   async load() {
-    await this.loadSpaces();
-    await this.loadList();
+    this.listRequest++;
+    if (await this.loadSpaces()) await this.loadList();
   },
 
   async loadSpaces() {
+    const ticket = ++this.spaceRequest;
     const result = await BIO.call("spaces");
-    if (!result.ok) return;
+    if (ticket !== this.spaceRequest) return false;
+    if (!result.ok) {
+      this.listRequest++;
+      this.spaces = [];
+      BIO.clear(document.getElementById("spaces"));
+      BIO.clear(document.getElementById("list"));
+      BIO.drawer.close();
+      return false;
+    }
     this.spaces = result.spaces;
+    this.canViewHistory = result.current_only === true;
+    if (!this.canViewHistory) this.includeHistory = false;
     this.totals = { total: result.total, deleted: result.deleted };
     if (this.space !== "all" && !this.spaces.some((s) => s.id === this.space)) this.space = "all";
     this.renderSpaces();
+    return true;
   },
 
   spaceRow(label, count, active, onClick, extra) {
@@ -134,10 +150,16 @@ BIO.memories = {
   },
 
   async loadList() {
+    const ticket = ++this.listRequest;
     const result = this.view === "deleted"
       ? await BIO.call("deleted", "all")
-      : await BIO.call("memories", this.space, this.query, this.sort, this.flaggedOnly);
-    if (!result.ok) return;
+      : await BIO.call("memories", this.space, this.query, this.sort, this.flaggedOnly, this.includeHistory);
+    if (ticket !== this.listRequest) return;
+    if (!result.ok) {
+      BIO.clear(document.getElementById("list"));
+      BIO.drawer.close();
+      return;
+    }
     this.renderList(result);
   },
 
@@ -151,9 +173,16 @@ BIO.memories = {
       }));
     const flagged = BIO.el("input", { attrs: { type: "checkbox" }, on: { change: (e) => { this.flaggedOnly = e.target.checked; this.loadList(); } } });
     flagged.checked = this.flaggedOnly;
+    const history = BIO.el("input", { attrs: { type: "checkbox" }, on: { change: (e) => {
+      this.includeHistory = e.target.checked;
+      this.loadList();
+    } } });
+    history.checked = this.includeHistory;
     return BIO.el("div", { cls: "list-options" },
       BIO.el("label", { cls: "inline" }, BIO.el("span", { text: BIO.t("list.sort") }), sort),
-      BIO.el("label", { cls: "inline" }, flagged, BIO.el("span", { text: BIO.t("list.filter.flagged") })));
+      BIO.el("label", { cls: "inline" }, flagged, BIO.el("span", { text: BIO.t("list.filter.flagged") })),
+      this.canViewHistory ? BIO.el("label", { cls: "inline" }, history,
+        BIO.el("span", { text: BIO.t("list.filter.history") })) : null);
   },
 
   renderList(result) {
@@ -191,6 +220,8 @@ BIO.memories = {
       BIO.el("span", { cls: "row-title", text: row.title }),
       row.summary ? BIO.el("span", { cls: "row-summary", text: row.summary }) : null,
       BIO.el("span", { cls: "row-meta" }, BIO.el("span", { text: meta.join(" · ") }),
+        row.status === "superseded" ? BIO.el("span", { cls: "chip info", text: BIO.t("row.superseded") }) : null,
+        row.status === "suspended" ? BIO.el("span", { cls: "chip warn", text: BIO.t("row.suspended") }) : null,
         row.flagged ? BIO.el("span", { cls: "chip warn", text: BIO.t("row.flagged") }) : null));
   },
 

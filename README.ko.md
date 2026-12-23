@@ -191,6 +191,11 @@ BIO CE 자체는 대화를 읽거나 모델을 호출하지 않으며, 기억을
 
 ## 개발 및 기여
 
+**개발 중인 기능** · [프로젝트 인수인계](docs/project-handoff.ko.md)는 기본으로 꺼져 있습니다.
+사용하려면 [Windows 설치 구성 확인](docs/project-install-trust.md)과
+[백업 및 이관 승인](docs/project-backup-and-recovery.md)이 필요합니다.
+위에서 안내한 v1.2.0 설치본에는 이 기능이 없습니다.
+
 [구조](README.md#architecture) · [개발 환경과 빌드](README.md#developer-setup) · [MCP 연동](docs/mcp-integration.md) ·
 [기억의 시점과 변경 이력](docs/temporal-model.md) · [테스트 실행](README.md#tests-and-benchmarks) ·
 [CPU 벤치마크 방법](docs/benchmark-methodology.md) · [저장소 작업 규칙](AGENTS.md) · [기여 방법](CONTRIBUTING.md)

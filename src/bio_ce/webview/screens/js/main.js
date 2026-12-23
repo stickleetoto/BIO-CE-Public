@@ -57,8 +57,18 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (event.key === "Escape" && BIO.drawer.current) BIO.drawer.close();
     if (event.ctrlKey && ["1", "2", "3"].includes(event.key)) BIO.main.go(["memories", "connections", "settings"][Number(event.key) - 1]);
-    if (event.key === "F5") { event.preventDefault(); BIO.main.go(BIO.main.view); }
+    if (event.key === "F5") { event.preventDefault(); BIO.drawer.close(); BIO.main.go(BIO.main.view); }
   });
+});
+
+// The native owner only requests a refresh. The page never receives a draft or decision.
+window.addEventListener("bio-projects-changed", () => {
+  BIO.drawer.close();
+  BIO.clear(document.getElementById("list"));
+  BIO.clear(document.getElementById("spaces"));
+  if (BIO.main.view === "memories") return BIO.memories.load();
+  BIO.memories.listRequest++;
+  BIO.memories.spaceRequest++;
 });
 
 window.addEventListener("pywebviewready", () => BIO.main.boot());

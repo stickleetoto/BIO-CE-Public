@@ -159,6 +159,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("Access for this connection was revoked in BIO CE.", "svc.ctrl.revoked"),
     ("unknown candidate route", "svc.memory.unknown_route"),
     ("Access changed during this request.", "svc.memory.access_changed"),
+    ("Project settings changed. Reconnect this host before writing.", "svc.memory.reconnect_layout"),
     ("That connection no longer exists or was revoked.", "svc.ctrl.connection_gone"),
     # other_tools.py (v1.2, owner 2026-12-07)
     ("Give the connection a name.", "svc.other.name"),

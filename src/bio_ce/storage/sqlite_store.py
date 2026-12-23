@@ -1213,13 +1213,19 @@ class SQLiteMemoryStore:
             self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield
-            except Exception:
-                self._connection.rollback()
-                raise
-            else:
                 self._connection.commit()
-                if self._session is not None:
-                    self._session.after_commit(self._connection)
+            except BaseException:
+                # A failed COMMIT may leave pending revisions and a reserved
+                # writer lock on a long-lived desktop handle.
+                if self._connection.in_transaction:
+                    try:
+                        self._connection.rollback()
+                    except BaseException:
+                        self._connection.close()
+                        raise
+                raise
+            if self._session is not None:
+                self._session.after_commit(self._connection)
 
     @contextmanager
     def _read_transaction(self) -> Iterator[None]:

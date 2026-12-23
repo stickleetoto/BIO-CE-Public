@@ -198,10 +198,53 @@ Copy-Item -LiteralPath (Join-Path $repo 'docs\desktop-security.md') -Destination
 & $Python -I (Join-Path $repo 'packaging\collect_runtime_notices.py') --output (Join-Path $payloadRoot 'THIRD_PARTY_NOTICES') --version $displayVersion --installer-license (Join-Path (Split-Path -Parent $InnoCompiler) 'license.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Failed to collect bundled runtime license notices.' }
 
+# Pin the two installed roles after assembly. The installer supplies the trust
+# anchor separately from the manifest inside the per-user installation.
+$trustFile = Join-Path $payloadRoot 'handoff-manifest.json'
+& $Python -I -B (Join-Path $repo 'src\bio_ce\handoff_install.py') --root $payloadRoot --version $displayVersion
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $trustFile -PathType Leaf)) {
+    throw 'Failed to generate the BIO CE handoff manifest.'
+}
+$trustHash = (Get-FileHash -LiteralPath $trustFile -Algorithm SHA256).Hash.ToLowerInvariant()
+
+# Check both PE identities and the code actually frozen into each role.
+foreach ($image in @('BIO-CE.exe', 'MCP\BIO-CE-MCP.exe')) {
+    $file = Get-Item -LiteralPath (Join-Path $payloadRoot $image)
+    $info = $file.VersionInfo
+    if ($info.ProductVersion -cne $displayVersion -or $info.FileVersion -cne $displayVersion -or
+        $info.OriginalFilename -cne $file.Name) {
+        throw 'A frozen executable does not match its expected role or release version.'
+    }
+}
+$prior = '-'
+if ($PackageOnly) {
+    $prior = Join-Path $BuildRoot 'build-manifest.json'
+    if (-not (Test-Path -LiteralPath $prior -PathType Leaf)) {
+        throw 'Repackaging needs the previous build manifest. Run a full build first.'
+    }
+}
+$checkFrozen = @'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import verify_release as v
+payload = Path(sys.argv[2])
+version, digest, prior = sys.argv[3:]
+if prior != '-' and not v.reusable_payload(payload, version, json.loads(Path(prior).read_text(encoding='utf-8-sig'))):
+    raise SystemExit('Frozen outputs differ from the previous pair. Run a full build.')
+if not v.handoff_payload_matches(payload, version, digest):
+    raise SystemExit('The handoff manifest does not match the assembled files.')
+for role, image in v._IMAGES.items():
+    if not v.frozen_role_matches(v.archive_modules(payload / image), role, version):
+        raise SystemExit('Missing or mismatched frozen handoff modules.')
+'@
+& $Python -I -B -c $checkFrozen $PSScriptRoot $payloadRoot $displayVersion $trustHash $prior
+if ($LASTEXITCODE -ne 0) { throw 'Frozen handoff verification failed.' }
+
 $setupName = "BIO-CE-Setup-v$displayVersion"
 $targetExe = Join-Path $DistRoot "$setupName.exe"
 if (Test-Path -LiteralPath $targetExe) { Remove-Item -LiteralPath $targetExe -Force }
-& $InnoCompiler '/Q' "/DAppVersion=$displayVersion" "/DNumericVersion=$numericVersion" "/DPayloadDir=$payloadRoot" `
+& $InnoCompiler '/Q' "/DHandoffManifestSHA256=$trustHash" "/DAppVersion=$displayVersion" "/DNumericVersion=$numericVersion" "/DPayloadDir=$payloadRoot" `
     "/DOutputDir=$DistRoot" "/DIconFile=$icon" "/DOutputBaseFilename=$setupName" (Join-Path $repo 'packaging\BIO-CE.iss')
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $targetExe -PathType Leaf)) {
     throw 'Inno Setup did not create the installer.'
@@ -218,6 +261,7 @@ $payloadFiles = Get-ChildItem -LiteralPath $payloadRoot -Recurse -File | Sort-Ob
 $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $targetExe).Hash.ToLowerInvariant()
 $manifest = [ordered]@{
     version = $displayVersion
+    handoff_manifest_sha256 = $trustHash
     python = (& $Python -I -c 'import sys; print(sys.version.split()[0])').Trim()
     pyinstaller = $installedPyInstaller
     inno_setup_compiler_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $InnoCompiler).Hash.ToLowerInvariant()

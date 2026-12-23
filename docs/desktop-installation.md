@@ -21,7 +21,7 @@ Windows Server do not establish compatibility with every Windows 11 PC or AI cli
 2. Open PowerShell in the download folder and run this command.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0-dev0.exe
    ```
 
 3. Compare all of the **Hash** value with the line for that installer in `SHA256SUMS.txt`. Uppercase and

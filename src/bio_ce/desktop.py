@@ -363,7 +363,7 @@ class DesktopMemoryService:
         if not any(item["action"] == bulk_moves.UNDO for item in plan.items) and not plan.archive:
             return {"undone": 0, "skipped": len(plan.items), "archived": 0}
         self.automatic_backup("before-move-undo", control=control)
-        with control.held_write():
+        with control.held_write(), self._store.together():
             return bulk_moves.apply(self._store, control, plan)
 
     def bulk_revert_undo(self, control: ControlStore, batch_id: str):
@@ -502,25 +502,25 @@ class DesktopMemoryService:
         already in the target is not moved; a memory marked wrong is not moved), after an automatic backup. Unlike
         an AI tool, the person may move memories out of Personal; into Personal only while it is on (the caller's
         space list has it only then). No hourly limit: that brake is for AI tools."""
-        from bio_ce.flags import flagged_ids
         from bio_ce.space_moves import move_memories
 
         ids = sorted(set(memory_ids))
         if not ids or source.space_id == target.space_id:
             return {"status": "done", "moved": [], "already_in_target": [], "refused": [], "not_found": []}
         backup = self.automatic_backup("before-move", control=control)
-        with control.held_write():
+        with control.held_write(), self._store.together():
+            marked = {row["memory_id"] for row in control.open_flags()}
             result = move_memories(self._store, control, connection_id=None, source=source, target=target,
-                                   memory_ids=ids, marked=flagged_ids(control, self._store))
-        control.record(host="bio-ce-desktop", connection_id=None, action="space-move", outcome="moved",
-                       detail={"count": len(result["moved"]), "from": source.space_id, "to": target.space_id})
+                                   memory_ids=ids, marked=marked)
+            control.record(host="bio-ce-desktop", connection_id=None, action="space-move", outcome="moved",
+                           detail={"count": len(result["moved"]), "from": source.space_id, "to": target.space_id})
         return {**result, "backup": str(backup)}
 
     def undo_space_move(self, control: ControlStore, move_id: str) -> dict:
         """Undo one move (the person's or an AI tool's), as a new move row naming the one it undoes."""
         from bio_ce.space_moves import undo_move
 
-        with control.held_write():
+        with control.held_write(), self._store.together():
             return undo_move(self._store, control, move_id)
 
     def automatic_backup(self, reason: str, *, control: ControlStore | None = None,

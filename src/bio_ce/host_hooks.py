@@ -148,7 +148,7 @@ def note_hook_problem(database: Path | None, reason: str, **facts: Any) -> None:
 
 
 def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout, *,
-             handoff: ProjectHandoff | None = None) -> int:
+             handoff: ProjectHandoff | None = None, replacements: bool = False) -> int:
     """Entry point for ``BIO-CE-MCP.exe hook ...``. Always exits 0."""
     tool = foreign_tool(os.environ)
     if tool is not None:
@@ -180,7 +180,7 @@ def run_hook(request: HookRequest, stdin: TextIO = sys.stdin, stdout: TextIO = s
             note_hook_problem(request.database, "no-claude-marker", event=request.event,
                               fields=sorted(str(key) for key in payload)[:30])  # names only, never values
         # D-159: without the data the AI is told why and what to do; nothing is opened or written (exit 0 still).
-        context = (build_context(request, payload, handoff=handoff)
+        context = (build_context(request, payload, handoff=handoff, replacements=replacements)
                    if no_data.present(request.database) else no_data.HOOK_CONTEXT)
     except Exception as exc:  # never break the host session because of BIO CE
         # D-111: a recall given up on a lock (another program held a file) is counted for the connection card.
@@ -433,14 +433,24 @@ def _state_line(handoff: ProjectHandoff, connection_id: str, space_id: str) -> s
 
 
 def build_context(request: HookRequest, payload: Mapping[str, Any], *,
-                  handoff: ProjectHandoff | None = None) -> str:
+                  handoff: ProjectHandoff | None = None, replacements: bool = False) -> str:
+    if not replacements:
+        return _build_context(request, payload, handoff, False)
+    try:
+        return _build_context(request, payload, handoff, True)
+    except Exception:
+        # No partial disclosure and no fallback to legacy rows on a failed authority check.
+        return ""
+
+
+def _build_context(request, payload, handoff, replacements):
     control_path = control_database_for(request.database)
     if not control_path.is_file() or not request.database.is_file():
         return ""
     with ExitStack() as resources:
         control = ControlStore.for_reading(control_path)  # D-111: no write lock for a reader
         resources.callback(control.close)
-        watch = request.event == SESSION_START and handoff is not None
+        watch = replacements or (request.event == SESSION_START and handoff is not None)
         stamp = control.access_stamp() if watch else None
         try:
             grant = control.authenticate(request.connection_id, request.token)
@@ -498,7 +508,7 @@ def build_context(request: HookRequest, payload: Mapping[str, Any], *,
                 return False
 
         state_line = ""
-        if (watch and handoff is not None and isinstance(folder, Resolution)
+        if (request.event == SESSION_START and handoff is not None and isinstance(folder, Resolution)
                 and _project_scope(folder) is not None and not folder.space.is_personal):
             if not unchanged():
                 return ""
@@ -506,26 +516,47 @@ def build_context(request: HookRequest, payload: Mapping[str, Any], *,
             if not unchanged():
                 return ""
         flagged = in_force(None, store, open_flags) if open_flags else {}
+        reader = None
+        view = store
+        if replacements:
+            from bio_ce.storage.managed_recall import ManagedRecall, RecallView
+            from bio_ce.storage.project_schema import _installed
+
+            with store._read_transaction():
+                active = _installed(store._connection)
+            if active:
+                reader = ManagedRecall(store, control, grant.connection_id,
+                                       lambda: control.authenticate(request.connection_id, request.token))
+                view = RecallView(store, reader)
+                # The folder is already recalled first. Do not issue the same query twice.
+                always = [space for space in always if space.curated != _project_scope(folder)]
         if request.event == SESSION_START:
             listed = []
             if space_rows:
                 try:
                     folder_id = folder.space.space_id if folder else None
-                    listed = space_list.describe(space_list.entries(space_rows, aliases, store.count_current),
+                    listed = space_list.describe(space_list.entries(space_rows, aliases, view.count_current),
                                                  folder_space_id=folder_id)
-                except Exception:  # noqa: BLE001 - recall goes on without the list
+                except Exception:  # noqa: BLE001 - legacy recall goes on without the list
+                    if reader is not None:
+                        raise
                     listed = []
-            context = _session_context(store, scope, payload, auto, host=request.host, folder=folder,
+            context = _session_context(view, scope, payload, auto, host=request.host, folder=folder,
                                        skip=set(flagged), space_lines=listed, always=always, own=own,
                                        state_line=state_line)
         else:
-            context = _prompt_context(store, scope, payload, auto, folder=folder, skip=set(flagged), always=always,
+            context = _prompt_context(view, scope, payload, auto, folder=folder, skip=set(flagged), always=always,
                                       own=own)
         if not unchanged():
             return ""
         questions = {key: flag for key, flag in flagged.items() if key in askable_ids}
+        if reader is not None:
+            questions = reader.questions(questions)
+            reader.validate()
         result = _with_question(context, request, payload, questions,
                                 limit=SESSION_CONTEXT_LIMIT if state_line else None)
+        if reader is not None:
+            reader.validate()
         return result if unchanged() else ""
 
 

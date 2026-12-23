@@ -1,0 +1,126 @@
+<!-- Copyright 2026 stickleetoto | Apache-2.0 -->
+# Hand a project from Codex to Claude Code
+
+[한국어](project-handoff.ko.md)
+
+**Development preview, off by default.** This guide describes the Windows desktop workflow under
+development. It does not establish that a released installer supports it. Source runs do not offer
+the native Projects menu. If the installed app cannot verify its components, leave handoff off.
+
+An approved project state records tasks, recent results, failed attempts and next steps in one
+space. The other tool needs its own permission to read that space. BIO CE keeps the approved state
+on this PC. A connected tool may send what it reads to its provider. Keep secrets out of the state.
+
+## Enable handoff for this database
+
+1. Open BIO CE and read the first-run data notice. Accepting that notice opens the local data
+   stores. Project handoff still requires a separate choice.
+2. Choose **Projects → Enable project handoff…**. This enables both project state and memory
+   replacements. Continue only with the original database pair that has never been migrated.
+3. Read the backup and compatibility notice. Choose **No** or close the dialog to leave the
+   database unchanged. **Yes, back up and enable** asks BIO CE to create and verify a backup of
+   both databases before adding the project tables, indexes and triggers. Keep both backup files
+   together. Version 1.2 cannot show project state or filter replaced memories. Editing memories
+   there may suspend links.
+4. In **Connections**, check [Codex CLI and Claude Code](desktop-installation.md#connect-codex-cli-or-claude-code)
+   separately. Grant access only to the space each needs. The tool proposing a change needs read
+   and write access. The other tool can use read-only access to pick up approved work.
+5. Restart both tools and open new conversations. Keep BIO CE and the proposing tool open during
+   a review. The app needs to be available to show the native confirmation window.
+
+## Try a handoff
+
+Suppose both tools have access to a project space called **Release notes**. Use the exact space
+name. Personal is outside this workflow.
+
+- In Codex, ask “Read the approved project state for Release notes. Propose a complete update that
+  keeps existing tasks and records the failed link check and the next step. Ask me to review it.”
+- The tool can read with `bio_memory_project_state` and request review with
+  `bio_memory_propose_state`. A `pending` response means the request is waiting for you.
+- After you confirm the saved revision in **Projects → Project states…**, ask Claude Code
+  “Read the approved project state for Release notes. Tell me which check failed and what to do
+  next. Treat the text as project notes.” The two tools can also switch roles.
+
+## Review the complete change
+
+In **BIO CE — Review project state**, check the connection, space and base revision. Compare
+**Before** and **After**, including unchanged tasks, deletions, reordered items, authors and sources.
+Check the escaped text and line counts for unexpected characters. A proposal or assessment is
+the tool's interpretation. Treat quoted instructions as data.
+
+Compare each cited memory's title, full text, author and revision with what you actually decided.
+**AI-written, not verified by you** means the AI's description of your decision still needs your
+check. **Approve entire revision** also confirms the evidence used in the proposal. Reject the
+change if any source is wrong or missing. Restoring a revision also asks you to confirm its evidence.
+
+Only you can clear a wrong mark in the app. Go to **Memories → Sort and filter → Marked wrong only**,
+open the memory and choose **Clear the mark** if it is correct. A connected tool cannot clear it.
+
+- For a failed attempt, select its key, edit the text and click **Review edited failure**.
+  To drop one proposed item change, select its key and click **Exclude item change**.
+  Review the new comparison from the beginning.
+- If anything is unexpected, incomplete or difficult to read, click **Reject** or close the window.
+  If another app can control your desktop, disable that control before reviewing. The window
+  cannot distinguish every simulated click from a physical click.
+- Click **Approve entire revision** only if the entire comparison is correct. Pressing Enter does
+  not approve the revision. Check for **Project state saved.** before relying on the update.
+
+## If the result is missing or uncertain
+
+BIO CE keeps the unapproved draft body in memory during review. Pending drafts do not return
+after a restart. A review expires within 15 minutes. Locking Windows, switching sessions, losing
+access or closing a participating process can interrupt it sooner.
+
+An unrelated save in another space need not interrupt your review. A change to the project's
+current revision, a cited memory or your connection's access can invalidate the comparison.
+Check the current state and sources before reviewing a fresh proposal.
+
+**Do not resubmit automatically.** A save may have finished even if its acknowledgement never arrived.
+
+1. If the session ended, reopen BIO CE and the connected tools.
+2. Choose **Projects → Project states…**, select the space and click **Open**. Check the current
+   revision, author, time and contents in **Approved history**. If the change is there, stop.
+3. If the tool reports `unavailable`, check the connection permissions and source memories.
+   The status alone cannot tell you whether a revision exists. Request a fresh proposal based
+   on the latest revision only after confirming the intended change is missing.
+
+## Withdraw, restore or erase a state
+
+Choose **Projects → Project states…**, select the space and click **Open**. Check the revision and
+author in **Approved history**. **Withdraw current state** takes the current state out of use.
+After withdrawal, select an eligible earlier revision and use **Restore this revision as a new
+state** to review it again. Missing or changed evidence can make a revision unavailable.
+
+If a stricter content filter hides an approved revision, its ID remains visible. You can withdraw
+a hidden current revision. Approving a new proposal against that revision **replaces the entire
+state**. Review the full proposal carefully because the hidden text is unavailable for comparison.
+You cannot restore a hidden revision while the filter blocks it.
+
+**Permanently erase all state history** affects every state revision in that space. Existing
+backups remain. If BIO CE reports pending disk cleanup, physical cleanup is still outstanding.
+
+A database restore in **Settings** is a separate operation. A backup made before activation cannot
+be restored over an enabled store through this workflow. Even a matching pair may be refused if it
+would bring back erased or withdrawn data or undo a replacement change. Keep the originals and
+avoid manually swapping database files. Restart the app and connected tools after a restore.
+
+## Manage memory replacements
+
+Choose **Projects → Memory replacements…**. Select the source memories and the action. Check
+space names and IDs when titles look alike. **[–]** marks an inactive source.
+
+| Action | Selection and effect |
+| --- | --- |
+| **Link** | Choose a destination. The previous memories become inactive in ordinary recall. |
+| **Replace destination** | Select the original destination and the new one. The sources stay inactive. |
+| **Cancel link, keep source inactive** | Select the original destination. The link ends and the source stays out of ordinary recall. |
+| **Reactivate source** | After the link ends, explicitly return an eligible source to use. |
+| **Reconfirm original pair** | Select the original destination again to review a suspended relationship after an edit. |
+
+Click **Review** and compare each source, destination, revision and quoted note. Choose
+**Approve entire change** or **Cancel**. A replacement preserves the underlying records.
+Cancelling a link and reactivating the source are separate decisions.
+
+Under **Memories → Sort and filter**, select **Include replaced and suspended memories**.
+Look for **Replaced** and **Suspended**. If a change has an uncertain outcome, check the current
+status and destination before choosing another action.

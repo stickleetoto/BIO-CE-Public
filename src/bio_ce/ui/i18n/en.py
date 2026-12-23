@@ -1866,6 +1866,7 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.revoked": "Access for this connection was revoked in BIO CE.",
     "svc.memory.unknown_route": "unknown candidate route",
     "svc.memory.access_changed": "Access changed during this request.",
+    "svc.memory.reconnect_layout": "Project settings changed. Reconnect this host before writing.",
     "svc.ctrl.connection_gone": "That connection no longer exists or was revoked.",
     "svc.other.name": "Give the connection a name.",
     "svc.other.name_long": "Connection names can be at most 60 characters.",

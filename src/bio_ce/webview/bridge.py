@@ -108,7 +108,8 @@ def _now() -> datetime:
 
 
 class Bridge:
-    def __init__(self, context: Context) -> None:
+    def __init__(self, context: Context, *, current_only=False) -> None:
+        self._current_only = current_only
         self._ctx = context
         self._lock = threading.RLock()
         self._plans: dict[str, Any] = {}
@@ -236,6 +237,12 @@ class Bridge:
             return self._other_name(connection_id) or self._t("author.other")
         return self._host_name(host)
 
+    def _desktop_view(self):
+        enabled = self._current_only() if callable(self._current_only) else self._current_only
+        if not enabled:
+            return None
+        return self._service.project_view(self._control, self._spaces)
+
     def _flagged(self) -> set[str]:
         try:
             return {flag["memory_id"] for flag in self._control.open_flags()}
@@ -294,13 +301,14 @@ class Bridge:
 
     @_call
     def spaces(self) -> dict:
+        view = self._desktop_view()
         service = self._service
         before = service.scope
         rows, total, deleted = [], 0, 0
         try:
             for space in self._spaces():
                 self._use(space)
-                count = service.count()
+                count = service.count() if view is None else len(view.current(space.curated))
                 total += count
                 deleted += service.retracted_count()
                 rows.append({"id": space.space_id, "name": self._space_name(space), "kind": space.recall_kind,
@@ -308,20 +316,31 @@ class Bridge:
                              "personal": space.is_personal})
         finally:
             service.use_space(before)
+        if view is not None:
+            view.validate()
+            return {"spaces": rows, "total": total, "deleted": deleted, "current_only": True}
         return {"spaces": rows, "total": total, "deleted": deleted}
 
     @_call
-    def memories(self, space_id: str, query: str = "", sort: str = "changed", flagged_only: bool = False) -> dict:
+    def memories(self, space_id: str, query: str = "", sort: str = "changed", flagged_only: bool = False,
+                 include_history: bool = False) -> dict:
+        view = self._desktop_view()
         service = self._service
         before = service.scope
         words = [word for word in str(query or "").casefold().split() if word]
-        flagged = self._flagged()
+        flagged = self._flagged() if view is None else view.flagged
         chosen = self._spaces() if space_id == ALL_SPACES else [self._space(space_id)]
         rows: list[dict] = []
         try:
             for space in chosen:
                 self._use(space)
                 facts = service.memory_facts()
+                if view is not None:
+                    for revision, status in view.matching(space.curated, words, management=include_history is True,
+                                                          flagged_only=flagged_only is True):
+                        created = facts.get(revision.memory_id, {}).get("created_at")
+                        rows.append({**self._row(space, revision, created, flagged), "status": status})
+                    continue
                 offset = 0
                 while True:
                     page = service.list(limit=500, offset=offset)
@@ -338,6 +357,8 @@ class Bridge:
                     offset += 500
         finally:
             service.use_space(before)
+        if view is not None:
+            view.validate()
         key = "created_at" if sort == "created" else "changed_at"
         rows.sort(key=lambda row: row[key] or "", reverse=True)
         return {"rows": rows[:LIST_LIMIT], "total": len(rows)}
@@ -364,6 +385,7 @@ class Bridge:
 
     @_call
     def memory(self, space_id: str, memory_id: str) -> dict:
+        view = self._desktop_view()
         service, control = self._service, self._control
         space = self._space(space_id)
         before = service.scope
@@ -393,7 +415,16 @@ class Bridge:
                           "undone": bool(row.get("undone_by")), "undoes": row.get("undoes")})
         targets = [{"id": s.space_id, "name": self._space_name(s)} for s in self._spaces()
                    if s.space_id != space.space_id]
-        return {"memory": {"id": current.memory_id, "revision_id": current.revision_id, "title": current.title,
+        extra = {}
+        if view is not None:
+            status = view.status(space.curated, memory_id)
+            extra["status"] = status
+            for version in versions:
+                latest = version["current"]
+                version.update(latest=latest, current=latest and status == "current",
+                               status=status if latest else "historical")
+            view.validate()
+        return {"memory": {**extra, "id": current.memory_id, "revision_id": current.revision_id, "title": current.title,
                            "content": current.content or "", "space_id": space.space_id,
                            "space": self._space_name(space), "number": current.revision_number,
                            "changed_at": current.recorded_at, "created_at": history[0].recorded_at if history
@@ -955,23 +986,40 @@ class Bridge:
 
     @_call
     def export_memories(self, space_ids: list) -> dict:
-        from bio_ce.exporter import ExportOptions, write_export
+        from bio_ce.exporter import ExportOptions, build_export, write_export
+        view = self._desktop_view()
         spaces = self._spaces()
         stamp = _now().astimezone().strftime("%Y%m%d")
         path = self._ctx.dialogs.ask_save_file(f"BIO-CE-memories-{stamp}.md")
         if not path:
             return {"cancelled": True}
         chosen = tuple(space_ids or [s.space_id for s in spaces if not s.is_personal])
-        result = self._service.export_text(spaces, ExportOptions(chosen), personal_allowed=True,
-                                           aliases=self._control.space_aliases())
+        if view is None:
+            result = self._service.export_text(spaces, ExportOptions(chosen), personal_allowed=True,
+                                               aliases=self._control.space_aliases())
+        else:
+            view.validate()
+            if set(chosen) - {s.space_id for s in spaces}:
+                raise ValueError("That space no longer exists.")
+            result = build_export(view, spaces, ExportOptions(chosen), personal_allowed=True,
+                                  aliases=self._control.space_aliases())
+            view.validate()
         written = write_export(path, result.text)
         return {"path": str(written), "count": result.count}
 
     @_call
     def copy_context(self, space_ids: list, short: bool = False) -> dict:
-        from bio_ce.context_copy import NORMAL, SHORT
-        spaces = [s for s in self._spaces() if s.space_id in set(space_ids or ["general"])]
-        copied = self._service.copy_text(spaces, budget=SHORT if short else NORMAL, language=self._language())
+        from bio_ce.context_copy import NORMAL, SHORT, build_copy_text
+        view = self._desktop_view()
+        requested = set(space_ids or ["general"])
+        spaces = [s for s in self._spaces() if s.space_id in requested]
+        if view is None:
+            copied = self._service.copy_text(spaces, budget=SHORT if short else NORMAL, language=self._language())
+        else:
+            if requested != {s.space_id for s in spaces}:
+                raise ValueError("That space no longer exists.")
+            copied = build_copy_text(view, spaces, budget=SHORT if short else NORMAL, language=self._language())
+            view.validate()
         text = getattr(copied, "text", copied)
         if self._ctx.clipboard is None:
             raise RuntimeError("The clipboard is not available")
