@@ -1908,6 +1908,7 @@ STRINGS: dict[str, object] = {
     "svc.secret_refused": "This text contains a password, token, or key, so BIO CE won't store it.",
     "svc.auto.review_handled": "That review item was already handled. Nothing was changed.",
     "svc.auto.memory_changed": "The memory changed after this request was made. Nothing was changed.",
+    "svc.auto.marked_legacy": "This memory is marked wrong. The older request was not applied.",
     "svc.auto.retract_needs_approval": "retraction always needs the user's approval",
     "svc.desktop.settings_format": "BIO CE settings have an unsupported format",
     "svc.desktop.no_localappdata": "Windows LOCALAPPDATA is not available",

@@ -143,6 +143,10 @@ or retraction. The app records who cleared the mark.
 While the mark is open, an AI may suggest a correction, a retraction or clearing the mark in chat.
 The original author makes no difference. BIO CE does not queue a change for later execution. Your AI
 host may keep its own chat history. A user edit does not clear the mark.
+
+If you import pending work from an older version, a queued change to a memory marked wrong
+is skipped. The migration keeps the original request in its local export and reports the skipped
+item. Check the memory in the app before deciding whether to edit it or clear the mark.
 A proposal for an unreadable memory gets the same `no_flag` response as an unmarked memory. Backups include
 marks in the control database. Restoring a backup preserves a newer decision to clear a mark.
 

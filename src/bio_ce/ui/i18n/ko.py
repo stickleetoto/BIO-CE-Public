@@ -1805,6 +1805,7 @@ STRINGS: dict[str, object] = {
     "svc.secret_refused": "이 글에는 비밀번호, 토큰 또는 키가 있어 BIO CE가 저장하지 않습니다.",
     "svc.auto.review_handled": "그 검토 항목은 이미 처리되었습니다. 바뀐 것은 없습니다.",
     "svc.auto.memory_changed": "이 요청 뒤에 기억이 바뀌었습니다. 바뀐 것은 없습니다.",
+    "svc.auto.marked_legacy": "이 기억에는 틀림 표시가 있어 이전 요청을 적용하지 않았습니다.",
     "svc.auto.retract_needs_approval": "철회는 언제나 사용자의 승인이 필요합니다",
     "svc.desktop.settings_format": "BIO CE 설정의 형식을 지원하지 않습니다",
     "svc.desktop.no_localappdata": "Windows LOCALAPPDATA를 쓸 수 없습니다",

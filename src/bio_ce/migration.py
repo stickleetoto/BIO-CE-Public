@@ -8,7 +8,8 @@ discard proposals, conversation-capture candidates — is never dropped silently
 
 - ``to_memories``: inbox items become memories in the same space (same id, same revisions and authors); a waiting
   create becomes a memory, a waiting update is applied only when the memory is still at the revision it was made
-  for. Retraction requests, discard proposals and merge/update proposals are NOT carried out. Capture candidates
+  for and the person has not marked it wrong. Retraction requests, discard proposals and merge/update proposals
+  are NOT carried out. Capture candidates
   never become memories (owner, M7): they go to the file only.
 - ``clear_all``: inbox items become memories in the same space, retracted at once, so the usual "bring back" works
   (M7b); everything else is closed.
@@ -293,9 +294,13 @@ def review_scope(item, default: MemoryScope) -> MemoryScope:
     return default
 
 
+class _MarkedReview(RevisionConflictError):
+    """A bulk migration never clears a wrong mark or edits around it."""
+
+
 class ReviewService:
     """The migration's "To memories" for a waiting review item (v0.5 V5: the review queue's screens are gone; only
-    the migration approves what an earlier version queued). The approval itself is unchanged from v0.4."""
+    the migration approves what an earlier version queued). A wrong mark blocks legacy requests too."""
 
     def __init__(self, store, control, scope: MemoryScope) -> None:
         self.store = store
@@ -353,6 +358,8 @@ class ReviewService:
             revision = self._applied(item, scope, source.source_ref, as_new)
             if revision is None:
                 try:
+                    if item.kind == "update":
+                        self._check_target(item)
                     if item.kind == "create" or as_new:
                         revision = self.store.add(scope, title=final_title, content=final_content, source=source)
                     elif item.kind == "update":
@@ -361,29 +368,45 @@ class ReviewService:
                                                      title=final_title, content=final_content, source=source)
                     else:
                         kept = kept_originals(self.store, scope, [item.memory_id])  # before: a retracted one can't
-                        revision = self.store.retract(scope, item.memory_id,
-                                                      expected_revision_id=item.expected_revision_id, source=source)
+                        with self.control.held_write():
+                            self._check_target(item)
+                            revision = self.store.retract(scope, item.memory_id,
+                                                          expected_revision_id=item.expected_revision_id, source=source)
                         erase_kept_for(self.store, self.control, scope, kept,  # the items kept for it go with it
                                        leaving=[item.memory_id])
                 except (RevisionConflictError, MemoryNotFoundError) as exc:
                     failed = exc
             if failed is not None:
-                self.control.resolve_review(review_id, REVIEW_FAILED, "the memory changed after the request")
+                reason = "marked wrong" if isinstance(failed, _MarkedReview) else "the memory changed after the request"
+                self.control.resolve_review(review_id, REVIEW_FAILED, reason)
                 self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
                                     outcome="failed", memory_id=item.memory_id, title=item.title)
             else:
-                if item.kind == "retract" and not as_new:  # a marked memory retracted with the user's approval
-                    self.control.close_flag(item.memory_id, "retracted", closed_by="user_app")
                 self.control.resolve_review(review_id, REVIEW_APPROVED, "approved by the user as a new memory"
                                             if as_new else "approved by the user")
                 self.control.record(host=item.host, connection_id=item.connection_id, action=f"review-{item.kind}",
                                     outcome="approved-as-new" if as_new else "approved",
                                     memory_id=revision.memory_id, revision_id=revision.revision_id,
                                     title=final_title)
+        if isinstance(failed, _MarkedReview):
+            raise failed
         if failed is not None:
             raise RevisionConflictError("The memory changed after this request was made. Nothing was changed.") \
                 from failed
         return revision
+
+    def _check_target(self, item):
+        """Under the control writer lock, before a new mutation, never during crash reconciliation."""
+        from bio_ce.control_store import ControlStoreError
+        from bio_ce.storage.project_schema import _installed
+
+        if self._pending(item.review_id) != item:
+            raise ControlStoreError("That review item was already handled. Nothing was changed.")
+        with self.store._read_transaction():
+            if _installed(self.store._connection):
+                self.control.require_flag_cutover()
+        if any(row["memory_id"] == item.memory_id for row in self.control.open_flags()):
+            raise _MarkedReview("This memory is marked wrong. The older request was not applied.")
 
     def _applied(self, item, scope: MemoryScope, source_ref: str, as_new: bool):
         """The revision this item's approval already wrote (a crash before the item was marked), or None."""

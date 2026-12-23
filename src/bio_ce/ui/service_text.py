@@ -203,6 +203,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("This text contains a password, token, or key, so BIO CE won't store it.", "svc.secret_refused"),
     ("That review item was already handled. Nothing was changed.", "svc.auto.review_handled"),
     ("The memory changed after this request was made. Nothing was changed.", "svc.auto.memory_changed"),
+    ("This memory is marked wrong. The older request was not applied.", "svc.auto.marked_legacy"),
     ("retraction always needs the user's approval", "svc.auto.retract_needs_approval"),
     ("BIO CE settings have an unsupported format", "svc.desktop.settings_format"),
     ("Windows LOCALAPPDATA is not available", "svc.desktop.no_localappdata"),
