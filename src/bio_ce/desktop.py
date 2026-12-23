@@ -288,7 +288,40 @@ class DesktopMemoryService:
                     control.close()
         return revision
 
-    def forget(self, current: MemoryRevision, *, control: ControlStore | None = None) -> ForgetResult:
+    def forget_impact(self, control: ControlStore, current: MemoryRevision, *, active: bool):
+        """Compare exactly the references affected by state_erased, without reading any state text."""
+        from bio_ce.storage.project_schema import _installed
+
+        if type(active) is not bool:
+            raise SnapshotChangedError()
+        with self._store._read_transaction():
+            db = self._store._connection
+            memory_id = current.memory_id
+            head = db.execute(
+                """SELECT m.current_revision_id, r.kind, r.previous_revision_id
+                   FROM memories m JOIN revisions r
+                   ON r.memory_id=m.memory_id AND r.revision_id=m.current_revision_id
+                   WHERE m.memory_id=? AND m.project=? AND m.namespace=?""",
+                (memory_id, self.scope.project, self.scope.namespace),
+            ).fetchone()
+            if head is None or current.revision_id != (head[2] if head[1] == "retraction" else head[0]):
+                raise SnapshotChangedError()
+            installed = _installed(db)
+            if not installed:
+                if active:
+                    raise SnapshotChangedError()
+                return False, (), head[0]
+            affected = tuple(tuple(row) for row in db.execute(
+                """SELECT DISTINCT p.rev, r.space, h.rev FROM state_part p
+                   LEFT JOIN state_revision r ON r.rev=p.rev
+                   LEFT JOIN state_head h ON h.space=r.space
+                   WHERE p.memory=? ORDER BY p.rev""", (memory_id,)))
+            if any(space is None or head is None for _, space, head in affected):
+                raise SnapshotChangedError()
+        control.require_flag_cutover()
+        return True, affected, head[0]
+
+    def forget(self, current: MemoryRevision, *, control: ControlStore | None = None, impact=None) -> ForgetResult:
         """Forget completely (v0.4.4): erase this memory, all its revisions, the inbox items kept for it, and the
         review items about it from BIO CE's files. No undo. Backups and exports made earlier still contain it.
 
@@ -297,8 +330,14 @@ class DesktopMemoryService:
         (from :meth:`retracted`): its earlier revisions are erased the same way."""
         owned = control is None
         control = control or ControlStore(control_database_for(self.database))
+
+        def confirm_impact():
+            if self.forget_impact(control, current, active=impact[0]) != impact:
+                raise SnapshotChangedError()
+
         try:
-            return forget_memory(self._store, control, self.scope, current.memory_id)
+            return forget_memory(self._store, control, self.scope, current.memory_id,
+                                 recheck=confirm_impact if impact is not None else None)
         finally:
             if owned:
                 control.close()

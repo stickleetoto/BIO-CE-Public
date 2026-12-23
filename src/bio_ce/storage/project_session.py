@@ -19,7 +19,7 @@ import time
 from bio_ce.authorship import AI, USER_APP, author_of
 from bio_ce.auto_memory import MAX_WRITES_PER_HOUR
 from bio_ce.control_store import (
-    BRAKE_EDIT, BRAKE_LIMITS, BRAKE_WINDOW_MINUTES, ControlStore, control_database_for,
+    BRAKE_EDIT, BRAKE_LIMITS, BRAKE_WINDOW_MINUTES, CURATION_CLEANUP_PENDING, ControlStore, control_database_for,
 )
 from bio_ce.handoff_payload import decode_state
 from bio_ce.project_state import Evidence, ProjectState
@@ -90,8 +90,11 @@ def require_evidence(store: SQLiteMemoryStore, control: ControlStore, space: Spa
         _require(result.status is RankStatus.COMPLETE and result.rows == refs)
         # Do not use the best-effort flag helper. An error here must refuse the whole revision.
         flags = {row["memory_id"] for row in control.open_flags()}
+        # Do not attach new evidence between a confirmed erase intent and its cleanup.
+        pending = {key for item in control.curation_items(statuses=(CURATION_CLEANUP_PENDING,))
+                   for key in item["memory_ids"]}
         for ref in refs:
-            _require(ref.space == space.space_id and ref.memory_id not in flags)
+            _require(ref.space == space.space_id and ref.memory_id not in flags and ref.memory_id not in pending)
             revision = store.read(space.curated, ref.memory_id)
             _require(revision.revision_id == ref.revision_id)
             source = revision.source

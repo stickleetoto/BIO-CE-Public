@@ -127,6 +127,7 @@ KO: dict[str, str] = {
     # Native forget confirmation (rule 4: shown by Windows, outside the page)
     "forget.native.title": "BIO CE — 완전히 잊기",
     "forget.native.kept": "이 기억을 위해 이전 버전이 보관한 수집함 항목 {count}개도 지워집니다.",
+    "forget.native.evidence": "이 기억은 승인된 프로젝트 상태의 근거입니다. 삭제하면 이 기억을 참조한 현재 상태나 과거 이력을 더 이상 열거나 복구할 수 없습니다.",
     "forget.native.message": "“{title}”을(를) 완전히 잊을까요?\n\n이 기억과 모든 이전 버전이 BIO CE 파일에서 지워집니다. 되돌릴 수 없습니다.\n이미 만든 백업과 내보낸 파일, AI 대화에 이미 들어간 내용에는 남습니다.",
     # Bulk revert
     "bulk.title": "{who}이(가) 쓴 것 되돌리기",
@@ -562,6 +563,7 @@ EN: dict[str, str] = {
     "drawer.similar": "The same space may hold a similar memory.",
     "forget.native.title": "BIO CE — Forget completely",
     "forget.native.kept": "The {count} inbox items an earlier version kept for it are erased too.",
+    "forget.native.evidence": "This memory supports an approved project state. If you delete it, you can no longer open or restore any current state or history entry that cites it.",
     "forget.native.message": "Forget “{title}” completely?\n\nThis memory and all its earlier versions are erased from BIO CE's files. This can't be undone.\nBackups and exports made earlier, and what AI conversations already contain, keep it.",
     "bulk.title": "Undo what {who} wrote",
     "bulk.intro": "Puts each memory {who} changed in the period back to the version before its first change there, and moves what it moved back to where it was. The memory changes are recorded as one batch you can undo.",

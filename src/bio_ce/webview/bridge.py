@@ -740,10 +740,23 @@ class Bridge:
             kept = service.kept_count(memory_id)  # what an older version kept for it goes too (V5, also when deleted)
             if kept:
                 message += "\n" + self._t("forget.native.kept", count=kept)
+
+            def impact():
+                try:
+                    active = self._current_only() if callable(self._current_only) else self._current_only
+                    return service.forget_impact(control, current, active=active)
+                except Exception:
+                    raise SnapshotChangedError() from None
+
+            before_delete = impact()
+            if before_delete[1]:
+                message += "\n\n" + self._t("forget.native.evidence")
             confirmed = self._ctx.dialogs.confirm_native(self._t("forget.native.title"), message)
             if not confirmed:
                 return {"ok": False, "refused": True, "error": self._t("drawer.forget.refused")}
-            result = service.forget(current, control=control)
+            if impact() != before_delete:
+                raise SnapshotChangedError()
+            result = service.forget(current, control=control, impact=before_delete)
         finally:
             service.use_space(before)
         return {"completed": bool(getattr(result, "completed", True)), "title": title}

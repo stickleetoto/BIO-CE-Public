@@ -272,7 +272,7 @@ def _remove_pending(store: SQLiteMemoryStore, control: ControlStore, ids: list[s
 
 
 def forget_memory(store: SQLiteMemoryStore, control: ControlStore, scope: MemoryScope, memory_id: str, *,
-                  host: str = DESKTOP_HOST) -> ForgetResult:
+                  host: str = DESKTOP_HOST, recheck=None) -> ForgetResult:
     """Validate the person's selection before recording a resumable, ID-based erase."""
     if is_inbox_namespace(scope.namespace):
         raise PermissionError("inbox items are discarded, not forgotten")
@@ -280,7 +280,14 @@ def forget_memory(store: SQLiteMemoryStore, control: ControlStore, scope: Memory
         store.history(scope, memory_id)
     except MemoryNotFoundError:
         store.retracted_history(scope, memory_id)
-    item_id = control.open_discard([memory_id], status=CURATION_CLEANUP_PENDING)
+    # No lock spans the dialog. Validate the exact revision and affected
+    # history under both writer locks. Publish the intent before erasure.
+    with ExitStack() as locks:
+        if recheck is not None:
+            locks.enter_context(control.held_write())
+            locks.enter_context(store.together())
+            recheck()
+        item_id = control.open_discard([memory_id], status=CURATION_CLEANUP_PENDING)
     try:
         deleted, kept, reviews = _remove_pending(store, control, [memory_id], curated=True)
     except _StillPresent:

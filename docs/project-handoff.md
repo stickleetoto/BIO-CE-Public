@@ -13,6 +13,15 @@ on this PC. A connected tool may send what it reads to its provider. Keep secret
 
 ## Enable handoff for this database
 
+**Before enabling, close older BIO CE apps and servers and quit connected AI tools.**
+Check that each tool's MCP and hook commands point to the current installation, including
+commands saved for individual projects. If you cannot verify a path, leave handoff off.
+
+A running 1.2 server can keep writing after activation. Version 1.2 cannot show approved
+project state and may pass replaced memories or memories with suspended links to an AI.
+Editing, moving, retracting or permanently deleting supporting memories can make approved
+state unavailable and break replacement links. Restart only the current tools after activation.
+
 1. Open BIO CE and read the first-run data notice. Accepting that notice opens the local data
    stores. Project handoff still requires a separate choice.
 2. Choose **Projects → Enable project handoff…**. This enables both project state and memory
@@ -20,13 +29,18 @@ on this PC. A connected tool may send what it reads to its provider. Keep secret
 3. Read the backup and compatibility notice. Choose **No** or close the dialog to leave the
    database unchanged. **Yes, back up and enable** asks BIO CE to create and verify a backup of
    both databases before adding the project tables, indexes and triggers. Keep both backup files
-   together. Version 1.2 cannot show project state or filter replaced memories. Editing memories
-   there may suspend links.
+   together.
 4. In **Connections**, check [Codex CLI and Claude Code](desktop-installation.md#connect-codex-cli-or-claude-code)
    separately. Grant access only to the space each needs. The tool proposing a change needs read
    and write access. The other tool can use read-only access to pick up approved work.
 5. Restart both tools and open new conversations. Keep BIO CE and the proposing tool open during
    a review. The app needs to be available to show the native confirmation window.
+
+**The automatic backup is a copy of the original pair.** Keep both files together. The app
+cannot undo activation or restore any pre-activation backup over an enabled store, including
+the backup it creates when you enable handoff. Do not use 1.2 to restore it, as that bypasses
+the newer checks. An enabled backup cannot restore projects into an empty store. A permitted
+restore keeps current connection permissions and does not reinstate revoked access.
 
 ## Try a handoff
 
@@ -91,6 +105,11 @@ Check the current state and sources before reviewing a fresh proposal.
    on the latest revision only after confirming the intended change is missing.
 
 ## Withdraw, restore or erase a state
+
+Permanently deleting a source memory prevents you from opening or restoring any current or past
+revision that cites it. Withdraw or erase states before archiving a space. Archived spaces disappear
+from state management. There is no separate unarchive button. Restoring a deleted memory to its
+space makes that space active again.
 
 Choose **Projects → Project states…**, select the space and click **Open**. Check the revision and
 author in **Approved history**. **Withdraw current state** takes the current state out of use.

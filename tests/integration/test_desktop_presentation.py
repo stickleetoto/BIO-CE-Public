@@ -173,6 +173,8 @@ def test_deleted_destination_can_be_restored_but_neither_end_is_auto_approved(ac
 
 def test_forget_uses_native_confirmation_and_the_original_id(active):
     d = active
+    with d.control.held_write():
+        d.control.install_flag_cutover()
     assert d.bridge.forget("general", d.a.memory_id)["refused"]
     assert d.a.title in d.context.dialogs.confirm_native.call_args.args[1]
     assert d.app.history(d.a.memory_id)[0].content == d.old.content
