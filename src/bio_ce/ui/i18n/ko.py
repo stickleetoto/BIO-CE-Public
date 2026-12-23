@@ -1782,6 +1782,7 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.personal_off": "먼저 설정 → 공간에서 개인을 켜세요.",
     "svc.ctrl.setting_range": "{setting}은(는) {low}에서 {high} 사이여야 합니다",
     "svc.ctrl.cleanup_handled": "그 정리 항목은 이미 처리되었습니다.",
+    "svc.move.history_changed": "이동 기록이 바뀌었습니다.",
     "svc.cleanup.pending": "요청한 정리가 아직 끝나지 않았습니다.",
     "svc.cleanup.original": "원본을 삭제하지 못했습니다.",
     "svc.cleanup.stage": "정리하는 동안 기억의 저장 단계가 바뀌었습니다.",

@@ -34,6 +34,7 @@ from bio_ce.core.models import (
     MemoryRevision,
     MemoryScope,
     SearchHit,
+    SnapshotChangedError,
     SourceProvenance,
 )
 from bio_ce.storage.backup import (
@@ -57,6 +58,7 @@ from bio_ce.inbox import (
 )
 from bio_ce.spaces import Space
 from bio_ce.storage.sidecars import DiskSpaceError, LeftoverSidecarsError
+from bio_ce.storage.move_commit import move_write
 from bio_ce.storage.sqlite_store import RetractedMemory, SQLiteMemoryStore
 
 
@@ -363,7 +365,7 @@ class DesktopMemoryService:
         if not any(item["action"] == bulk_moves.UNDO for item in plan.items) and not plan.archive:
             return {"undone": 0, "skipped": len(plan.items), "archived": 0}
         self.automatic_backup("before-move-undo", control=control)
-        with control.held_write(), self._store.together():
+        with move_write(control, self._store):
             return bulk_moves.apply(self._store, control, plan)
 
     def bulk_revert_undo(self, control: ControlStore, batch_id: str):
@@ -502,16 +504,22 @@ class DesktopMemoryService:
         already in the target is not moved; a memory marked wrong is not moved), after an automatic backup. Unlike
         an AI tool, the person may move memories out of Personal; into Personal only while it is on (the caller's
         space list has it only then). No hourly limit: that brake is for AI tools."""
-        from bio_ce.space_moves import move_memories
+        from bio_ce.space_moves import move_memories, prepare_move
 
         ids = sorted(set(memory_ids))
         if not ids or source.space_id == target.space_id:
             return {"status": "done", "moved": [], "already_in_target": [], "refused": [], "not_found": []}
         backup = self.automatic_backup("before-move", control=control)
-        with control.held_write(), self._store.together():
+        lookup = prepare_move(self._store, source, target, ids)
+        with move_write(control, self._store):
+            # Backup and candidate search can outlive the user's selected spaces.
+            for selected in (source, target):
+                live = control.personal_space() if selected.is_personal else control.space(selected.space_id)
+                if live != selected or live.archived_at is not None:
+                    raise SnapshotChangedError()
             marked = {row["memory_id"] for row in control.open_flags()}
             result = move_memories(self._store, control, connection_id=None, source=source, target=target,
-                                   memory_ids=ids, marked=marked)
+                                   memory_ids=ids, marked=marked, lookup=lookup)
             control.record(host="bio-ce-desktop", connection_id=None, action="space-move", outcome="moved",
                            detail={"count": len(result["moved"]), "from": source.space_id, "to": target.space_id})
         return {**result, "backup": str(backup)}
@@ -520,7 +528,7 @@ class DesktopMemoryService:
         """Undo one move (the person's or an AI tool's), as a new move row naming the one it undoes."""
         from bio_ce.space_moves import undo_move
 
-        with control.held_write(), self._store.together():
+        with move_write(control, self._store):
             return undo_move(self._store, control, move_id)
 
     def automatic_backup(self, reason: str, *, control: ControlStore | None = None,

@@ -1494,8 +1494,13 @@ def create_mcp_server(
             if source.space_id == target.space_id:
                 return {"status": "done", "moved": [], "already_in_target": [], "refused": [],
                         "not_found": [], "note": "The memories are already in that space."}
+            from bio_ce.space_moves import prepare_move
+            from bio_ce.storage.move_commit import move_write
+
             with SQLiteMemoryStore(database_path) as moving:
-                with control_store.held_write(), moving.together():
+                writer.check_layout(moving)
+                lookup = prepare_move(moving, source, target, memory_ids)
+                with move_write(control_store, moving):
                     writer.check_layout(moving)
                     writer._candidate_spaces()  # live credential, mode and source permission
                     for expected in (source, target):
@@ -1508,7 +1513,8 @@ def create_mcp_server(
                                 and (not replacements or current_for_move(moving, item, row)))
 
                     result = move_memories(moving, control_store, connection_id=connection_id, source=source,
-                                           target=target, memory_ids=memory_ids, marked=marked, visible=visible)
+                                           target=target, memory_ids=memory_ids, marked=marked, visible=visible,
+                                           lookup=lookup)
                     control_store.record(host=host, connection_id=connection_id, action="space-move", outcome="moved",
                                          detail={"count": len(result["moved"]), "from": source.space_id,
                                                  "to": target.space_id})

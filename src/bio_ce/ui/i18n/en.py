@@ -1885,6 +1885,7 @@ STRINGS: dict[str, object] = {
     "svc.ctrl.personal_off": "Turn on Personal in Settings → Spaces first.",
     "svc.ctrl.setting_range": "{setting} must be between {low} and {high}",
     "svc.ctrl.cleanup_handled": "That clean-up item was already handled.",
+    "svc.move.history_changed": "Move history changed.",
     "svc.cleanup.pending": "The requested cleanup is still pending.",
     "svc.cleanup.original": "An original could not be removed.",
     "svc.cleanup.stage": "The memory changed stage during cleanup.",

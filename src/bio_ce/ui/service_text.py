@@ -180,6 +180,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("Turn on Personal in Settings → Spaces first.", "svc.ctrl.personal_off"),
     ("{setting} must be between {low} and {high}", "svc.ctrl.setting_range"),
     ("That clean-up item was already handled.", "svc.ctrl.cleanup_handled"),
+    ("Move history changed.", "svc.move.history_changed"),
     ("The requested cleanup is still pending.", "svc.cleanup.pending"),
     ("An original could not be removed.", "svc.cleanup.original"),
     ("The memory changed stage during cleanup.", "svc.cleanup.stage"),
