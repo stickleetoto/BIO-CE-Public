@@ -46,7 +46,7 @@ from pydantic import Field
 
 from bio_ce import dates, display_version, no_data
 from bio_ce.authorship import SELF_CHECK_CLIENT, author_name, normalized_client_name, shown_author
-from bio_ce.flags import askable, flagged_ids, in_force, item as flag_item, pick
+from bio_ce.flags import FLAG_NEXT_STEP, askable, flagged_ids, in_force, item as flag_item, pick
 from bio_ce.auto_memory import AutoMemoryWriter, CandidateRoute, refusal, trusted_category
 from bio_ce.server_lifetime import ServerLifetime, idle_seconds_from, parent_process_id, release_seconds_from
 from bio_ce.server_registry import ServerRegistration, running as running_servers
@@ -1223,7 +1223,7 @@ def create_mcp_server(
         """Retract a memory the user wants gone. It is retracted at once; the user can bring it back in BIO CE.
 
         Retraction hides a memory from BIO CE and AI hosts; earlier revisions stay in its history. Refused, with what
-        to do next, when the user marked the memory wrong (use bio_memory_resolve_flag) or a brake is on: more than 3
+        to do next, when the user marked the memory wrong (only the user can clear it in the app) or a brake is on: more than 3
         retractions within 10 minutes, or more than 5 changes of memories other authors wrote within 10 minutes. Only
         the user releases a brake, in the app.
         """
@@ -1462,8 +1462,8 @@ def create_mcp_server(
         skills).
 
         At most one item comes back per conversation (the same one bio_memory_start gives): a memory the user marked
-        wrong. Ask the user about it once, when it fits, then fix it with bio_memory_update or, if the user says it is
-        right after all, call bio_memory_resolve_flag with outcome 'kept'. A flagged memory is left out of search.
+        wrong. Ask about it once when it fits. Only the user can clear the mark in BIO CE → Memories.
+        Do not rely on a marked memory or try to resolve it through another tool.
         """
         def find() -> dict[str, Any]:
             access.require_read()
@@ -1580,9 +1580,9 @@ def create_mcp_server(
     def bio_memory_resolve_flag(
         memory_id: str,
         outcome: Annotated[str, Field(description=(
-            "'kept': the user said the memory is right as it is; 'fixed': replace it with the user's correction "
-            "(give expected_revision_id, title, content, confidence, evidence); 'retract': the user wants it gone "
-            "(give expected_revision_id; it is retracted at once and the user can bring it back in BIO CE)"))],
+            "Proposed outcome only: 'kept', 'fixed', or 'retract'. For 'fixed' or 'retract' supply "
+            "expected_revision_id. For 'fixed' also supply title, content, confidence and evidence. "
+            "No proposal is stored or applied."))],
         expected_revision_id: Annotated[str | None, Field(description="revision_id from the latest read")] = None,
         title: Annotated[str | None, Field(max_length=512)] = None,
         content: Annotated[str | None, Field(max_length=4000)] = None,
@@ -1594,12 +1594,10 @@ def create_mcp_server(
         namespace: OptionalNamespace = None,
         ctx: Context | None = None,
     ) -> dict[str, Any]:
-        """Resolve a memory the user marked wrong, after asking the user (Auto memory mode only).
+        """Get app instructions for a memory marked wrong (Auto memory mode only).
 
-        The mark stays (and the memory stays out of search) until this is called, or the user clears it in BIO CE;
-        bio_memory_update refuses a marked memory. 'fixed' saves the correction through the normal policy (a new
-        revision; earlier ones stay in its history); 'kept' records that the user said it is right; 'retract'
-        retracts it at once (the user can bring it back). Who resolved it is recorded.
+        A permitted suggestion returns user_action_required. Nothing is saved, revised, retracted or queued.
+        Only the user can clear the mark in the BIO CE app. Do not attempt a different write to bypass it.
         """
         if outcome not in ("kept", "fixed", "retract"):
             raise ToolError("The request is invalid: outcome must be 'kept', 'fixed', or 'retract'.")
@@ -1608,43 +1606,35 @@ def create_mcp_server(
         if outcome == "fixed" and not (title and content and confidence and evidence):
             raise ToolError("The request is invalid: 'fixed' needs title, content, confidence, and evidence.")
 
-        def resolve_it(writer: AutoMemoryWriter) -> dict[str, Any]:
-            control_store = writer.control
-            if memory_id not in in_force(control_store, store):
-                return {"status": "no_flag", "memory_id": memory_id}
-            grant = control_store.grant(connection_id)
-            if outcome == "kept":
-                writer._authorize_write()
-                control_store.close_flag(memory_id, "kept", closed_by=str(connection_id))
-                control_store.record(host=grant.host, connection_id=connection_id, action="flag", outcome="kept",
-                                     memory_id=memory_id)
-                return {"status": "kept", "memory_id": memory_id}
-            if outcome == "fixed":
-                result = writer.update(memory_id=memory_id, expected_revision_id=str(expected_revision_id),
-                                       title=str(title), content=str(content), change_type="correction",
-                                       confidence=str(confidence), evidence=str(evidence), reason=reason,
-                                       model=model, resolving=True)
-                if result.get("status") != "updated":
-                    return result  # refused or waiting for review: the mark stays
-                control_store.close_flag(memory_id, "fixed", closed_by=str(connection_id),
-                                         closed_revision_id=str(result["revision_id"]))
-                return {**result, "status": "fixed"}
-            result = writer.request_retract(memory_id=memory_id, expected_revision_id=str(expected_revision_id),
-                                            reason=reason, resolving=True)
-            if result.get("status") == "retracted":  # v0.5 V1: at once, and the mark is resolved
-                control_store.close_flag(memory_id, "retracted", closed_by=str(connection_id),
-                                         closed_revision_id=str(result["revision_id"]))
-            return result
         access.require_read(for_write=True)
         _require_exact_scope(scope, project, namespace)
-        flag = _flag_in_force(access.control, store, memory_id)
-        # Security fix (owner 2026-12-19; v1.1.2, v1.2): a mark on a memory this connection may not read answers as no
-        # mark at all (nothing about the mark or its space), by the same rule as the question.
-        if flag is None or not askable(access.control, connection_id, {memory_id: flag}):
-            return {"status": "no_flag", "memory_id": memory_id}
-        # The mark's own space: the write goes through that space's access check like any other.
-        return guarded_write("bio_memory_resolve_flag", resolve_it, space=None, project=str(flag["project"]),
-                             namespace=str(flag["namespace"]), ctx=ctx)
+        hidden = {"status": "no_flag", "memory_id": memory_id}
+
+        def guidance() -> dict[str, Any]:
+            # The legacy arguments describe a suggestion only. Never pass the text,
+            # evidence or claimed decision to a writer, audit record or queue.
+            control_store = access.control
+            if control_store is None or connection_id is None:
+                return hidden
+            try:
+                stamp = control_store.access_stamp()
+                grant = access.check()
+                if grant is None or not grant.can_write:
+                    return hidden
+                flag = _flag_in_force(control_store, store, memory_id)
+                if flag is None or not askable(control_store, connection_id, {memory_id: flag}):
+                    return hidden
+                resolution = resolve(None, str(flag["project"]), str(flag["namespace"]), write=True)
+                target = _curated(resolution, scope)
+                if (target.project, target.namespace) != (flag["project"], flag["namespace"]):
+                    return hidden
+                if access.check() != grant or control_store.access_stamp() != stamp:
+                    return hidden
+            except (ControlStoreError, sqlite3.Error, ToolError, SnapshotChangedError):
+                return hidden
+            return {"status": "user_action_required", "memory_id": memory_id, "next_step": FLAG_NEXT_STEP}
+
+        return guarded_read("bio_memory_resolve_flag", guidance)
 
     def close() -> None:
         # Owner 2026-11-25: the server's end leaves the data folder as the idle release does: connections closed and

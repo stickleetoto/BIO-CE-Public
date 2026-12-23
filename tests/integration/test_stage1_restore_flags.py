@@ -6,9 +6,8 @@
 - Restore: a deleted (retracted) memory comes back as a new revision with the text it had before; history only
   grows; the author is an undo naming the revision put back. "Back to this version" does the same for a memory in use.
 - The "wrong" flag: a person marks a memory wrong without touching its text. From that moment no connection recalls
-  it (search and the session hooks leave it out); reading it by id still works and says it is flagged, so an AI can
-  fix it. Any new revision ends the flag; so do the person clearing it and the AI recording that the user kept it.
-  Forgetting the memory completely erases its flag and note.
+  it (search and the session hooks leave it out). A direct read still shows the mark. A new revision and AI
+  suggestions leave it in place. The person can clear it in the app. Forgetting the memory erases its flag.
 - Pending: one question per conversation at most (the current topic first): bio_memory_pending gives one item, then
   nothing more in that conversation; the session-start hook adds the same single question.
 """
@@ -100,9 +99,7 @@ class RestoreTests(_Fixture):
 
 
 class WrongFlagTests(_Fixture):
-    # Owner 2026-11-22 (dev9 review, a rule change): a new revision no longer ends the mark; only the resolve paths
-    # do (the user says it is right / a fixed revision replaces it / it is retracted), each recording who closed it;
-    # an AI's ordinary update of a marked memory is refused until the user was asked. No note field.
+    # A new revision or an AI proposal must never clear the user's mark.
 
     def flag(self) -> None:
         self.service.flag_wrong(self.control, self.deploy.memory_id)
@@ -147,7 +144,7 @@ class WrongFlagTests(_Fixture):
         self.assertTrue(self.service.flag_of(self.control, self.deploy.memory_id))
         self.assertNotIn(self.deploy.memory_id, self.search(self.codex, self.codex_token, "deploys Thursdays"))
 
-    def test_an_ai_update_of_a_marked_memory_is_refused_until_the_user_was_asked(self):
+    def test_an_ai_update_of_a_marked_memory_is_refused(self):
         self.flag()
 
         async def steps(client):
@@ -160,36 +157,31 @@ class WrongFlagTests(_Fixture):
         self.assertIn("bio_memory_pending", " ".join(result["reasons"]))
         self.assertEqual(self.service.read(self.deploy.memory_id).revision_id, self.deploy.revision_id)
 
-    def test_resolve_with_a_fixed_revision_writes_it_and_closes_the_mark_with_who(self):
+    def test_proposed_correction_keeps_the_mark_and_original_revision(self):
         self.flag()
+        before = self.closed()
         result = self.resolve({"outcome": "fixed", "expected_revision_id": self.deploy.revision_id,
                                "title": "Deploy day", "content": "The user deploys on Thursdays.",
                                "confidence": "high", "evidence": "user_stated"})
-        self.assertEqual(result["status"], "fixed")
-        current = self.service.read(self.deploy.memory_id)
-        self.assertEqual(current.content, "The user deploys on Thursdays.")
-        flag = self.closed()
-        self.assertEqual((flag["status"], flag["closed_by"], flag["closed_revision_id"]),
-                         ("fixed", self.codex.connection_id, current.revision_id))
-        self.assertIn(self.deploy.memory_id, self.search(self.claude, self.claude_token, "deploys Thursdays"))
+        self.assertEqual(result["status"], "user_action_required")
+        self.assertEqual(self.service.read(self.deploy.memory_id).revision_id, self.deploy.revision_id)
+        self.assertEqual(self.closed(), before)
+        self.assertNotIn(self.deploy.memory_id, self.search(self.claude, self.claude_token, "deploys Thursdays"))
 
-    def test_resolve_kept_closes_the_mark_with_who(self):
+    def test_kept_proposal_does_not_restore_recall(self):
         self.flag()
-        self.assertEqual(self.resolve({"outcome": "kept"})["status"], "kept")
-        flag = self.closed()
-        self.assertEqual((flag["status"], flag["closed_by"]), ("kept", self.codex.connection_id))
-        self.assertIn(self.deploy.memory_id, self.search(self.claude, self.claude_token, "deploys Fridays"))
+        before = self.closed()
+        self.assertEqual(self.resolve({"outcome": "kept"})["status"], "user_action_required")
+        self.assertEqual(self.closed(), before)
+        self.assertNotIn(self.deploy.memory_id, self.search(self.claude, self.claude_token, "deploys Fridays"))
 
-    def test_resolve_retract_asks_for_the_retraction_and_the_mark_closes_when_it_is_retracted(self):
-        # Rule change, v0.5 V1 (owner 2026-11-24): 'retract' retracts at once (the user can bring it back) and the
-        # mark closes as retracted by the connection that resolved it.
+    def test_retract_proposal_leaves_the_memory_and_mark_intact(self):
         self.flag()
+        before = self.closed()
         result = self.resolve({"outcome": "retract", "expected_revision_id": self.deploy.revision_id})
-        self.assertEqual(result["status"], "retracted")
-        flag = self.closed()
-        self.assertEqual((flag["status"], flag["closed_by"]), ("retracted", self.codex.connection_id))
-        with self.assertRaises(MemoryNotFoundError):
-            self.service.read(self.deploy.memory_id)
+        self.assertEqual(result["status"], "user_action_required")
+        self.assertEqual(self.closed(), before)
+        self.assertEqual(self.service.read(self.deploy.memory_id).revision_id, self.deploy.revision_id)
 
     def test_the_person_can_clear_it_and_is_recorded(self):
         self.flag()

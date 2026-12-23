@@ -319,12 +319,13 @@ class ResolveFlagTests(_Data):
                     self.assertNotIn(space, got[1])
                 self.assertEqual(self.flag_row(marked, key), before, "the mark is not touched")
 
-    def test_a_memory_the_connection_may_read_is_still_resolved(self):
+    def test_a_permitted_suggestion_requires_the_user_in_the_app(self):
         database = self.copy("alpha")
+        before = self.flag_row(database, "alpha")
         error, text = self.resolve(database, "lim_row", "alpha")
         self.assertFalse(error, text)
-        self.assertEqual(json.loads(text)["status"], "kept")
-        self.assertEqual(self.flag_row(database, "alpha")["status"], "kept")
+        self.assertEqual(json.loads(text)["status"], "user_action_required")
+        self.assertEqual(self.flag_row(database, "alpha"), before)
 
 
 class SpaceNameTests(_Data):

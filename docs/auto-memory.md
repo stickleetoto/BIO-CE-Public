@@ -113,18 +113,24 @@ flowchart LR
 | `bio_memory_update` | Auto memory | Revision-checked (`expected_revision_id`); `change_type` = `correction`, `refinement`, or `conflict`; optional `model` (v0.4.5) |
 | `bio_memory_retract` | Auto memory | v0.5: retracts at once (the user can bring it back; was a request for the user); retraction is still not secure erasure |
 | `bio_memory_pending` | Read only or Auto memory | v0.4.5: at most one item per conversation (the current `topic` first): a memory the user marked wrong, to ask the user about once |
-| `bio_memory_resolve_flag` | Auto memory | v0.4.5: after asking the user about a memory they marked wrong: `kept` (it is right), `fixed` (the correction, saved through the policy as a new revision), or `retract` (files the retraction request) |
+| `bio_memory_resolve_flag` | Auto memory | Accepts the existing `kept`, `fixed` and `retract` proposals. An authorized proposal returns `user_action_required` and app instructions. Nothing is saved or queued. |
 
-### The "wrong" mark (v0.4.5)
+### The "wrong" mark
 
 The user can mark a memory wrong in the app. Its text is not touched. From that moment no connection recalls it:
 search and the session hooks leave it out; `bio_memory_read` still returns it, with `flags: ["wrong"]`. The next
 conversation's AI is given one question about it (`bio_memory_pending`, or the session-start hook for Claude Code
-and Codex). The mark ends only when it is resolved: `bio_memory_resolve_flag` with `kept`, `fixed`, or `retract`
-(the mark closes when the retraction is applied), or the user clearing it in the app. A new revision does not end it,
-and `bio_memory_update` refuses a marked memory until the user was asked. Who closed it is recorded. At most one such
-question per conversation. The Claude desktop app has no hooks: the question comes only when its AI calls
-`bio_memory_pending`. Marks are in a backup's copy of the connection file; a restore does not bring them back.
+and Codex). The AI may ask once per conversation. An answer in chat cannot clear the mark. The Claude desktop
+app has no hooks and gets the question through the MCP tools.
+
+Only you can clear the mark. Open **BIO CE → Memories**, select the memory and review the text. Choose
+**Clear the mark** only if the memory is safe to recall as written. Leave it marked if it is still wrong.
+Clearing the mark makes the existing text eligible for recall again. It does not apply a suggested correction
+or retraction. The app records who cleared the mark.
+
+While the mark is open, AI updates and retractions are refused. A new revision does not clear the mark.
+A proposal for an unreadable memory gets the same `no_flag` response as an unmarked memory. Backups include
+marks in the control database. Restoring a backup preserves a newer decision to clear a mark.
 
 Categories: `preference`, `decision`, `project_goal`, `work_context`, `correction`, `recurring_fact`.
 Evidence: `user_stated`, `user_confirmed`, `inferred`, `external_content`, `tool_output`.

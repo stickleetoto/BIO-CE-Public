@@ -4,7 +4,7 @@
 """v0.5 stage V1 (owner 2026-11-24; BIO_CE_V05_MODEL.md §1.2, §4): an AI retracts directly, and two brakes.
 
 - A retraction by an AI tool happens at once (no request waiting for the user). It is a new revision, so the memory
-  can be brought back. A memory the user marked wrong is retracted only through bio_memory_resolve_flag.
+  can be brought back. A memory the user marked wrong cannot be retracted by an AI.
 - Retract brake (O2): per connection, 3 retractions within 10 minutes; the next one is refused and the brake stays
   on until a person releases it in the app.
 - Edit brake (M2): per connection, 5 changes (updates or retractions) of memories whose current revision another
@@ -103,7 +103,7 @@ class DirectRetractTests(_Fixture):
         self.assertIn("own preference number 1", back.content)
         self.assertEqual(len(self.audit("retracted")), 1)
 
-    def test_a_marked_memory_is_retracted_only_through_resolving(self):
+    def test_a_marked_memory_cannot_be_retracted_by_ai(self):
         target = self.users[0]
         self.service.flag_wrong(self.control, target.memory_id)
         result = self.retract(target.memory_id)
@@ -112,7 +112,7 @@ class DirectRetractTests(_Fixture):
         self.assertIn("bio_memory_pending", result["next_step"])
         self.assertEqual(self.current(target.memory_id).revision_id, target.revision_id, "nothing changed")
 
-    def test_resolve_flag_retract_is_direct_and_closes_the_mark(self):
+    def test_resolve_flag_retract_leaves_the_mark_for_the_user(self):
         target = self.users[0]
         self.service.flag_wrong(self.control, target.memory_id)
         server, close = create_mcp_server(self.database, connection_id=self.grant.connection_id, token=self.token)
@@ -124,10 +124,9 @@ class DirectRetractTests(_Fixture):
                     "memory_id": target.memory_id, "outcome": "retract",
                     "expected_revision_id": target.revision_id}))
         result = asyncio.run(steps())
-        self.assertEqual(result["status"], "retracted", result)
-        with self.assertRaises(MemoryNotFoundError):
-            self.current(target.memory_id)
-        self.assertFalse(self.service.flag_of(self.control, target.memory_id))
+        self.assertEqual(result["status"], "user_action_required", result)
+        self.assertEqual(self.current(target.memory_id).revision_id, target.revision_id)
+        self.assertTrue(self.service.flag_of(self.control, target.memory_id))
 
 
 class RetractBrakeTests(_Fixture):

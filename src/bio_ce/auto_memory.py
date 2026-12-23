@@ -27,7 +27,7 @@ from bio_ce.authorship import (
     author_of,
     client_matches,
 )
-from bio_ce.flags import REFUSED, is_marked
+from bio_ce.flags import REFUSED
 from bio_ce.control_store import (
     BRAKE_EDIT,
     BRAKE_LIMITS,
@@ -476,10 +476,8 @@ class AutoMemoryWriter:
         evidence: str,
         reason: str = "",
         model: str | None = None,
-        resolving: bool = False,
     ) -> dict[str, Any]:
-        """``resolving``: the fix the user gave for a memory they marked wrong (bio_memory_resolve_flag); any other
-        update of a marked memory is refused until the user was asked (owner, dev9 review)."""
+        """Only a person can release a mark in the app, even for a proposed correction."""
         self.model = model
         host = self._authorize_write()
         # DAY 2026-11-19 item G: a malformed id is an invalid request, not "the memory changed since it was read".
@@ -493,7 +491,7 @@ class AutoMemoryWriter:
         store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
-            if not resolving and is_marked(self.control, store, memory_id):
+            if self._open_mark(memory_id):
                 return self._refused(host, "update", "marked_wrong", memory_id=memory_id)
             if current.revision_id != expected_revision_id:
                 return self._stale(host, "update", current)
@@ -504,26 +502,21 @@ class AutoMemoryWriter:
             detail = self._detail(change_type=change_type, confidence=confidence, evidence=evidence, reason=reason,
                                   decision=decision.summary, previous_revision_id=expected_revision_id,
                                   paths_redacted=prepared.paths_redacted)
-            if decision.action == REJECT:
+            if decision.action not in (STORE, DUPLICATE):
                 return self._rejected(host, "update", decision, title, detail, memory_id=memory_id)
             if decision.action == DUPLICATE:
                 self.control.record(host=host, connection_id=self.connection_id, action="update",
                                     outcome="duplicate", memory_id=memory_id, title=title, detail=detail)
                 return {"status": "unchanged", "memory_id": memory_id, "revision_id": current.revision_id,
                         "reasons": list(decision.reasons)}
-            if decision.action == STORE:
-                # v0.5 V1 edit brake (M2): changes of memories another author wrote are counted per connection.
-                other = self._other_author(current)
-                braked = self._brake_refusal(host, "update", memory_id, other_author=other, retract=False)
-                if braked is not None:
-                    return braked
-                if other:
-                    detail["other_author"] = True
-            refused = self._rate_refusal(host, "update", memory_id)
-            if refused is not None:
-                return refused
+            other = self._other_author(current)
+            if other:
+                detail["other_author"] = True
             try:
                 with self.control.held_write():  # a locked control file fails here, before the memory changes
+                    refused = self._change_refusal(host, "update", memory_id, other)
+                    if refused is not None:
+                        return refused
                     revision = store.revise(
                         self.scope, memory_id, expected_revision_id=expected_revision_id, title=title,
                         # v1.1 E-11 (owner 2026-12-05): "kind" keeps the memory's category (it used to be overwritten
@@ -541,13 +534,10 @@ class AutoMemoryWriter:
         return self._redacted({"status": "updated", "memory_id": memory_id, "revision_id": revision.revision_id,
                                "revision_number": revision.revision_number}, prepared)
 
-    def request_retract(self, *, memory_id: str, expected_revision_id: str, reason: str = "",
-                        resolving: bool = False) -> dict[str, Any]:
+    def request_retract(self, *, memory_id: str, expected_revision_id: str, reason: str = "") -> dict[str, Any]:
         """Retract a memory at once (v0.5 V1, owner 2026-11-24; O2): a new revision, so the user can bring it back.
 
-        Refused (nothing changes) when the memory is marked wrong and this is not the resolve path
-        (``resolving``), or a brake is on: the retract brake (3 within 10 minutes) or, for a memory another author
-        wrote, the edit brake (5 within 10 minutes). Only a person releases a brake.
+        A user mark or applicable brake blocks the change. Only a person can release either in the app.
         """
         host = self._authorize_write()
         validate_revision_id(expected_revision_id)  # malformed: invalid request, not a conflict (item G)
@@ -556,20 +546,17 @@ class AutoMemoryWriter:
             current = store.read(self.scope, memory_id)
             if current.revision_id != expected_revision_id:
                 return self._stale(host, "retract", current)
-            if not resolving and is_marked(self.control, store, memory_id):
+            if self._open_mark(memory_id):
                 return self._refused(host, "retract", "marked_wrong", memory_id=memory_id)
             other = self._other_author(current)
-            braked = self._brake_refusal(host, "retract", memory_id, other_author=other, retract=True)
-            if braked is not None:
-                return braked
-            refused = self._rate_refusal(host, "retract", memory_id)
-            if refused is not None:
-                return refused
             detail = self._detail(reason=reason)
             if other:
                 detail["other_author"] = True
             try:
                 with self.control.held_write():  # a locked control file fails here, before the memory changes
+                    refused = self._change_refusal(host, "retract", memory_id, other)
+                    if refused is not None:
+                        return refused
                     revision = store.retract(self.scope, memory_id, expected_revision_id=expected_revision_id,
                                              source=self._source("retraction", "", "", reason))
                     self.control.record(host=host, connection_id=self.connection_id, action="retract",
@@ -582,11 +569,29 @@ class AutoMemoryWriter:
         return {"status": "retracted", "memory_id": memory_id, "revision_id": revision.revision_id,
                 "restorable": True}
 
+    def _open_mark(self, memory_id: str) -> bool:
+        # Called for a live memory. A failed control query must never grant permission.
+        return any(row["memory_id"] == memory_id for row in self.control.open_flags())
+
+    def _change_refusal(self, host: str, action: str, memory_id: str, other: bool) -> dict[str, Any] | None:
+        """Under held_write, serialize the last permission, mark, brake and quota checks with the audit.
+
+        Return refusals normally so a newly tripped brake survives. The memory write independently
+        compares the expected revision, which also pins its author.
+        """
+        self._candidate_spaces()  # checks live token, grant, target space and both read/write rights
+        if self._open_mark(memory_id):
+            return self._refused(host, action, "marked_wrong", memory_id=memory_id)
+        braked = self._brake_refusal(host, action, memory_id, other_author=other, retract=action == "retract")
+        if braked is not None:
+            return braked
+        return self._rate_refusal(host, action, memory_id)
+
     # Refusals and brakes (v0.5 V1) -------------------------------------------
 
     _REFUSALS = {
-        "marked_wrong": (REFUSED, "Ask the user about this memory with bio_memory_pending, then use "
-                         "bio_memory_resolve_flag (kept, fixed, or retract)."),
+        "marked_wrong": (REFUSED, "Use bio_memory_pending to discuss it with the user. Only the user can "
+                         "clear the mark in BIO CE under Memories."),
         "brake_retract": ("BIO CE stopped retractions by this connection: it retracted 3 memories within 10 "
                           "minutes.", "Do not retract more now. Tell the user; they can release the brake in the "
                           "BIO CE app (Connections)."),

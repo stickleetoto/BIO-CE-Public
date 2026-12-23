@@ -5,12 +5,11 @@
 2026-11-22).
 
 - A mark is in force while it is open and the memory is in use (owner, dev9 review: a new revision does not end it;
-  only resolving does — the user says it is right, a fixed revision replaces it, it is retracted — or the person
-  clearing it). An AI's ordinary update of a marked memory is refused until the user was asked.
+  only the person can clear the mark in the app). An AI cannot change or retract a marked memory.
 - A memory under a flag in force is left out of every connection's recall: search and the session hooks. Reading it
-  by its id still works and says it is flagged, so the AI that asks can fix it.
+  by its id still works and says it is flagged, so the AI can ask about it.
 - One question per conversation at most, the current topic first (``pick``). The question says what the person
-  marked and asks the user what is right; the fix goes through bio_memory_update like any other change.
+  marked and asks what is right. A conversational answer never clears the mark.
 """
 
 from __future__ import annotations
@@ -20,11 +19,12 @@ from typing import Any, Iterable, Mapping
 
 from bio_ce.core.models import MemoryNotFoundError, MemoryRevision, MemoryScope
 
-QUESTION = ("The user marked this BIO CE memory wrong. When it fits the conversation, ask the user (once) what is "
-            "right, then call bio_memory_resolve_flag: outcome 'fixed' with the corrected text, 'kept' if the user "
-            "says it is right after all, or 'retract' if it should go. Do not rely on it until then.")
-REFUSED = ("The user marked this memory wrong. Ask the user about it first (bio_memory_pending), then use "
-           "bio_memory_resolve_flag to fix, keep, or retract it.")
+FLAG_NEXT_STEP = ("Ask the user to open BIO CE → Memories and review the marked memory. "
+                  "Only the user can choose Clear the mark. Leave it marked if it is still wrong.")
+QUESTION = ("The user marked this BIO CE memory wrong. Ask once what is right when it fits. "
+            "Do not rely on it. Only the user can clear the mark in BIO CE → Memories.")
+REFUSED = ("The user marked this memory wrong. Check bio_memory_pending before asking about it once. "
+           + FLAG_NEXT_STEP)
 _WORD = re.compile(r"\w{3,}", re.UNICODE)
 
 
@@ -99,4 +99,4 @@ def item(flag: Mapping[str, Any]) -> dict[str, Any]:
             "title": revision.title, "content": revision.content, "question": QUESTION}
 
 
-__all__ = ["QUESTION", "REFUSED", "askable", "flagged_ids", "in_force", "is_marked", "item", "pick"]
+__all__ = ["FLAG_NEXT_STEP", "QUESTION", "REFUSED", "askable", "flagged_ids", "in_force", "is_marked", "item", "pick"]
