@@ -68,6 +68,16 @@ def _remaining(deadline: float) -> int:
     return math.ceil(remaining * 1000)
 
 
+def _cancel_and_drain(operation) -> None:
+    try:
+        operation.cancel()
+    finally:
+        try:
+            operation.GetOverlappedResult(True)
+        except OSError:
+            pass
+
+
 def _complete(operation, deadline: float) -> int:
     # Each overlapped object owns its event and I/O buffer. A timed-out operation must
     # finish cancellation before disconnection, handle reuse or disposal of that buffer.
@@ -75,13 +85,7 @@ def _complete(operation, deadline: float) -> int:
         if win.WaitForSingleObject(operation.event, _remaining(deadline)) != 0:
             raise PipeError()
     except BaseException:
-        try:
-            operation.cancel()
-        finally:
-            try:
-                operation.GetOverlappedResult(True)
-            except OSError:
-                pass
+        _cancel_and_drain(operation)
         raise
     count, error = operation.GetOverlappedResult(True)
     if error:
@@ -224,6 +228,7 @@ class PipeServer:
         self._handle = None
         self._verify = verify
         self._busy = False
+        self._pending = None
         try:
             self._local = peer.local_identity("gui", verify)
             sid = self._local.logon_sid
@@ -239,6 +244,28 @@ class PipeServer:
     def closed(self) -> bool:
         return self._handle is None
 
+    def _wait_for_client(self, deadline: float) -> None:
+        # A poll lets the GUI check shutdown. A client may connect between
+        # WAIT_TIMEOUT and cancellation, so keep one connect across idle polls.
+        if self._pending is None:
+            self._pending = win.ConnectNamedPipe(self._handle, True)
+        millis = _remaining(deadline)
+        try:
+            result = win.WaitForSingleObject(self._pending.event, millis)
+        except OSError:
+            self._dispose()
+            raise
+        if result == win.WAIT_TIMEOUT:
+            raise PipeError()
+        if result != 0:
+            self._dispose()
+            raise PipeError()
+        _remaining(deadline)
+        operation, self._pending = self._pending, None
+        _, error = operation.GetOverlappedResult(True)
+        if error:
+            raise PipeError()
+
     @contextmanager
     def accept(self, *, timeout: float = 3.0, exchange_timeout: float = 5.0, expected: PeerPin | None = None):
         if not self._handle or self._busy:
@@ -248,16 +275,16 @@ class PipeServer:
         self._busy = True
         try:
             try:
-                _complete(win.ConnectNamedPipe(self._handle, True), deadline)
+                self._wait_for_client(deadline)
                 with _channel(self._handle, self._local, self._verify, _deadline(exchange_timeout), expected) as channel:
                     yield channel
             finally:
                 try:
-                    peer.disconnect(self._handle)
+                    if self._handle and self._pending is None:
+                        peer.disconnect(self._handle)
                 except PipeError:
                     # A damaged listener must never be reused or silently replaced.
-                    handle, self._handle = self._handle, None
-                    win.CloseHandle(handle)
+                    self._dispose()
                     raise
         except OSError:
             raise PipeError() from None
@@ -267,9 +294,17 @@ class PipeServer:
     def close(self) -> None:
         if self._busy:
             raise PipeError()
+        self._dispose()
+
+    def _dispose(self) -> None:
         if self._handle:
             handle, self._handle = self._handle, None
-            win.CloseHandle(handle)
+            try:
+                if self._pending is not None:
+                    operation, self._pending = self._pending, None
+                    _cancel_and_drain(operation)
+            finally:
+                win.CloseHandle(handle)
 
     def __enter__(self):
         if not self._handle:

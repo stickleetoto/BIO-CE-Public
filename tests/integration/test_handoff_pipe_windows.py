@@ -36,6 +36,28 @@ def _run_gui(name, ready, release, client_pid, scenario):
             return identity.role == "gui" and identity.pid == os.getpid() and _image(identity)
 
         with pipe.PipeServer(verify) as server:
+            if scenario == "poll_boundary":
+                # Release the client only AFTER a real idle poll timed out. Let the
+                # kernel complete its connect before the server observes the timeout.
+                native_wait = pipe.win.WaitForSingleObject
+
+                def client_in_gap(event, millis):
+                    outcome = native_wait(event, millis)
+                    assert outcome == pipe.win.WAIT_TIMEOUT
+                    ready.set()
+                    assert native_wait(event, 5000) == 0
+                    return outcome
+
+                with patch.object(pipe.win, "WaitForSingleObject", client_in_gap):
+                    with pytest.raises(pipe.PipeError):
+                        with server.accept(timeout=.05):
+                            pytest.fail("an expired poll accepted a peer")
+                with server.accept(timeout=3) as channel:
+                    assert channel.peer.pid == client_pid
+                    assert channel.receive() == HELLO
+                    channel.send(READY)
+                assert release.wait(8)
+                return
             ready.set()
             if scenario == "deny_client":
                 with pytest.raises(pipe.PipeError):
@@ -179,3 +201,24 @@ def test_listener_timeout_preserves_first_instance_and_close_releases_it():
         with pytest.raises(pipe.PipeError):
             with pipe.connect(_image, timeout=0.2):
                 pytest.fail("closed server was still reachable")
+
+
+def test_client_connecting_at_idle_poll_boundary_is_checked_once_without_redial():
+    with _server("poll_boundary") as pid:
+        with pipe.connect(_image, timeout=5) as channel:
+            assert channel.peer.pid == pid
+            channel.send(HELLO)
+            assert channel.receive() == READY
+
+
+def test_failed_wait_retires_listener_and_drains_pending_connect():
+    name = "\\\\.\\pipe\\BIO-CE-test-" + secrets.token_hex(16)
+    with patch.object(pipe, "_pipe_name", return_value=name):
+        with pipe.PipeServer(_image) as server:
+            with patch.object(pipe.win, "WaitForSingleObject", side_effect=OSError("wait failed")):
+                with pytest.raises(pipe.PipeError):
+                    with server.accept(timeout=1):
+                        pytest.fail("an invalid wait reached the frame reader")
+            assert server.closed
+        with pipe.PipeServer(_image):
+            pass
