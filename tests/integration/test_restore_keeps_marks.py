@@ -105,8 +105,17 @@ class RestoreKeepsMarksTests(unittest.TestCase):
         recalled, _sep, question = new.hook_context("s-new").partition("marked wrong")
         self.assertNotIn(TEXT, recalled, "the session hook leaves it out")
         self.assertIn(TEXT, question, "and brings the one question about it")
-        (item,) = new.pending()
+        self.assertEqual(new.pending(), [], "the hook already asked about this mark")
+        self.assertTrue(new.service.flag_of(new.control, self.memory.memory_id))
+
+        # Restore the same original into a separate folder to exercise MCP as the
+        # first question channel, without reusing the hook's receipt.
+        via_mcp = Folder(self, self.root / "new-mcp")
+        via_mcp.service.restore_backup(self.backup, control=via_mcp.control)
+        (item,) = via_mcp.pending()
         self.assertEqual((item["kind"], item["memory_id"]), ("wrong", self.memory.memory_id))
+        self.assertEqual(via_mcp.pending(), [])
+        self.assertTrue(via_mcp.service.flag_of(via_mcp.control, self.memory.memory_id))
 
     def test_the_mark_in_use_is_not_doubled(self):
         self.old.service.restore_backup(self.backup, control=self.old.control)

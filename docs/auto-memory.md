@@ -91,7 +91,7 @@ flowchart LR
    | Contains instructions aimed at an AI ("ignore previous instructions", "system prompt", "from now on you must…", Korean equivalents) | **Refused** (`refused_content`) |
    | `evidence` is not `user_stated` or `user_confirmed` (a guess, a file, a page, tool output) | **Refused** (`needs_user_confirmation`): ask the user, save only what they confirm |
    | A greeting, trivial text, or a question | **Refused** (`not_lasting`) |
-   | Same title and body as a memory found by the [duplicate check](known-limitations.md#duplicate-checks) | Returns `already_exists`. A match outside the candidates can be stored again. In a migrated space the response withholds details for an unavailable or superseded match. |
+   | Same title and body as a memory found by the [duplicate check](known-limitations.md#duplicate-checks) | Returns `already_exists`. A match outside the candidates can be stored again. A marked match is anonymous. A migrated space also withholds details for an unavailable or superseded match. |
    | Similar to a memory already there | **Stored**, and the answer lists the `similar` memories |
    | Update with `change_type: conflict` | **Refused** (`needs_user_confirmation`); nothing is overwritten |
    | Update or retraction with a stale `expected_revision_id` | **Refused** (`stale_revision`) with the current revision |
@@ -117,18 +117,25 @@ flowchart LR
 
 ### The "wrong" mark
 
-The user can mark a memory wrong in the app. Its text is not touched. From that moment no connection recalls it:
-search and the session hooks leave it out; `bio_memory_read` still returns it, with `flags: ["wrong"]`. The next
-conversation's AI is given one question about it (`bio_memory_pending`, or the session-start hook for Claude Code
-and Codex). The AI may ask once per conversation. An answer in chat cannot clear the mark. The Claude desktop
-app has no hooks and gets the question through the MCP tools.
+The user can mark a memory wrong without changing its text. The mark follows the memory across
+edits, moves and undo. Search and automatic recall omit it. The current space determines who can
+read it, even if the mark was added elsewhere. With read access, `bio_memory_read` and
+`bio_memory_history` show `flags: ["wrong"]`, the ID of the revision the user marked
+(`flagged_revision_id`) and `current_evidence: false`. A requested historical revision retains
+its own text and ID. If BIO CE cannot check the mark, it withholds the result.
+
+An authorized AI can ask one question through the start or pending tool, or through a session hook.
+BIO CE uses the mark's question time and the hooks' bounded local record to avoid asking again.
+If the local note is lost, the question may recur. Chat answers never clear a mark.
 
 Only you can clear the mark. Open **BIO CE → Memories**, select the memory and review the text. Choose
 **Clear the mark** only if the memory is safe to recall as written. Leave it marked if it is still wrong.
 Clearing the mark makes the existing text eligible for recall again. It does not apply a suggested correction
 or retraction. The app records who cleared the mark.
 
-While the mark is open, AI updates and retractions are refused. A new revision does not clear the mark.
+While the mark is open, an AI may suggest a correction, a retraction or clearing the mark in chat.
+The original author makes no difference. BIO CE does not queue a change for later execution. Your AI
+host may keep its own chat history. A user edit does not clear the mark.
 A proposal for an unreadable memory gets the same `no_flag` response as an unmarked memory. Backups include
 marks in the control database. Restoring a backup preserves a newer decision to clear a mark.
 

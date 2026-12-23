@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import re
 from typing import Any, Iterable, Mapping
 
@@ -28,58 +30,72 @@ REFUSED = ("The user marked this memory wrong. Check bio_memory_pending before a
 _WORD = re.compile(r"\w{3,}", re.UNICODE)
 
 
-def in_force(control, store, flags: Iterable[Mapping[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
-    """Open flags still in force, by memory id, each with its memory's current revision under ``revision``."""
+def in_force(control, store, flags: Iterable[Mapping[str, Any]] | None = None, *,
+             readable: Iterable[tuple[str, str]] | None = None) -> dict[str, dict[str, Any]]:
+    """A mark follows its ID. The location when it was created is never a grant."""
     found: dict[str, dict[str, Any]] = {}
     for flag in (flags if flags is not None else control.open_flags()):
-        scope = MemoryScope(str(flag["project"]), str(flag["namespace"]))
+        key = str(flag["memory_id"])
+        location = store.location(key)
+        if location is None or (readable is not None and location not in readable):
+            continue
+        scope = MemoryScope(*location)
         try:
-            current = store.read(scope, str(flag["memory_id"]))
-        except (MemoryNotFoundError, ValueError):
-            continue  # retracted or gone: not recalled anyway
-        found[str(flag["memory_id"])] = {**dict(flag), "revision": current}
+            current = store.read(scope, key)
+        except MemoryNotFoundError:
+            continue  # Retracted, gone or moved. The caller also fences concurrent changes.
+        found[key] = {**flag, "project": scope.project, "namespace": scope.namespace, "revision": current}
     return found
 
 
 def is_marked(control, store, memory_id: str) -> bool:
-    """Whether ``memory_id`` is under a mark in force. Never raises (no control file: no mark)."""
-    if control is None:
-        return False
-    try:
-        flags = [flag for flag in control.open_flags() if flag["memory_id"] == memory_id]
-        return bool(flags) and memory_id in in_force(control, store, flags)
-    except Exception:  # noqa: BLE001
-        return False
+    """A failed query must not turn into permission to change a memory."""
+    return memory_id in flagged_ids(control, store)
 
 
 def flagged_ids(control, store) -> set[str]:
-    """Memory ids no connection recalls now. Never raises: without the control file nothing is left out."""
-    if control is None:
-        return set()
-    try:
-        return set(in_force(control, store))
-    except Exception:  # noqa: BLE001 - recall goes on without the flags rather than failing
-        return set()
+    """Exclusion needs no text. A connection without a control file has no marks by design."""
+    return {row["memory_id"] for row in control.open_flags()} if control is not None else set()
 
 
 def askable(control, connection_id: str | None,
             found: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
-    """v1.2 (owner 2026-12-19): the flags in ``found`` this connection may be asked about: only those on a memory in
-    a scope it may read the ordinary way (ControlStore.readable_scopes). Narrowed before one is chosen, so a memory it
-    may not read is never chosen, never noted as asked, and never uses the conversation's one question. Never raises:
-    anything unclear (no control file, no connection, a failure) gives none."""
+    """Questions require a resolved current revision in a presently readable space."""
     if control is None or not connection_id or not found:
         return {}
     try:
         readable = control.readable_scopes(connection_id)
-        return {memory_id: dict(flag) for memory_id, flag in found.items()
-                if (str(flag["project"]), str(flag["namespace"])) in readable}
-    except Exception:  # noqa: BLE001 - no question rather than a question the connection may not see
+        return {key: dict(flag) for key, flag in found.items()
+                if isinstance(row := flag.get("revision"), MemoryRevision) and row.memory_id == key
+                and (row.scope.project, row.scope.namespace) in readable
+                and (row.scope.project, row.scope.namespace) == (flag["project"], flag["namespace"])}
+    except Exception:
         return {}
+
+
+QUESTIONS_FILE = "questions.json"
+
+
+def mark_key(flag: Mapping[str, Any]) -> str:
+    # No raw identifiers or content in the bounded hook sidecar.
+    from bio_ce.recalls import session_hash
+
+    return "mark-" + session_hash(f"{flag['flag_id']}:{flag['created_at']}:{flag['memory_id']}")
+
+
+def question_notes(path: Path) -> dict[str, str]:
+    try:
+        asked = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(asked, dict):
+            return {key: value for key, value in asked.items() if isinstance(value, str)}
+    except (OSError, ValueError):
+        pass
+    return {}
 
 
 def pick(found: Mapping[str, Mapping[str, Any]], topic: str = "") -> dict[str, Any] | None:
     """The one flag to ask about: the one sharing the most words with ``topic``, else the oldest."""
+    found = {key: flag for key, flag in found.items() if not flag.get("asked_at")}
     if not found:
         return None
     words = {word.casefold() for word in _WORD.findall(topic or "")}
@@ -96,6 +112,7 @@ def item(flag: Mapping[str, Any]) -> dict[str, Any]:
     """What an AI is given for one question."""
     revision: MemoryRevision = flag["revision"]
     return {"kind": "wrong", "memory_id": revision.memory_id, "revision_id": revision.revision_id,
+            "flagged_revision_id": flag["revision_id"], "current_evidence": False,
             "title": revision.title, "content": revision.content, "question": QUESTION}
 
 

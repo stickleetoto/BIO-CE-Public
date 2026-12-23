@@ -32,34 +32,95 @@ def current_for_move(store, space, revision):
     return bool(result.rows)
 
 
-class ManagedRecall:
+class ReadFence:
+    """Bind reply formatting and any question receipt to one pair of open handles."""
+
+    def __init__(self, store, control, connection_id):
+        self._store = store
+        self._control = control
+        self._connection_id = connection_id
+        self._stamp = control.access_stamp() if control is not None else None
+        self._version = store.data_version()
+        self._question = None
+
+    def validate(self):
+        if (self._store.data_version() != self._version
+                or (self._control is not None and self._control.access_stamp() != self._stamp)):
+            raise SnapshotChangedError()
+
+    def matching_notices(self, result, names, marks, current=None):
+        """Keep the duplicate refusal. Do not recommend an obsolete, marked or inaccessible record."""
+        def safe(row):
+            key = row["memory_id"]
+            location = self._store.location(key)
+            if not location:
+                return False
+            scope = MemoryScope(*location)
+            if scope not in names or key in marks or (current is not None and not current(scope, key)):
+                return False
+            latest = self._store.read(scope, key)
+            return ((row.get("existing_space", row.get("space")) == names[scope])
+                    and (row.get("revision_id", latest.revision_id) == latest.revision_id)
+                    and (row.get("title", latest.title), row.get("content", latest.content))
+                    == (latest.title, latest.content))
+
+        response = dict(result)
+        if result.get("status") == "already_exists" and ("memory_id" not in result or not safe(result)):
+            response = {"status": "already_exists",
+                        "next_step": "An earlier record matched. Review its history in BIO CE."}
+        elif result.get("similar"):
+            response["similar"] = [row for row in result["similar"] if safe(row)]
+            if not response["similar"]:
+                response.pop("similar")
+                response.pop("next_step", None)
+        self.validate()
+        return response
+
+    def noting(self, flag_id):
+        self._question = flag_id
+
+    def finish(self, asked):
+        """Mark a question only after formatting. Account for exactly one local control write."""
+        self.validate()
+        if self._question is None:
+            return
+        handle, count, version = self._stamp
+        try:
+            self._control.mark_flag_asked(self._question, self._connection_id)
+        except (ControlStoreError, sqlite3.Error):
+            # A failed advisory write must not conceal an unrelated change.
+            self.validate()
+        else:
+            self._stamp = (handle, count + 1, version)
+            self.validate()
+        asked.append(self._question)
+
+
+class ManagedRecall(ReadFence):
     """One request only. Keep both handles alive through final response formatting."""
 
     def __init__(self, store, control, connection_id: str, check):
-        self._store = store
-        self._control = control
+        super().__init__(store, control, connection_id)
         self._check = check
-        self._connection_id = connection_id
-        self._stamp = control.access_stamp()
-        self._version = store.data_version()
         self._grant = check()
         if not self._grant or not self._grant.can_read or self._grant.connection_id != connection_id:
             raise SnapshotChangedError()
         self._now = utc_now()
         self._boundary = None
-        self._question = None
         self._spaces = {}
+        self._names = {}
         for space in (*control.spaces(), PERSONAL_SPACE):
             if control.space_access(connection_id, space)[0]:
                 if space.curated in self._spaces:
                     raise SnapshotChangedError()
                 self._spaces[space.curated] = space.space_id
-        self._flags = {(row["project"], row["namespace"], row["memory_id"]) for row in control.open_flags()}
+                self._names[space.curated] = space.display_name
+        self._flags = {row["memory_id"]: row["revision_id"] for row in control.open_flags()}
         self.validate()
 
     def validate(self):
-        if (self._check() != self._grant or self._store.data_version() != self._version
-                or self._control.access_stamp() != self._stamp):
+        super().validate()
+        if self._check() != self._grant:
             raise SnapshotChangedError()
         now = utc_now()
         if now < self._now or (self._boundary and now >= self._boundary):
@@ -86,7 +147,7 @@ class ManagedRecall:
                     query += " AND m.memory_id=?"
                     params += (memory_id,)
                 for key, revision, start, end in self._store._connection.execute(query, params):
-                    if exclude_flags and (scope.project, scope.namespace, key) in self._flags:
+                    if exclude_flags and key in self._flags:
                         continue
                     for bound in (start, end):
                         if bound and bound > self._now and (not self._boundary or bound < self._boundary):
@@ -126,59 +187,14 @@ class ManagedRecall:
         return bool(result.rows)
 
     def marked(self, scope, memory_id):
-        return (scope.project, scope.namespace, memory_id) in self._flags
+        return self._flags.get(memory_id) if scope in self._spaces else None
 
     def questions(self, flags):
         return {key: flag for key, flag in flags.items()
                 if self.current(MemoryScope(flag["project"], flag["namespace"]), key)}
 
-    def noting(self, flag_id):
-        self._question = flag_id
-
-    def finish(self, asked):
-        """Mark a question only after formatting. Account for exactly one local control write."""
-        self.validate()
-        if self._question is None:
-            return
-        handle, count, version = self._stamp
-        try:
-            self._control.mark_flag_asked(self._question, self._connection_id)
-        except (ControlStoreError, sqlite3.Error):
-            # A failed advisory write must not conceal an unrelated change.
-            self.validate()
-        else:
-            self._stamp = (handle, count + 1, version)
-            self.validate()
-        asked.append(self._question)
-
     def notice(self, result):
-        """Keep the duplicate refusal. Do not recommend an obsolete, marked or inaccessible record."""
-        def safe(row):
-            key = row["memory_id"]
-            location = self._store.location(key)
-            if not location:
-                return False
-            scope = MemoryScope(*location)
-            if scope not in self._spaces or (*location, key) in self._flags or not self.current(scope, key):
-                return False
-            latest = self._store.read(scope, key)
-            space = self._control.space(self._spaces[scope])
-            return ((row.get("existing_space", row.get("space")) == space.display_name)
-                    and (row.get("revision_id", latest.revision_id) == latest.revision_id)
-                    and (row.get("title", latest.title), row.get("content", latest.content))
-                    == (latest.title, latest.content))
-
-        response = dict(result)
-        if result.get("status") == "already_exists" and not safe(result):
-            response = {"status": "already_exists",
-                        "next_step": "An earlier record matched. Review its history in BIO CE."}
-        elif result.get("similar"):
-            response["similar"] = [row for row in result["similar"] if safe(row)]
-            if not response["similar"]:
-                response.pop("similar")
-                response.pop("next_step", None)
-        self.validate()
-        return response
+        return self.matching_notices(result, self._names, self._flags, self.current)
 
 
 class RecallView:

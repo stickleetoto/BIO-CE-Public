@@ -6,14 +6,14 @@ No method accepts a host-supplied decision. No ordinary memory, search index or 
 row contains a state value. The current pointer is the only visibility boundary.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 import re
 from secrets import token_hex
 
-from bio_ce.handoff_payload import _decode_stored_state, decode_state
-from bio_ce.project_state import ProjectState, _key
+from bio_ce.handoff_payload import _parse_stored_state, _screen_state, decode_state
+from bio_ce.project_state import ProjectState, _StoredFields, _key
 from bio_ce.storage.project_schema import ensure_schema
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
@@ -33,8 +33,15 @@ class StoredState:
     editor: str
     confirmed_by: str
     recorded_at: str
-    state: ProjectState | None
+    state: _StoredFields | None
     filtered: bool = False
+
+    def screened(self) -> "StoredState":
+        """Keep the revision fence but never reveal a rejected body to a host."""
+        if self.state is None:
+            return self
+        visible = _screen_state(self.state)
+        return replace(self, state=visible, filtered=visible is None)
 
 
 def _encoded(value: object) -> bytes:
@@ -120,20 +127,24 @@ class StateLedger:
                     raise StateUnavailable()
                 state = None
             else:
-                state = _decode_stored_state(_encoded({"space": self.space, "version": 1, **sections}))
+                state = _parse_stored_state(_encoded({"space": self.space, "version": 1, **sections}))
             return StoredState(revision, row["parent"], action, restored, row["author"], row["editor"],
-                               row["confirmed_by"], stamp, state, filtered=action != "withdraw" and state is None)
+                               row["confirmed_by"], stamp, state)
         except (KeyError, ValueError, TypeError, RecursionError, OverflowError):
             raise StateUnavailable() from None
 
     def head(self) -> StoredState | None:
+        current = self._internal_head()
+        return current.screened() if current is not None else None
+
+    def _internal_head(self) -> StoredState | None:
         with self.store._read_transaction():
             chain = self._chain()
             return self._load(chain, chain[0]) if chain else None
 
     def revision(self, revision: str) -> StoredState:
         with self.store._read_transaction():
-            return self._load(self._chain(), revision)
+            return self._load(self._chain(), revision).screened()
 
     def _require_transaction(self) -> None:
         if not getattr(self.store, "_together", 0) or not self.store._connection.in_transaction:
@@ -143,7 +154,7 @@ class StateLedger:
                author: str, editor: str, confirmed_by: str) -> str:
         self._require_transaction()
         _validate_actor(author, editor, confirmed_by)
-        head = self.head()
+        head = self._internal_head()
         if (None if head is None else head.revision) != expected:
             raise StateUnavailable()
         # A hidden head is still an approval. Only explicit withdrawal opens restoration.
@@ -152,7 +163,8 @@ class StateLedger:
                 or action == "withdraw" and head is None):
             raise StateUnavailable()
         if state is not None:
-            if type(state) is not ProjectState or state.space != self.space or (head and state == head.state):
+            if (type(state) is not ProjectState or state.space != self.space
+                    or (head and head.state and state.encode() == head.state.encode())):
                 raise StateUnavailable()
             payload = state.encode()
             if decode_state(payload) != state:
@@ -180,9 +192,9 @@ class StateLedger:
         elif conn.execute("UPDATE state_head SET rev=? WHERE space=? AND rev=?",
                           (revision, self.space, expected)).rowcount != 1:
             raise StateUnavailable()
-        saved = self.head()
-        if (saved is None or saved.revision != revision or saved.state != state
-                or (state is not None and saved.state.encode() != payload)):
+        saved = self._internal_head()
+        if (saved is None or saved.revision != revision or (saved.state is None) != (state is None)
+                or (state is not None and (saved.state.encode() != payload or saved.screened().state != state))):
             raise StateUnavailable()
         return revision
 

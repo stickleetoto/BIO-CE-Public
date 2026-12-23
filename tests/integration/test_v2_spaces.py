@@ -181,7 +181,7 @@ class ListTests(_Fixture):
         run_hook(request, StringIO(json.dumps({"session_id": "s1", "cwd": "C:/work"})), out)
         context = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
         self.assertIn("Alpha App", context)
-        self.assertIn("The Alpha App project", context)
+        self.assertNotIn("The Alpha App project", context, "space descriptions have no trusted author")
 
     def test_no_mcp_tool_makes_a_space_always(self):
         tools = [tool.name for tool in asyncio.run(self.server().list_tools())]

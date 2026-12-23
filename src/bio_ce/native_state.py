@@ -59,10 +59,9 @@ def _entry(ledger, control, space, chain, revision):
     current = revision == chain[0]
     try:
         row = ledger._load(chain, revision)
-        if row.filtered:
-            _require(row.state is None and row.action in ("approve", "restore"))
-            return Entry(revision, current, "filtered",
-                         revision + "\r\nContent hidden by the current filter. / 현재 필터에 따라 내용을 숨겼습니다.")
+        # Owner history is structural. Policy is reapplied only on a request
+        # to publish an earlier revision as a newly confirmed state.
+        _require(not row.filtered and (row.state is None) == (row.action == "withdraw"))
         if row.state is not None:
             rows = require_evidence(ledger.store, control, space, row.state)
             evidence = _source_text(rows, None, row.state)
@@ -97,8 +96,9 @@ def _review_document(space, head, selected, action):
         lines.append("Restoring this revision also confirms its evidence. / 복구하면 이 개정의 근거도 함께 확인합니다.")
         lines.append(selected.document)
     else:
-        _require(selected == head and head.document and head.action in ("approve", "restore", "filtered"))
-        lines.append(head.document)
+        # Identify the exact target without copying old text into the withdrawal prompt.
+        _require(action == "withdraw" and selected == head and head.document
+                 and head.action in ("approve", "restore"))
     return _bounded("\r\n".join(lines))
 
 
@@ -168,6 +168,12 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
         action = choice.action
         selected = entries[chain.index(choice.revision)]
         document = _review_document(space, entries[0], selected, action)
+        if action == "restore":
+            # A restore is a new approval. Refuse a blocked source before
+            # displaying a confirmation. StateLedger.restore checks again under lock.
+            screened = ledger.revision(selected.revision)
+            _require(screened.revision == selected.revision and screened.action == selected.action
+                     and not screened.filtered and screened.state is not None)
         if isinstance(screen, _Forms):
             screen.visible = lambda _: visible(chain.index(choice.revision))
         check()
@@ -259,7 +265,7 @@ class _Forms:
         def buttons(i):
             head, item = entries[0], entries[i]
             if i == 0:
-                return (["withdraw"] if head.action in ("approve", "restore", "filtered") else []) + ["erase"]
+                return (["withdraw"] if head.action in ("approve", "restore") else []) + ["erase"]
             return ["restore"] if head.action == "withdraw" and item.action in ("approve", "restore") else []
 
         actions = [(_ACTIONS[key], lambda i, key=key: Selection(key, entries[i].revision)) for key in _ACTIONS]

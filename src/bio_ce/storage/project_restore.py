@@ -73,7 +73,7 @@ def _states(store, projects, *, restoring):
                 # Preserve historical records in safety copies, but never
                 # promote a policy-blocked approval to the active head.
                 if restoring and revision == chain[0]:
-                    _require(not record.filtered)
+                    _require(not record.screened().filtered)
 
 
 def _relations(db, projects):

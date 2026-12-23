@@ -68,8 +68,8 @@ from bio_ce.core.models import (
     SnapshotChangedError,
     ValidationError,
 )
-from bio_ce.project_handoff import AccessChanged, HandoffTools, ProjectHandoff, Target
-from bio_ce.storage.managed_recall import ManagedRecall, RecallView, current_for_move
+from bio_ce.project_handoff import AccessChanged, HandoffTools, ProjectHandoff, Target, checked_state
+from bio_ce.storage.managed_recall import ManagedRecall, ReadFence, RecallView, current_for_move
 from bio_ce.memory_policy import CATEGORIES, CHANGE_TYPES, EVIDENCE, POLICY_TEXT, space_text_problem
 from bio_ce.spaces import (
     CURATED_NAMESPACE,
@@ -119,7 +119,22 @@ BUSY_MESSAGE = ("BIO CE is busy right now: another BIO CE task is using its file
 _CHECKED: ContextVar[Grant | None] = ContextVar("bio_ce_checked_grant", default=None)
 # SDK sync workers inherit this request's context. A mutable signal also reaches
 # the event loop if encoding the final tool result fails after a durable change.
-_COMMIT: ContextVar[threading.Event | None] = ContextVar("bio_ce_commit_attempt", default=None)
+class _CommitAttempt:
+    def __init__(self):
+        self.started = False
+        self.identify: Callable[[], str | None] | None = None
+        self.validate_notice: Callable[[], None] | None = None
+
+    def message(self) -> str:
+        base = "The change may have been saved. Do not repeat it. Check the space or memory in BIO CE."
+        try:
+            revision = self.identify() if self.identify is not None else None
+        except Exception:
+            revision = None
+        return base if not revision else f"{base} Current saved revision: {revision}"
+
+
+_COMMIT: ContextVar[_CommitAttempt | None] = ContextVar("bio_ce_commit_attempt", default=None)
 
 
 class DataFolderMissing(RuntimeError):
@@ -389,6 +404,14 @@ _CURRENT_READS = {"bio_memory_search", "bio_memory_read", "bio_memory_history", 
                   "bio_memory_pending", "bio_memory_start", "bio_space_list", "bio_memory_resolve_flag"}
 
 
+def _without_match_details(answer: dict[str, Any]) -> dict[str, Any]:
+    """A match is optional information. Do not turn a final outcome into a retry."""
+    if answer["status"] == "already_exists":
+        return {"status": "already_exists",
+                "next_step": "An earlier record matched. Review its history in BIO CE."}
+    return {k: v for k, v in answer.items() if k not in ("similar", "next_step", "project_state")}
+
+
 class _StrictArgumentsServer(MCPServer):
     """v1.1 E-12 (owner 2026-12-05): a call with an argument the tool does not have is refused and names it. The tool
     argument models ignore unknown keys, so ``spcae`` for ``space`` used to be dropped and the call ran in General.
@@ -400,26 +423,35 @@ class _StrictArgumentsServer(MCPServer):
     # tool call, so the connection's card can say which client used it; it never fails a call.
     on_client: Callable[[dict[str, Any] | None], None] | None = None
 
-    prepare_state: Callable[[str, str], Callable[[], dict | None] | None] | None = None
-    recall_request: Callable[[], AbstractContextManager[Any]] | None = None
+    prepare_state: Callable[[str, str], tuple[Callable, Callable] | None] | None = None
+    read_stamp: Callable[[], object] | None = None
+    recall_request: Callable[[object], AbstractContextManager[Any]] | None = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        before = self.read_stamp() if self.read_stamp is not None and name in _CURRENT_READS else None
         grant = self.check_access() if self.check_access is not None else None
         marker = _CHECKED.set(grant)
-        commit = threading.Event() if name in _STATE_WRITES or name == "bio_space_create" else None
+        commit = _CommitAttempt() if name in _STATE_WRITES or name == "bio_space_create" else None
         token = _COMMIT.set(commit)
         try:
-            return await self._checked_call(name, arguments, context)
+            result = await self._checked_call(name, arguments, context, before)
+            if commit is not None and commit.validate_notice is not None:
+                try:
+                    commit.validate_notice()
+                except Exception:
+                    # The primary write outcome remains true. No second write or extra disclosure.
+                    answer = _without_match_details(result.structured_content)
+                    return _compact(result.model_copy(update={"structured_content": answer}))
+            return result
         except Exception:
-            if commit is not None and commit.is_set():
-                raise ToolError("The change may have been saved. Check the space or memory in BIO CE "
-                                "before trying again.") from None
+            if commit is not None and commit.started:
+                raise ToolError(commit.message()) from None
             raise
         finally:
             _COMMIT.reset(token)
             _CHECKED.reset(marker)
 
-    async def _checked_call(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+    async def _checked_call(self, name: str, arguments: dict[str, Any], context: Any, before: object) -> Any:
         if self.on_client is not None:
             try:
                 self.on_client(_client_info(context))
@@ -447,17 +479,20 @@ class _StrictArgumentsServer(MCPServer):
         # Start after the optional client note, and fence the whole response,
         # including dates, counts, project state and compact JSON formatting.
         if self.recall_request is not None and name in _CURRENT_READS:
-            with self.recall_request():
+            with self.recall_request(before):
                 return await self._dispatch_tool(name, arguments, context)
         return await self._dispatch_tool(name, arguments, context)
 
     async def _dispatch_tool(self, name: str, arguments: dict[str, Any], context: Any) -> Any:
-        attach = None
-        if self.prepare_state is not None and name in _STATE_READS | _STATE_WRITES:
+        explicit = name == "bio_memory_project_state"
+        attach = deliver = None
+        if self.prepare_state is not None and (explicit or name in _STATE_READS | _STATE_WRITES):
             requested = (arguments or {}).get("space")
             if type(requested) is str and requested.strip():
                 try:
-                    attach = self.prepare_state(name, requested)
+                    prepared = self.prepare_state(name, requested)
+                    if prepared is not None:
+                        attach, deliver = prepared
                 except Exception:
                     if name in _STATE_READS:
                         raise ToolError("Memory changed during the request; retry.") from None
@@ -468,7 +503,8 @@ class _StrictArgumentsServer(MCPServer):
                 raise
             raise ToolError("Project state unavailable.") from None
         answer = getattr(result, "structured_content", None)
-        if (attach is not None and isinstance(answer, dict)
+        original = result
+        if (not explicit and attach is not None and isinstance(answer, dict)
                 and answer.get("status") not in ("refused", "denied", "error", "unavailable")):
             try:
                 state = attach()
@@ -478,7 +514,18 @@ class _StrictArgumentsServer(MCPServer):
                 state = None  # Never turn a successful write into a retry on a secondary read.
             if state is not None:
                 result = result.model_copy(update={"structured_content": {"project_state": state, **answer}})
-        return _compact(result)
+        ready = _compact(result)
+        if explicit or result is not original:
+            try:
+                if deliver is not None and deliver(answer):
+                    return ready
+            except Exception:
+                pass
+            if explicit:
+                original = original.model_copy(update={"structured_content": {"status": "unavailable"}})
+            # Never turn a committed change into a retry for losing its optional attachment.
+            return _compact(original)
+        return ready
 
 
 def _compact(result: Any) -> Any:
@@ -742,14 +789,14 @@ def create_mcp_server(
                   "refusal has a next_step; do it. If facts conflict, ask the user. Search before you create. ")
     if access.control is not None and (scope.project, scope.namespace) == (GENERAL_PROJECT, CURATED_NAMESPACE):
         write_rule += "bio_memory_create needs space: a name from the list below, or 'General' when none fits. "
-    active_recall: ContextVar[ManagedRecall] = ContextVar("managed_recall")
+    active_recall: ContextVar[ReadFence] = ContextVar("managed_recall")
 
     def space_entries() -> list[space_list.SpaceEntry]:
         """This connection's readable spaces with their counts (v0.5 V2); empty for a fixed-scope grant."""
         control_store = access.control
         if control_store is None or (scope.project, scope.namespace) != (GENERAL_PROJECT, CURATED_NAMESPACE):
             return []
-        reader = active_recall.get(None)
+        reader = active_recall.get(None) if replacements else None
         if replacements and reader is None:
             reader = ManagedRecall(connections.store(), control_store, connection_id, access.check)
         view = RecallView(store, reader) if reader is not None else store
@@ -803,6 +850,14 @@ def create_mcp_server(
         def check_access() -> Grant | None:
             with request_activity():  # like a request: the idle release does not close the files meanwhile
                 return access.check()
+        def read_stamp():
+            try:
+                with request_activity():
+                    return access.control.access_stamp()
+            except Exception:
+                return None  # The live check is mandatory if an earlier stamp cannot be established.
+
+        server.read_stamp = read_stamp
         server.check_access = check_access
         server.on_client = _client_noter(access, request_activity)
 
@@ -814,47 +869,36 @@ def create_mcp_server(
         except LookupError:
             raise ToolError("Memory storage is unavailable.") from None
 
-    if not replacements and getattr(sys, "frozen", False):
-        # A live unfiltered stdio server must stop disclosing rows when the app migrates the store.
+    if replacements or connection_id is not None or getattr(sys, "frozen", False):
         from bio_ce.storage.project_schema import _installed
 
         @contextmanager
-        def legacy_request():
-            with request_activity():
-                try:
-                    source = connections.store()
-                    version = source.data_version()
-                    with source._read_transaction():
-                        if _installed(source._connection):
-                            raise SnapshotChangedError()
-                except Exception:
-                    raise ToolError("Memory changed during the request; retry.") from None
-            # Synchronous tools run in an SDK worker. Never hold the
-            # lifetime thread lock across its dispatch from the event loop.
-            yield
-            with request_activity():
-                try:
-                    if source is not connections.store() or source.data_version() != version:
-                        raise SnapshotChangedError()
-                except Exception:
-                    raise ToolError("Memory changed during the request; retry.") from None
-
-        server.recall_request = legacy_request
-
-    if replacements:
-        @contextmanager
-        def recall_request():
-            if not has_spaces or connection_id is None:
+        def recall_request(before):
+            if replacements and (not has_spaces or connection_id is None):
                 raise ToolError("Memory storage is unavailable.")
             try:
                 with request_activity():
                     source = connections.store()
-                    reader = ManagedRecall(source, access.control, connection_id, access.check)
+                    control = access.control
+                    if replacements:
+                        reader = ManagedRecall(source, control, connection_id, access.check)
+                    else:
+                        reader = ReadFence(source, control, connection_id)
+                        # A peer may rotate a token while the optional client note is running.
+                        if control is not None and (before is None or before != control.access_stamp()):
+                            if access.check() != _CHECKED.get():
+                                raise SnapshotChangedError()
+                            reader.validate()
+                        if getattr(sys, "frozen", False):
+                            # A running legacy process must stop disclosing after migration.
+                            with source._read_transaction():
+                                if _installed(source._connection):
+                                    raise SnapshotChangedError()
                 marker = active_recall.set(reader)
                 try:
-                    yield  # The worker takes its own activity lock.
+                    yield  # Never hold the lifetime lock across dispatch to a worker.
                     with request_activity():
-                        if source is not connections.store():
+                        if source is not connections.store() or control is not access.control:
                             raise SnapshotChangedError()
                         reader.finish(asked)
                 finally:
@@ -882,15 +926,41 @@ def create_mcp_server(
 
         projects = HandoffTools(handoff, lambda: access.control, authorize_project)
 
-        def prepare_state(name: str, space: str) -> Callable[[], dict | None] | None:
+        def prepare_state(name: str, space: str):
+            explicit = name == "bio_memory_project_state"
+            full = None
+
+            def capture():
+                source, control = connections.store(), access.control
+                return source, control, ReadFence(source, control, connection_id)
+
             with request_activity():
+                boundary = capture() if explicit else None
                 expected = projects.target(space)
             if expected is None:
                 return None
 
-            def attach() -> dict | None:
+            def deliver(answer) -> bool:
                 with request_activity():
-                    state = projects.read(space, expected)
+                    source, control, fence = boundary
+                    if source is not connections.store() or control is not access.control:
+                        return False
+                    filtered = explicit and answer.get("status") == "filtered"
+                    payload = answer.get("state") if explicit else full
+                    if not filtered and checked_state(payload, expected.space.space_id) is None:
+                        return False
+                    if projects.target(space, write=filtered) != expected:
+                        return False
+                    fence.validate()
+                    return True
+
+            def attach() -> dict | None:
+                nonlocal boundary, full
+                with request_activity():
+                    # A successful primary write legitimately changes both files.
+                    # Start this short disclosure check *after* the write, not at proposal time.
+                    boundary = capture()
+                    full = state = projects.read(space, expected)
                     if state is None or len(json.dumps(state, ensure_ascii=False).encode()) <= 2048:
                         return state
                     # Automatic context must leave room for the reply. The explicit read is complete.
@@ -903,7 +973,7 @@ def create_mcp_server(
                             break
                     return summary
 
-            return attach
+            return attach, deliver
 
         server.prepare_state = prepare_state
 
@@ -952,7 +1022,7 @@ def create_mcp_server(
             # DAY 2026-11-19 item G: say which value, as the write tools do (the texts name a field and a rule,
             # never the value itself).
             raise ToolError(f"The request is invalid: {exc}") from None
-        except sqlite3.Error:
+        except (ControlStoreError, sqlite3.Error):
             _logger.error("%s storage error", name)
             raise ToolError("Memory storage is unavailable.") from None
 
@@ -981,6 +1051,33 @@ def create_mcp_server(
         with request_activity():
             return _guarded_write(name, action, space, project, namespace, _client_info(ctx), memory_id)
 
+    def saved_revision(target: Space, mid: str, rid: str) -> str | None:
+        # A commit *attempt* proves nothing. Recover an identifier only from a fresh
+        # readable head in the original space, after both write contexts have unwound.
+        if connection_id is None or not has_spaces:
+            return None
+        with request_activity(), SQLiteMemoryStore(database_path, read_only=True) as source:
+            control = access.control
+            watch = ReadFence(source, control, connection_id)
+            grant = access.check()
+            if (grant is None or not grant.can_read or control.space(target.space_id) != target
+                    or not control.space_access(connection_id, target)[0]
+                    or (target.curated.project, target.curated.namespace) not in control.readable_scopes(connection_id)
+                    or any(row["memory_id"] == mid for row in control.open_flags())):
+                return None
+            if replacements:
+                reader = ManagedRecall(source, control, connection_id, access.check)
+                if not reader.current(target.curated, mid):
+                    return None
+                reader.validate()
+            elif getattr(sys, "frozen", False) and _installed(source._connection):
+                return None
+            current = source.read(target.curated, mid)
+            if current.revision_id != rid or access.check() != grant:
+                return None
+            watch.validate()
+            return rid
+
     def _guarded_write(name: str, action: Callable[[AutoMemoryWriter], dict[str, Any]], space: str | None,
                        project: str | None, namespace: str | None,
                        client: dict[str, Any] | None = None, memory_id: str | None = None) -> dict[str, Any]:
@@ -993,15 +1090,40 @@ def create_mcp_server(
                                    candidate_route=candidate_route)
             commit = _COMMIT.get()
             if commit is not None:
-                writer.on_commit_attempt = commit.set
+                def attempting(row):
+                    commit.started = True
+                    if row is not None:
+                        mid, rid = row.memory_id, row.revision_id
+                        commit.identify = lambda: saved_revision(resolution.space, mid, rid)
+
+                writer.on_commit_attempt = attempting
             if not replacements and getattr(sys, "frozen", False):
                 writer.require_unmigrated = True
                 writer.check_layout(connections.store())
             result = action(writer)
-            if replacements and (result.get("status") == "already_exists" or result.get("similar")):
+            if result.get("status") == "already_exists" or result.get("similar"):
                 try:
-                    reader = ManagedRecall(connections.store(), access.control, connection_id, access.check)
-                    result = reader.notice(result)
+                    source, ctl = connections.store(), access.control
+                    if replacements:
+                        reader = ManagedRecall(source, ctl, connection_id, access.check)
+                        result = reader.notice(result)
+                    else:
+                        reader = ReadFence(source, ctl, connection_id)
+                        names = {item.curated: item.display_name for item in writer._candidate_spaces()}
+                        result = reader.matching_notices(result, names, flagged_ids(ctl, source))
+
+                    def validate_notice():
+                        with request_activity():
+                            if source is not connections.store() or ctl is not access.control:
+                                raise SnapshotChangedError()
+                            reader.validate()
+
+                    if commit is not None:
+                        commit.validate_notice = validate_notice
+                except SnapshotChangedError:
+                    # The writer has returned. Even an unrelated peer's audit commit can
+                    # invalidate a cross-space notice before the formatting fence is set.
+                    return _without_match_details(result)
                 except Exception:
                     raise SnapshotChangedError() from None
             return {**_space_fields(resolution, access), **result}
@@ -1117,6 +1239,18 @@ def create_mcp_server(
                                            "see them ranked together.")
         return answer
 
+    def mark_fields(target: MemoryScope, key: str, reader: ManagedRecall | None) -> dict[str, Any]:
+        # The memory ID carries the mark across revisions. Read the text only under the
+        # ordinary scope check. The revision in the mark need not be the one requested.
+        if reader is not None:
+            marked = reader.marked(target, key)
+        else:
+            flags = guarded_read("memory mark", lambda: access.control.open_flags() if access.control else ())
+            marked = next((row["revision_id"] for row in flags if row["memory_id"] == key), None)
+        if marked is None:
+            return {}
+        return {"flags": ["wrong"], "flagged_revision_id": marked, "current_evidence": False}
+
     @server.tool()
     def bio_memory_read(
         memory_id: str,
@@ -1127,6 +1261,7 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Read one memory (its current revision unless revision_id is given).
 
+        A wrong flag applies to every revision. Do not use a marked memory as evidence.
         ``author`` is who wrote this revision and ``created_by`` who wrote the first one: kind "ai" with the AI tool
         BIO CE made the connection for, "user_app", "import", "capture", "revert", or "unknown" (written before BIO
         CE recorded authors).
@@ -1142,11 +1277,7 @@ def create_mcp_server(
         # v1.1 C: the memory's dates need its revisions (one read, also for a memory with one revision).
         history = guarded_read("bio_memory_read", lambda: store.history(target, memory_id))
         first = history[0] if history else revision
-        if reader is not None:
-            flag = reader.marked(target, memory_id)
-        else:
-            flag = _flag_in_force(access.control, store, memory_id) if revision_id is None else None
-        flagged = {"flags": ["wrong"]} if flag else {"flags": []}
+        flagged = mark_fields(target, memory_id, reader) or {"flags": []}
         return {**_revision_dict(revision), **_space_fields(resolution, access), "today": dates.today(),
                 **dates.fields(list(history)),
                 "author": shown_author(revision), "created_by": shown_author(first), **flagged, **note}
@@ -1159,7 +1290,7 @@ def create_mcp_server(
         namespace: OptionalNamespace = None,
     ) -> dict[str, Any]:
         """List every revision of a current memory, oldest first, with its source and its author (as in
-        bio_memory_read)."""
+        bio_memory_read). A wrong flag excludes all listed revisions from evidence."""
         resolution = guarded_read("bio_memory_history", lambda: resolve(space, project, namespace, write=False))
         resolution, note = found_without_space(resolution, memory_id, space, project, namespace)
         target = _curated(resolution, scope)
@@ -1169,6 +1300,11 @@ def create_mcp_server(
                   "revisions": [{**_revision_dict(revision), "author": shown_author(revision)}
                                 for revision in revisions]}
         reader = recall_reader()
+        warning = mark_fields(target, memory_id, reader)
+        if warning:
+            result.update(warning)
+            for item in result["revisions"]:
+                item.update(warning)
         if reader is not None and not reader.current(target, memory_id):
             result["current_evidence"] = False
         moves = _moves_of(memory_id)
@@ -1627,8 +1763,8 @@ def create_mcp_server(
             if asked or access.control is None:
                 return {"items": [], "asked_already": bool(asked)}
             # v1.2 (owner 2026-12-19): only a memory this connection may read can be the question.
-            question = one_question(askable(access.control, connection_id, in_force(access.control, store)),
-                                    topic or "")
+            flags = in_force(access.control, store, readable=access.control.readable_scopes(connection_id))
+            question = one_question(askable(access.control, connection_id, flags), topic or "")
             if question is None:
                 return {"items": []}
             return {"items": [question], "rule": "Ask at most one BIO CE question per conversation."}
@@ -1637,17 +1773,16 @@ def create_mcp_server(
     def one_question(found: dict[str, Any], topic: str) -> dict[str, Any] | None:
         """This server's one question (§3.5: one per server process), for bio_memory_pending and bio_memory_start."""
         reader = recall_reader()
+        if found:
+            from bio_ce.flags import QUESTIONS_FILE, mark_key, question_notes
+            from bio_ce.recalls import hooks_folder
+
+            asked_by_hook = question_notes(hooks_folder(database_path.parent) / QUESTIONS_FILE)
+            found = {k: flag for k, flag in found.items() if mark_key(flag) not in asked_by_hook}
         chosen = pick(reader.questions(found) if reader is not None else found, topic)
         if chosen is None:
             return None
-        if reader is not None:
-            reader.noting(int(chosen["flag_id"]))
-            return flag_item(chosen)
-        asked.append(int(chosen["flag_id"]))
-        try:
-            access.control.mark_flag_asked(int(chosen["flag_id"]), connection_id)
-        except (ControlStoreError, sqlite3.Error):
-            pass  # the question still goes out; only the note of it is missing
+        active_recall.get().noting(int(chosen["flag_id"]))
         return flag_item(chosen)
 
     def bio_memory_start(project: OptionalProject = None, namespace: OptionalNamespace = None) -> dict[str, Any]:
@@ -1671,7 +1806,8 @@ def create_mcp_server(
         _require_exact_scope(scope, project, namespace)
         control_store = access.control
         moment = dates.now()
-        flagged = in_force(control_store, store) if control_store is not None else {}
+        flagged = (in_force(control_store, store, readable=control_store.readable_scopes(connection_id))
+                   if control_store is not None else {})
         general_grant = control_store is not None and (scope.project, scope.namespace) == (
             GENERAL_PROJECT, CURATED_NAMESPACE)
         always: list[Space] = []
@@ -1682,7 +1818,7 @@ def create_mcp_server(
             always = [space for space, _read, _write in rows
                       if space.recall_kind == "always" and not space.is_general and not space.is_personal]
             general_name = next((space.display_name for space, _read, _write in rows if space.is_general), "General")
-            spaces = [entry.as_dict() for entry in space_list.ordered(space_entries())]
+            spaces = [{**entry.as_dict(), "description": ""} for entry in space_list.ordered(space_entries())]
         # v1.2 (owner 2026-12-19): the connection's own scope (General for most) is recalled and counted only when it
         # may read it, by the same rule as the question; anything unclear recalls nothing of it.
         own = control_store is None  # a connection-less server serves the one scope it was started for
@@ -1784,7 +1920,9 @@ def create_mcp_server(
                 grant = access.check()
                 if grant is None or not grant.can_write:
                     return hidden
-                flag = _flag_in_force(control_store, store, memory_id)
+                candidates = [f for f in control_store.open_flags() if f["memory_id"] == memory_id]
+                flag = in_force(control_store, store, candidates,
+                                readable=control_store.readable_scopes(connection_id)).get(memory_id)
                 if flag is None or not askable(control_store, connection_id, {memory_id: flag}):
                     return hidden
                 resolution = resolve(None, str(flag["project"]), str(flag["namespace"]), write=True)
@@ -1798,7 +1936,19 @@ def create_mcp_server(
                     return hidden
             except (ControlStoreError, sqlite3.Error, ToolError, SnapshotChangedError):
                 return hidden
-            return {"status": "user_action_required", "memory_id": memory_id, "next_step": FLAG_NEXT_STEP}
+            current_id = flag["revision"].revision_id
+            if expected_revision_id is not None and current_id != expected_revision_id:
+                return {"status": "review_changed",
+                        "next_step": "Read the current version in BIO CE before making a new suggestion."}
+            instructions = {
+                "kept": "Suggest clearing the mark only if the existing text is correct.",
+                "fixed": "Show the proposed correction in chat. Leave the existing text marked.",
+                "retract": "Explain the proposed retraction in chat. Do not delete the memory.",
+            }
+            return {"status": "user_action_required", "memory_id": memory_id,
+                    "proposal": {"action": outcome, "revision_id": current_id,
+                                 "flagged_revision_id": flag["revision_id"], "stored": False, "applied": False},
+                    "next_step": instructions[outcome] + " Nothing was submitted to the app. " + FLAG_NEXT_STEP}
 
         return guarded_read("bio_memory_resolve_flag", guidance)
 
@@ -2025,16 +2175,6 @@ def _readable(access: "_Access") -> bool:
     except (ControlStoreError, sqlite3.Error):
         return False
 
-
-def _flag_in_force(control: ControlStore | None, store, memory_id: str) -> dict[str, Any] | None:
-    """The person's "wrong" flag on this memory, while in force (LLM-only stage 1); None otherwise or on any error."""
-    if control is None:
-        return None
-    try:
-        flags = [flag for flag in control.open_flags() if flag["memory_id"] == memory_id]
-        return in_force(control, store, flags).get(memory_id) if flags else None
-    except Exception:  # noqa: BLE001 - a read never fails because of the flag
-        return None
 
 
 def _client_info(ctx: Context | None) -> dict[str, Any] | None:

@@ -127,29 +127,54 @@ def test_restore_confirmation_includes_the_actual_evidence_it_will_use(app):
     assert "Use the local format." in document and "Decision" in document and app.ref.revision_id in document
 
 
-def test_a_hidden_head_can_be_withdrawn_without_revealing_body_or_sources(app, monkeypatch):
-    from bio_ce import project_state
+def test_owner_withdrawal_confirms_only_the_target_without_rescreening_history(app, monkeypatch):
+    from bio_ce import memory_policy, project_state
 
-    previous = project_state.detect_secrets
-    monkeypatch.setattr(project_state, "detect_secrets", lambda text: PRIVATE in text or previous(text))
+    def unexpected(*_):
+        pytest.fail("Local management must not screen approved text again")
+
+    for module in (memory_policy, project_state):
+        for name in ("detect_secrets", "detect_injection"):
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, unexpected)
     assert app.run("withdraw") == "WITHDRAWN"
-    document = app.ui.confirmations[0][1]
-    assert app.head in document and "현재 필터에 따라 내용을 숨겼습니다" in document
-    assert PRIVATE not in document and app.ref.memory_id not in document
+    current, prior = app.ui.entries
+    assert PRIVATE + " current" in current.document and PRIVATE + " before" in prior.document
+    assert app.ref.memory_id in current.document and "Use the local format." in current.document
+    (action, document), = app.ui.confirmations
+    assert action == "withdraw" and app.head in document and app.first not in document
+    assert app.space.space_id in document and app.space.display_name in document
+    for value in (PRIVATE, app.ref.memory_id, app.ref.revision_id, "Decision", "Use the local format."):
+        assert value not in document
+    assert app.ui.closed and app.ui.text is None
+    assert app.ledger._chain()[1:] == [app.head, app.first]
     assert app.ledger.head().action == "withdraw"
 
 
-def test_a_filtered_historical_revision_cannot_be_restored_or_displayed(app, monkeypatch):
-    from bio_ce import project_state
+def test_owner_can_view_history_but_filtered_restore_stops_before_confirmation(app, monkeypatch):
+    from bio_ce import memory_policy, project_state
 
     with app.store.together():
-        app.ledger.withdraw(app.head)
-    previous = project_state.detect_secrets
-    monkeypatch.setattr(project_state, "detect_secrets", lambda text: PRIVATE in text or previous(text))
+        withdrawn = app.ledger.withdraw(app.head)
+    previous = memory_policy.detect_secrets
+    screened = []
+
+    def stricter(*values):
+        assert app.ui.entries, "Content screening started before the owner chose restore"
+        if any(PRIVATE in (value or "") for value in values):
+            screened.append(True)
+            return ("synthetic",)
+        return previous(*values)
+
+    for module in (memory_policy, project_state):
+        if hasattr(module, "detect_secrets"):
+            monkeypatch.setattr(module, "detect_secrets", stricter)
     assert app.run("restore", app.first) == "UNAVAILABLE"
-    hidden = next(entry for entry in app.ui.entries if entry.revision == app.first)
-    assert "현재 필터에 따라 내용을 숨겼습니다" in (hidden.document or "")
-    assert PRIVATE not in hidden.document and not app.ui.confirmations
+    prior = next(entry for entry in app.ui.entries if entry.revision == app.first)
+    assert prior.action == "approve" and PRIVATE + " before" in prior.document
+    assert app.ref.revision_id in prior.document and "Use the local format." in prior.document
+    assert screened and not app.ui.confirmations and app.ui.closed and app.ui.text is None
+    assert app.ledger._chain() == [withdrawn, app.head, app.first]
 
 
 def test_excluded_item_drops_its_evidence_but_keeps_the_previous_reference():

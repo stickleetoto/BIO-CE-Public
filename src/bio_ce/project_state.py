@@ -142,7 +142,9 @@ def _encode_fields(space: str, tasks: tuple[Task, ...], items: tuple[Item, ...])
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class ProjectState:
+class _StoredFields:
+    """Canonical local history. Not an admissible proposal or an AI response."""
+
     space: str
     tasks: tuple[Task, ...]
     items: tuple[Item, ...]
@@ -173,14 +175,6 @@ class ProjectState:
             item_keys.add(item.key)
         _bound(len(self.encode()), 32 * 1024, "bytes")
 
-        # A policy match must never mask damage in a later field.
-        _key_policy(self.space)
-        for task in self.tasks:
-            _key_policy(task.key)
-            _text_policy(task.title, "title")
-        for item in self.items:
-            item._policy()
-
     def encode(self) -> bytes:
         """All fields, list order and metadata included. No rewriting after review."""
         return _encode_fields(self.space, self.tasks, self.items)
@@ -188,6 +182,21 @@ class ProjectState:
     @property
     def sources(self) -> tuple[Evidence, ...]:
         return tuple(dict.fromkeys(item.source for item in self.items if item.source is not None))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProjectState(_StoredFields):
+    """A candidate for admission or disclosure must also pass the current content policy."""
+
+    def __post_init__(self) -> None:
+        _StoredFields.__post_init__(self)
+        # A policy match must never mask damage in a later field.
+        _key_policy(self.space)
+        for task in self.tasks:
+            _key_policy(task.key)
+            _text_policy(task.title, "title")
+        for item in self.items:
+            item._policy()
 
 
 @dataclass(frozen=True, slots=True, repr=False)

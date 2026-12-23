@@ -130,7 +130,10 @@ class WrongFlagTests(_Fixture):
                 context = json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"]
                 recalled, _sep, question = context.partition("marked wrong")
                 self.assertNotIn("The user deploys on Fridays.", recalled, "not among the recalled memories")
-                self.assertIn("The user deploys on Fridays.", question, "only as the one question about it")
+                if grant == self.codex:
+                    self.assertIn("The user deploys on Fridays.", question, "only as the one question about it")
+                else:
+                    self.assertEqual(question, "", "a second host must not repeat the unanswered question")
 
         async def read(client):
             return payload(await client.call_tool("bio_memory_read", {"memory_id": self.deploy.memory_id}))

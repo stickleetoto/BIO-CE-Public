@@ -36,7 +36,7 @@ import re
 import sqlite3
 import sys
 import time
-from typing import Any, Iterable, Iterator, Mapping, TextIO
+from typing import Any, Callable, Iterable, Iterator, Mapping, TextIO
 
 from bio_ce.control_store import (
     DEFAULT_NAMESPACE,
@@ -48,7 +48,7 @@ from bio_ce.control_store import (
     control_database_for,
 )
 from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind
-from bio_ce.flags import askable, in_force, item as flag_item, pick
+from bio_ce.flags import QUESTIONS_FILE, askable, in_force, item as flag_item, mark_key, pick, question_notes
 from bio_ce import dates, no_data, space_list
 from bio_ce.memory_policy import POLICY_TEXT
 from bio_ce.project_handoff import ProjectHandoff, checked_state
@@ -434,10 +434,8 @@ def _state_line(handoff: ProjectHandoff, connection_id: str, space_id: str) -> s
 
 def build_context(request: HookRequest, payload: Mapping[str, Any], *,
                   handoff: ProjectHandoff | None = None, replacements: bool = False) -> str:
-    if not replacements:
-        return _build_context(request, payload, handoff, False)
     try:
-        return _build_context(request, payload, handoff, True)
+        return _build_context(request, payload, handoff, replacements)
     except Exception:
         # No partial disclosure and no fallback to legacy rows on a failed authority check.
         return ""
@@ -450,8 +448,7 @@ def _build_context(request, payload, handoff, replacements):
     with ExitStack() as resources:
         control = ControlStore.for_reading(control_path)  # D-111: no write lock for a reader
         resources.callback(control.close)
-        watch = replacements or (request.event == SESSION_START and handoff is not None)
-        stamp = control.access_stamp() if watch else None
+        stamp = control.access_stamp()
         try:
             grant = control.authenticate(request.connection_id, request.token)
         except AccessDenied:
@@ -466,20 +463,10 @@ def _build_context(request, payload, handoff, replacements):
         general_grant = (grant.project, grant.namespace) == (DEFAULT_PROJECT, DEFAULT_NAMESPACE)
         cwd = str(payload.get("cwd") or "")
         folder = folder_space(control, grant.connection_id, cwd) if general_grant else False
-        try:
-            open_flags = control.open_flags()  # LLM-only stage 1: the person's "wrong" flags
-        except Exception:  # noqa: BLE001 - recall goes on without them (an older control file)
-            open_flags = ()
-        # v1.2 (owner 2026-12-19): only a memory this connection may read can be the question (every flag still
-        # keeps its memory out of recall).
-        askable_ids = set(askable(control, grant.connection_id,
-                                  {str(flag["memory_id"]): flag for flag in open_flags}))
-        # v1.2 (owner 2026-12-19): the connection's own scope (General for most) is recalled only when it may read
-        # it, by the same rule; anything unclear recalls nothing of it.
-        try:
-            own = (grant.project, grant.namespace) in control.readable_scopes(grant.connection_id)
-        except Exception:  # noqa: BLE001
-            own = False
+        # An unavailable mark store cannot be interpreted as an empty one.
+        open_flags = control.open_flags()
+        readable = control.readable_scopes(grant.connection_id)
+        own = (grant.project, grant.namespace) in readable
         space_rows, aliases = [], {}
         if general_grant:
             try:  # v0.5 V2: the space list (name, description, kind, count) and the "always" spaces
@@ -489,15 +476,11 @@ def _build_context(request, payload, handoff, replacements):
         # Recalled in every conversation besides General (which the grant's own scope already is), Personal never.
         always = [space for space, _read, _write in space_rows
                   if space.recall_kind == "always" and not space.is_general and not space.is_personal]
-        if not watch:
-            resources.close()  # Keep the legacy reader lifetime without a session handoff.
         scope = MemoryScope(grant.project, grant.namespace)
         store = resources.enter_context(SQLiteMemoryStore(request.database, read_only=True))
-        version = store.data_version() if watch else None
+        version = store.data_version()
 
         def unchanged() -> bool:
-            if not watch:
-                return True
             try:
                 # Compare on the original handles. A revoke followed by a regrant
                 # can leave the same visible grant and folder at both endpoints.
@@ -515,7 +498,7 @@ def _build_context(request, payload, handoff, replacements):
             state_line = _state_line(handoff, grant.connection_id, folder.space.space_id)
             if not unchanged():
                 return ""
-        flagged = in_force(None, store, open_flags) if open_flags else {}
+        flagged = in_force(None, store, open_flags, readable=readable)
         reader = None
         view = store
         if replacements:
@@ -549,23 +532,23 @@ def _build_context(request, payload, handoff, replacements):
                                       own=own)
         if not unchanged():
             return ""
-        questions = {key: flag for key, flag in flagged.items() if key in askable_ids}
+        questions = askable(control, grant.connection_id, flagged)
         if reader is not None:
             questions = reader.questions(questions)
             reader.validate()
-        result = _with_question(context, request, payload, questions,
+        result = _with_question(context, request, payload, questions, valid=unchanged,
                                 limit=SESSION_CONTEXT_LIMIT if state_line else None)
         if reader is not None:
             reader.validate()
         return result if unchanged() else ""
 
 
-QUESTIONS_FILE = "questions.json"  # runtime/hooks: session hashes that got their one question (no text)
 QUESTIONS_KEPT = 500
 
 
 def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any],
-                   flagged: Mapping[str, Mapping[str, Any]], *, limit: int | None = None) -> str:
+                   flagged: Mapping[str, Mapping[str, Any]], *, valid: Callable[[], bool],
+                   limit: int | None = None) -> str:
     """At most one BIO CE question per conversation (owner 2026-11-22): at session start the most related flagged
     memory; on a message, one that shares words with it, only if this session had none yet."""
     if not flagged:
@@ -576,13 +559,10 @@ def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any
     if not session:
         return context
     path = hooks_folder(request.database.parent) / QUESTIONS_FILE
-    try:
-        asked = json.loads(path.read_text(encoding="utf-8"))
-        asked = asked if isinstance(asked, dict) else {}
-    except (OSError, ValueError):
-        asked = {}
+    asked = question_notes(path)
     if session in asked:
         return context
+    flagged = {key: flag for key, flag in flagged.items() if mark_key(flag) not in asked}
     if request.event == SESSION_START:
         topic = " ".join(Path(str(payload.get("cwd") or "")).parts[-2:])
         chosen = pick(flagged, topic)
@@ -600,10 +580,16 @@ def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any
     lines.append(question["question"])
     if limit is not None and len("\n".join(lines)) > limit:
         return context  # An omitted question must not consume the session's one opportunity.
-    asked[session] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if not valid():
+        return ""
+    asked[session] = asked[mark_key(chosen)] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        _write_runtime_json(path, dict(sorted(asked.items(), key=lambda pair: pair[1])[-QUESTIONS_KEPT:]))
+        recent = sorted(asked.items(), key=lambda pair: pair[1])
+        # Preserve the session allowance independently of the per-mark receipts.
+        notes = {k: v for is_mark in (False, True)
+                 for k, v in [(k, v) for k, v in recent if k.startswith("mark-") == is_mark][-QUESTIONS_KEPT:]}
+        _write_runtime_json(path, notes)
     except Exception:  # noqa: BLE001 - the question goes out; only the note of it is missing
         pass
     return "\n".join(lines)

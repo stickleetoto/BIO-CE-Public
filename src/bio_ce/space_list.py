@@ -5,7 +5,7 @@
 
 Name, description, kind (always / project / personal) and how many memories, for the spaces this connection may
 read. The server instructions and the session-start hook show at most ``LIST_LIMIT`` (always first, then the
-folder's project space, then by count) with descriptions cut at ``DESCRIPTION_LIMIT``; ``bio_space_list`` gives all.
+folder's project space, then by count) with names and counts. Only an explicit query returns descriptions as data.
 Personal is listed only when the connection may read it, without a count.
 """
 
@@ -81,12 +81,9 @@ def describe(items: Iterable[SpaceEntry], *, folder_space_id: str | None = None,
         if entry.kind == "personal":
             lines.append(f"- {entry.space.display_name} — personal: only when the user raises a personal matter")
             continue
-        description = entry.space.description
-        if len(description) > DESCRIPTION_LIMIT:
-            description = description[: DESCRIPTION_LIMIT - 1].rstrip() + "…"
+        # There is no trusted authorship record for descriptions, including those from older apps.
         also = f" (also: {', '.join(entry.aliases)})" if entry.aliases else ""
-        lines.append(f"- {entry.space.display_name}{also} — {entry.kind} — {entry.count} memories"
-                     + (f" — {description}" if description else ""))
+        lines.append(f"- {entry.space.display_name}{also} — {entry.kind} — {entry.count} memories")
     if len(listed) > limit:
         lines.append(f"- …and {len(listed) - limit} more spaces: call bio_space_list for all of them.")
     return lines

@@ -139,7 +139,7 @@ class AutoMemoryWriter:
         self._route = candidate_route
         self._revalidate = revalidate
         self.require_unmigrated = False
-        self.on_commit_attempt: Callable[[], None] | None = None
+        self.on_commit_attempt: Callable[[MemoryRevision | None], None] | None = None
         self.database = Path(database).expanduser().resolve()
         self.control = control
         self.scope = scope
@@ -160,11 +160,11 @@ class AutoMemoryWriter:
             if _installed(store._connection):
                 raise AccessDenied("Project settings changed. Reconnect this host before writing.")
 
-    def committing(self) -> None:
+    def committing(self, revision: MemoryRevision | None = None) -> None:
         # Two independent databases. Once memory COMMIT starts, even an error in
         # the subsequent control COMMIT cannot guarantee an unchanged memory.
         if self.on_commit_attempt is not None:
-            self.on_commit_attempt()
+            self.on_commit_attempt(revision)
 
     def create(
         self,
@@ -336,13 +336,15 @@ class AutoMemoryWriter:
                     self.control.record(host=host, connection_id=self.connection_id, action="create",
                                         outcome="created", memory_id=revision.memory_id,
                                         revision_id=revision.revision_id, title=title, detail=detail)
-                    if trial:
+                    # A mark can arrive after ranking. Never recommend that source for a cleanup.
+                    if decision.similar:
                         marked = {flag["memory_id"] for flag in self.control.open_flags()}
-                        similar = self._similar_notice(store, (m for m in decision.similar if m not in marked), where)
+                        eligible = (key for key in decision.similar if key not in marked)
+                        similar = self._similar_notice(store, eligible, where,
+                                                       expected=None if trial else dict(existing))
                     else:
-                        # Only revisit the specific notices while their spaces are still authorized.
-                        similar = self._similar_notice(store, decision.similar, where, expected=dict(existing))
-                    self.committing()
+                        similar = []
+                    self.committing(revision)
                 break
         finally:
             store.close()
@@ -359,6 +361,9 @@ class AutoMemoryWriter:
         self.control.record(host=host, connection_id=self.connection_id, action="create", outcome="duplicate",
                             memory_id=memory_id, title=title, detail={**detail, "existing_space": space.space_id})
         current = store.read(space.curated, memory_id)
+        if self._open_mark(memory_id):
+            return {"status": "already_exists",
+                    "next_step": "An earlier record matched. Review its history in BIO CE."}
         result = {"status": "already_exists", "memory_id": current.memory_id, "revision_id": current.revision_id,
                   "existing_space": space.display_name, "reasons": list(reasons)}
         if space.curated != self.scope:  # M16: the same text in another space the connection can read
@@ -509,10 +514,8 @@ class AutoMemoryWriter:
         store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
-            if self._open_mark(memory_id):
-                return self._refused(host, "update", "marked_wrong", memory_id=memory_id)
-            if current.revision_id != expected_revision_id:
-                return self._stale(host, "update", current)
+            if self._open_mark(memory_id) or current.revision_id != expected_revision_id:
+                return self._confirm_refusal(store, host, "update", memory_id, expected_revision_id)
             decision = decide_update(
                 title=title, content=content, change_type=change_type, confidence=confidence, evidence=evidence,
                 current_text=_candidate_text(current),
@@ -528,9 +531,9 @@ class AutoMemoryWriter:
                 with self.control.held_write(), store.together():
                     self.check_layout(store)
                     self._candidate_spaces()
+                    live = store.read(self.scope, memory_id)
                     if self._open_mark(memory_id):
                         return self._refused(host, "update", "marked_wrong", memory_id=memory_id)
-                    live = store.read(self.scope, memory_id)
                     if live.revision_id != expected_revision_id:
                         return self._stale(host, "update", live)
                     self.control.record(host=host, connection_id=self.connection_id, action="update",
@@ -543,6 +546,7 @@ class AutoMemoryWriter:
             try:
                 with self.control.held_write(), store.together():
                     self.check_layout(store)
+                    store.read(self.scope, memory_id)
                     refused = self._change_refusal(host, "update", memory_id, other)
                     if refused is not None:
                         return refused
@@ -556,9 +560,9 @@ class AutoMemoryWriter:
                     self.control.record(host=host, connection_id=self.connection_id, action="update",
                                         outcome="updated", memory_id=memory_id, revision_id=revision.revision_id,
                                         title=title, detail=detail)
-                    self.committing()
+                    self.committing(revision)
             except RevisionConflictError:
-                return self._stale(host, "update", store.read(self.scope, memory_id))
+                return self._confirm_refusal(store, host, "update", memory_id, expected_revision_id)
         finally:
             store.close()
         return self._redacted({"status": "updated", "memory_id": memory_id, "revision_id": revision.revision_id,
@@ -574,10 +578,8 @@ class AutoMemoryWriter:
         store = SQLiteMemoryStore(self.database)
         try:
             current = store.read(self.scope, memory_id)
-            if current.revision_id != expected_revision_id:
-                return self._stale(host, "retract", current)
-            if self._open_mark(memory_id):
-                return self._refused(host, "retract", "marked_wrong", memory_id=memory_id)
+            if current.revision_id != expected_revision_id or self._open_mark(memory_id):
+                return self._confirm_refusal(store, host, "retract", memory_id, expected_revision_id)
             other = self._other_author(current)
             detail = self._detail(reason=reason)
             if other:
@@ -585,6 +587,7 @@ class AutoMemoryWriter:
             try:
                 with self.control.held_write(), store.together():
                     self.check_layout(store)
+                    store.read(self.scope, memory_id)
                     refused = self._change_refusal(host, "retract", memory_id, other)
                     if refused is not None:
                         return refused
@@ -595,11 +598,24 @@ class AutoMemoryWriter:
                                         title=current.title, detail=detail)
                     self.committing()
             except RevisionConflictError:
-                return self._stale(host, "retract", store.read(self.scope, memory_id))
+                return self._confirm_refusal(store, host, "retract", memory_id, expected_revision_id)
         finally:
             store.close()
         return {"status": "retracted", "memory_id": memory_id, "revision_id": revision.revision_id,
                 "restorable": True}
+
+    def _confirm_refusal(self, store: SQLiteMemoryStore, host: str, action: str, memory_id: str,
+                         expected: str) -> dict[str, Any]:
+        # Even a refusal can reveal a revision or a user decision. Check both files again.
+        with self.control.held_write(), store.together():
+            self.check_layout(store)
+            self._candidate_spaces()
+            live = store.read(self.scope, memory_id)
+            if self._open_mark(memory_id):
+                return self._refused(host, action, "marked_wrong", memory_id=memory_id)
+            if live.revision_id != expected:
+                return self._stale(host, action, live)
+            raise SnapshotChangedError()
 
     def _open_mark(self, memory_id: str) -> bool:
         # Called for a live memory. A failed control query must never grant permission.

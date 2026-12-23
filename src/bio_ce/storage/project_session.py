@@ -59,6 +59,8 @@ class ReviewedSource:
     body: str
     author: str
     ai_written: bool
+    # Part of the volatile receipt, never included in the AI response or rendered as text.
+    continuity: tuple = ()
 
 
 def _digest(rows):
@@ -117,6 +119,21 @@ def require_evidence(store: SQLiteMemoryStore, control: ControlStore, space: Spa
         raise Unavailable() from None
 
 
+def _continuity(store, control, ref):
+    """Detect a round trip even if both endpoints have the same visible scope and revision."""
+    key = (ref.memory_id,)
+    stamp = store._connection.execute(
+        "SELECT updated_at FROM memories WHERE memory_id=? AND current_revision_id=?",
+        (*key, ref.revision_id)).fetchone()
+    _require(stamp is not None)
+    last_move = control._connection.execute(
+        "SELECT move_id,undone_by FROM space_moves WHERE memory_id=? ORDER BY rowid DESC LIMIT 1", key).fetchone()
+    last_mark = control._connection.execute(
+        "SELECT flag_id,status,closed_at FROM memory_flags WHERE memory_id=? ORDER BY flag_id DESC LIMIT 1",
+        key).fetchone()
+    return stamp[0], tuple(last_move or ()), tuple(last_mark or ())
+
+
 def _target(control, cid, sid, token, *, display=False, write=False):
     if display:
         grant = control.grant(cid)
@@ -159,15 +176,17 @@ class ProjectReader:
                     SQLiteMemoryStore(self.database, read_only=True) as store:
                 initial = control.access_stamp(), store.data_version()
                 target = _target(control, self._cid, space_id, self._token, write=filtered)
-                current = StateLedger(store, space_id).head()
-                if current is None or current.filtered != filtered:
+                record = StateLedger(store, space_id)._internal_head()
+                if record is None or record.state is None:
+                    return None
+                # A filtered ID can itself disclose the existence of an invalid source.
+                require_evidence(store, control, target[1], record.state)
+                current = record.screened()
+                if current.filtered != filtered:
                     return None
                 if filtered:
                     result = current.revision
                 else:
-                    if current.state is None:
-                        return None
-                    require_evidence(store, control, target[1], current.state)
                     when = datetime.fromisoformat(current.recorded_at)
                     result = {"revision": current.revision, "author": current.author.split(".")[0],
                               "updated_at": current.recorded_at,
@@ -255,7 +274,8 @@ class ProjectSession:
                 SQLiteMemoryStore(self._database, read_only=True) if self._display else _ExistingMemories(self._database))
             self._presented = None
             self._ledger = StateLedger(self._store, b.space)
-            self._initial = self._ledger.head()
+            self._original = self._ledger._internal_head()
+            self._initial = self._original.screened() if self._original is not None else None
             self._before = None if self._initial is None else self._initial.state
             self._filtered = self._initial is not None and self._initial.filtered
             _require(self._initial is None or self._before is not None or self._filtered)
@@ -294,11 +314,23 @@ class ProjectSession:
         if self._other:
             window = timedelta(minutes=BRAKE_WINDOW_MINUTES)
             _require(control.changes_since(b.connection, window, kind=BRAKE_EDIT) < BRAKE_LIMITS[BRAKE_EDIT])
-        _require(self._initial == self._ledger.head())
+        previous = self._ledger._internal_head()
+        _require(self._original == previous)
+        if previous is not None:
+            _require(self._initial == previous.screened())
+            if self._filtered:
+                # Recheck the hidden target without disclosing its evidence to the proposing host.
+                checked = require_evidence(store, control, self._target[1], previous.state)
+                # Retain only the continuity stamp here. Hidden sources are never
+                # added to the displayed evidence or the proposal's visible refs.
+                hidden = tuple(_continuity(store, control, row.ref) for row in checked)
+                _require(hidden == getattr(self, "_hidden_continuity", hidden))
+                self._hidden_continuity = hidden
         rows = {}
         for state in (self._before, self._proposal):
             if state is not None:
                 for row in require_evidence(store, control, self._target[1], state):
+                    row = replace(row, continuity=_continuity(store, control, row.ref))
                     _require(rows.setdefault(row.ref, row) == row)
         result = tuple(rows.values())
         _require(result == getattr(self, "_evidence", result))
@@ -373,7 +405,7 @@ class ProjectSession:
     def close(self):
         self._closed = True
         self._token = self._proposal = self._before = self._initial = None
-        self._evidence = self._presented = None
+        self._original = self._hidden_continuity = self._evidence = self._presented = None
         try:
             self._handles.close()
         except Exception:

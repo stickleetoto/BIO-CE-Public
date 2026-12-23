@@ -91,10 +91,11 @@ author in **Approved history**. **Withdraw current state** takes the current sta
 After withdrawal, select an eligible earlier revision and use **Restore this revision as a new
 state** to review it again. Missing or changed evidence can make a revision unavailable.
 
-If a stricter content filter hides an approved revision, its ID remains visible. You can withdraw
-a hidden current revision. Approving a new proposal against that revision **replaces the entire
-state**. Review the full proposal carefully because the hidden text is unavailable for comparison.
-You cannot restore a hidden revision while the filter blocks it.
+A stricter content filter still lets you inspect approved history and withdraw the current
+revision in the app. Access and integrity checks still apply. Check the revision ID in the
+withdrawal prompt. BIO CE checks the current filter before passing text to an AI. An explicit
+read by a writer may return only `filtered` and the revision ID. A new proposal **replaces the
+entire state**, so check for omissions in the app. A blocked revision cannot be restored.
 
 **Permanently erase all state history** affects every state revision in that space. Existing
 backups remain. If BIO CE reports pending disk cleanup, physical cleanup is still outstanding.

@@ -170,6 +170,21 @@ class _Data(unittest.TestCase):
         path = database.parent / "runtime" / "hooks" / "questions.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
+    def fresh_questions(self, name: str, key: str, *marked: str):
+        # Asking consumes the mark across conversations. Give each surface an unasked copy.
+        for surface in ("start", "pending", "session-start", "user-prompt"):
+            db = self.copy(*marked)
+            if surface == "start":
+                result = self.server(db, name)("bio_memory_start")
+            elif surface == "pending":
+                result = self.server(db, name)("bio_memory_pending", topic=TOPIC[key])
+            else:
+                event = SESSION_START if surface == "session-start" else USER_PROMPT
+                result = False, self.hook(db, name, event, surface, TOPIC[key])
+            if surface in ("start", "pending"):
+                self.assertEqual(self.flag_row(db, key)["asked_by"], self.connections[name][0])
+            yield surface, db, result
+
     def surfaces(self, database: Path, name: str, key: str, session: str) -> dict[str, tuple[bool, str]]:
         """Each surface on its own conversation: start, pending, the session-start and the user-prompt hook."""
         return {"start": self.server(database, name)("bio_memory_start"),
@@ -219,18 +234,18 @@ class ForbiddenQuestionTests(_Data):
 
     def test_a_forbidden_mark_does_not_use_up_the_conversations_question(self):
         # Beta Vault's mark is older (it would be chosen first); lim_row may read only Alpha App's.
-        database = self.copy("beta", "alpha")
-        for surface, (_error, text) in self.surfaces(database, "lim_row", "alpha", "mixed").items():
-            if surface == "user-prompt":
-                continue
+        for surface, database, (error, text) in self.fresh_questions("lim_row", "alpha", "beta", "alpha"):
+            self.assertFalse(error, surface)
+            self.assertIsNone(self.flag_row(database, "beta")["asked_by"])
             self.assertIn("qxalphatitle", text, surface)
             self.assertEqual(leaked(text, "beta"), [], surface)
+        database = self.copy("beta", "alpha")
         # a prompt that matches only the forbidden memory: no question, and the conversation keeps its question
         self.assertEqual(leaked(self.hook(database, "lim_row", USER_PROMPT, "later", TOPIC["beta"]), "beta"), [])
         self.assertNotIn(QUESTION_WORDS, self.hook(database, "lim_row", USER_PROMPT, "later", TOPIC["beta"]))
         self.assertIn("qxalphatitle", self.hook(database, "lim_row", USER_PROMPT, "later", TOPIC["alpha"]))
         self.assertIsNone(self.flag_row(database, "beta")["asked_by"])
-        self.assertEqual(self.flag_row(database, "alpha")["asked_by"], self.connections["lim_row"][0])
+        self.assertIsNone(self.flag_row(database, "alpha")["asked_by"])  # Hooks never write to the DB.
 
     def test_a_connection_that_reads_both_still_gets_the_oldest_first(self):
         database = self.copy("beta", "alpha")
@@ -268,12 +283,11 @@ class AllowedQuestionTests(_Data):
     def test_a_memory_the_connection_may_read_still_gives_its_question(self):
         for name, key in self.ALLOWED:
             with self.subTest(connection=name, marked=key):
-                database = self.copy(key)
-                for surface, (error, text) in self.surfaces(database, name, key, f"{name}-{key}").items():
+                for surface, database, (error, text) in self.fresh_questions(name, key, key):
                     self.assertFalse(error, f"{surface}: {text[:300]}")
                     self.assertIn(MEMORIES[key][1].split()[-1], text, surface)
                     self.assertIn(MEMORIES[key][0], text, surface)
-                self.assertEqual(self.flag_row(database, key)["asked_by"], self.connections[name][0])
+                    self.assertEqual(self.flag_row(database, key)["status"], "open")
 
 
 class MoveHistoryTests(_Data):

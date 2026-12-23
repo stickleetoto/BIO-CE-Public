@@ -4,7 +4,7 @@
 
 import json
 
-from bio_ce.project_state import Evidence, InvalidState, Item, ProjectState, Task, _encode_fields, _PolicyRejected
+from bio_ce.project_state import Evidence, InvalidState, Item, ProjectState, Task, _PolicyRejected, _StoredFields
 
 
 def _item(fields: dict) -> Item:
@@ -18,14 +18,21 @@ def _item(fields: dict) -> Item:
 
 def decode_state(payload: bytes) -> ProjectState:
     """Proposals and writes must satisfy the current policy, including on replay."""
-    state = _decode_stored_state(payload)
+    state = _screen_state(_parse_stored_state(payload))
     if state is None:
         raise InvalidState("payload")
     return state
 
 
-def _decode_stored_state(payload: bytes) -> ProjectState | None:
-    """None means canonical but withheld. Never return an unfiltered state object."""
+def _screen_state(value: _StoredFields) -> ProjectState | None:
+    try:
+        return ProjectState(value.space, value.tasks, value.items)
+    except _PolicyRejected:
+        return None
+
+
+def _parse_stored_state(payload: bytes) -> _StoredFields:
+    """For local management only. Reject malformed, hidden and non-canonical fields."""
     if type(payload) is not bytes or not 0 < len(payload) <= 32 * 1024:
         raise InvalidState("payload")
     try:
@@ -35,13 +42,10 @@ def _decode_stored_state(payload: bytes) -> ProjectState | None:
                 and len(value["tasks"]) <= 8 and len(value["items"]) <= 48):
             tasks = tuple(Task(**t) for t in value["tasks"])
             items = tuple(_item(x) for x in value["items"])
-            try:
-                state = ProjectState(value["space"], tasks, items)
-            except _PolicyRejected:
-                state = None
+            state = _StoredFields(value["space"], tasks, items)
             # Missing fields, duplicate keys and alternate encodings remain
             # invalid even when policy also rejects the represented content.
-            if _encode_fields(value["space"], tasks, items) == payload:
+            if state.encode() == payload:
                 return state
     except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
         pass
