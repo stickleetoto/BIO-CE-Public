@@ -320,6 +320,23 @@ class RealLockTests(unittest.TestCase):
                 return first, second, third, took
         return asyncio.run(run())
 
+    def test_idle_stamp_does_not_spend_a_second_store_open_on_a_busy_file(self):
+        releases = []
+        server, close = create_mcp_server(self.database, connection_id=self.cid, token=self.token,
+                                         release_hook=releases)
+        self.addCleanup(close)
+        for release in releases:
+            release()
+        # Model a single store open exhausting the normal busy wait. Only the
+        # real per-call grant check gets that wait, never the optional stamp.
+        error = sqlite3.OperationalError("database is locked")
+        with mock.patch.object(mcp_server, "_open_control", side_effect=error) as opened, \
+                mock.patch.object(mcp_server, "CHECK_RETRY_SECONDS", 0):
+            with self.assertRaises(mcp_server.ToolError) as raised:
+                asyncio.run(server.call_tool("bio_memory_search", {"query": "x"}))
+        self.assertEqual(str(raised.exception), mcp_server.BUSY_MESSAGE)
+        self.assertEqual(opened.call_count, 1)
+
     def test_held_shorter_than_the_wait_the_call_works(self):
         first, second, third, _took = self.run_call(0.5)
         for result in (first, second, third):

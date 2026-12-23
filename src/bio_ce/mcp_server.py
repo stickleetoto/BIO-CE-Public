@@ -243,6 +243,12 @@ class _Connections:
                     raise ToolError(str(exc)) from None
             return self._control
 
+    def current_access_stamp(self):
+        # This early stamp is optional. After idle release only the mandatory
+        # grant check may wait for a reopen. No stamp forces a live recheck.
+        with self._lock:
+            return self._control.access_stamp() if self._control is not None else None
+
     def release(self) -> None:
         with self._lock:
             self.close()
@@ -874,7 +880,7 @@ def create_mcp_server(
         def read_stamp():
             try:
                 with request_activity():
-                    return access.control.access_stamp()
+                    return connections.current_access_stamp()
             except Exception:
                 return None  # The live check is mandatory if an earlier stamp cannot be established.
 
