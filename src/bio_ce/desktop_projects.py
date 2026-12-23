@@ -181,6 +181,7 @@ class DesktopProjects:
         self._resources = ExitStack()
         self._aborted = Event()
         self._closed = self._busy = self._expiring = False
+        self._attached = False
         self._verify = self._listener = None
         self._messages = []
 
@@ -189,7 +190,7 @@ class DesktopProjects:
                 and not self._owner.InvokeRequired
                 and self._owner.IsHandleCreated and not self._owner.IsDisposed)
 
-    def _trusted(self):
+    def _bound(self):
         try:
             ctx = self._ctx
             return (self._owner_live() and ctx.state == "ready" and ctx.service is self._service
@@ -197,10 +198,29 @@ class DesktopProjects:
                     and self._database == ctx.paths.user_database == ctx.service.database == Path(self._store.path)
                     and self._control.path == control_database_for(self._database)
                     and (self._listener is None or not self._listener.stopped.is_set())
-                    and repository_id(self._database) == self._identity and self._local.role == "gui"
+                    and repository_id(self._database) == self._identity)
+        except Exception:
+            return False
+
+    def _trusted(self):
+        try:
+            return (self._bound() and self._verify is not None and self._local.role == "gui"
                     and self._verify(self._local) is True)
         except Exception:
             return False
+
+    def _check_installation(self):
+        # An idle, unconverted menu conveys no authority. The first action, or
+        # attachment to a converted pair, needs the full pinned verification.
+        if not self._bound():
+            return False
+        if self._verify is None:
+            identity = _installed_gui()
+            if identity is None:
+                return False
+            self._verify, self._local = identity
+            self._resources.callback(self._verify.close)
+        return self._trusted()
 
     def _migrated(self):
         with self._store._read_transaction():
@@ -210,22 +230,20 @@ class DesktopProjects:
         return active
 
     def _attach(self):
-        identity = _installed_gui()
-        if identity is None:
-            self.close()
-            return
-        self._verify, self._local = identity
-        self._resources.callback(self._verify.close)
         self._service, self._control = self._ctx.service, self._ctx.control
         self._store, self._database = self._service._store, self._service.database
         self._identity = repository_id(self._database)
-        if not self._trusted():
+        if not self._bound():
             raise Unavailable()
         enabled = self._migrated()
+        if enabled and not self._check_installation():
+            self.close()
+            return
         menu = install_native_menu(self._owner, actions={
             key: lambda name=key: self._act(name) for key in ("enable", "state", "relationships")
         })
         self._resources.callback(menu.close)
+        self._attached = True
         if enabled:
             self._listen()
 
@@ -278,7 +296,7 @@ class DesktopProjects:
             return
         self._busy = True
         try:
-            if not self._trusted():
+            if not self._check_installation():
                 self.close()
             elif name == "enable":
                 self._enable()
@@ -325,13 +343,15 @@ class DesktopProjects:
         self._busy = True
         try:
             if self._ctx.state != "ready":
-                if self._verify is not None or self._ctx.state != "privacy":
+                if self._attached or self._ctx.state != "privacy":
                     self.close()
                 return
-            if self._verify is None:
+            if not self._attached:
                 self._attach()
                 return
-            if not self._trusted() or self._migrated() != (self._listener is not None):
+            listening = self._listener is not None
+            valid = self._trusted() if listening or self._messages else self._bound()
+            if not valid or self._migrated() != listening:
                 self.close()
                 return
             if self._messages:

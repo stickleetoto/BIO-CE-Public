@@ -26,8 +26,14 @@ Keep handoff off until the installed build and its native review window have pas
 
 The installer carries a digest for the build's file manifest. Setup records that digest, the version and
 the installation folder outside the payload under the current user's Windows account. The app and MCP
-server check the files, roles and login against that evidence. A development interpreter, a copied folder
-or a manifest recalculated from local files cannot establish trust.
+server check the files, roles and login against that evidence. The folder or a recalculated manifest
+alone is insufficient. A process able to rewrite both the files and the per-user evidence can change
+what these checks accept. This is a consistency check within the account, not publisher authentication.
+
+Before opt-in, the desktop can show an idle Projects menu without pinning files. Opening a project
+action requires a full check before any dialog or listener. A missing or changed installation closes
+the menu. An enabled desktop verifies the installation at startup, during each active timer check
+and again at protected operations. The first check can delay the window while it hashes the files.
 
 The local pipe is restricted to the same interactive logon. Both processes check the other endpoint's
 identity and lifetime. Only the desktop review window can collect an approval. Check the connection,
@@ -36,7 +42,9 @@ review the entire updated proposal. Reject unexpected requests. Disable desktop 
 The web page, MCP tool and session hooks cannot approve a proposal.
 
 Anyone controlling the same account, an administrator or software that can control the desktop may
-change the installation, registration or input. The app cannot prove a physical person clicked a button.
+change the installation, registration or input. This includes an AI coding tool allowed to run commands
+as the installing user, even though ordinary MCP calls cannot approve a proposal. The app cannot
+prove a physical person clicked a button.
 Do not rely on this feature against those threats. Connected tools may send approved project data to
 their providers. See [Desktop security](desktop-security.md).
 
@@ -49,8 +57,9 @@ their providers. See [Desktop security](desktop-security.md).
   project with an authorized connection and compare its revision and contents. If you cannot verify the
   result, stop and preserve the backup.
 - **Installation check failed.** Close both processes. A late setup failure may leave installed files in
-  place. Do not assume an automatic rollback. Verify the original installer and reinstall the verified
-  build in the same folder. Leave unfamiliar files alone. Never edit registry values,
+  place. Do not assume an automatic rollback. If unfamiliar files remain, leave them alone and request
+  recovery help. Reinstalling into a folder with unexpected files can fail again. Verify the original
+  installer before repairing a known installation. Never edit registry values,
   regenerate the manifest or loosen pipe permissions to make the check pass. If verification still fails,
   leave handoff off and report the build version and failure stage without tokens, paths or proposal text.
 - **Rollback.** Version 1.2 cannot display project state or hide replaced memories. Its edits may suspend
