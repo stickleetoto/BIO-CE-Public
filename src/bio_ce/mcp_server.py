@@ -69,7 +69,7 @@ from bio_ce.core.models import (
     ValidationError,
 )
 from bio_ce.project_handoff import AccessChanged, HandoffTools, ProjectHandoff, Target, checked_state
-from bio_ce.storage.managed_recall import ManagedRecall, ReadFence, RecallView, current_for_move
+from bio_ce.storage.managed_recall import ManagedRecall, PeerCommit, ReadFence, RecallView, current_for_move
 from bio_ce.memory_policy import CATEGORIES, CHANGE_TYPES, EVIDENCE, POLICY_TEXT, space_text_problem
 from bio_ce.spaces import (
     CURATED_NAMESPACE,
@@ -406,8 +406,8 @@ class _Access:
 _PROJECT_TOOLS = {"bio_memory_project_state", "bio_memory_propose_state"}
 _STATE_READS = {"bio_memory_start", "bio_memory_search", "bio_memory_list", "bio_memory_read", "bio_memory_history"}
 _STATE_WRITES = {"bio_memory_create", "bio_memory_update", "bio_memory_retract", "bio_memory_move"}
-_CURRENT_READS = {"bio_memory_search", "bio_memory_read", "bio_memory_history", "bio_memory_list",
-                  "bio_memory_pending", "bio_memory_start", "bio_space_list", "bio_memory_resolve_flag"}
+_PURE_READS = {"bio_memory_search", "bio_memory_read", "bio_memory_history", "bio_memory_list"}
+_CURRENT_READS = _PURE_READS | {"bio_memory_pending", "bio_memory_start", "bio_space_list", "bio_memory_resolve_flag"}
 
 
 def _without_match_details(answer: dict[str, Any]) -> dict[str, Any]:
@@ -431,7 +431,7 @@ class _StrictArgumentsServer(MCPServer):
 
     prepare_state: Callable[[str, str], tuple[Callable, Callable] | None] | None = None
     read_stamp: Callable[[], object] | None = None
-    recall_request: Callable[[object], AbstractContextManager[Any]] | None = None
+    recall_request: Callable[..., AbstractContextManager[ReadFence]] | None = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         before = self.read_stamp() if self.read_stamp is not None and name in _CURRENT_READS else None
@@ -485,8 +485,21 @@ class _StrictArgumentsServer(MCPServer):
         # Start after the optional client note, and fence the whole response,
         # including dates, counts, project state and compact JSON formatting.
         if self.recall_request is not None and name in _CURRENT_READS:
-            with self.recall_request(before):
-                return await self._dispatch_tool(name, arguments, context)
+            pure = name in _PURE_READS
+            with self.recall_request(before, pure=pure) as first:
+                result = await self._dispatch_tool(name, arguments, context)
+            if not pure or not first.compare_again:
+                return result
+            # Only an already formatted, successful read can reach this point. Never
+            # repeat client bookkeeping, tool validation errors, questions or writes.
+            try:
+                with self.recall_request(before, pure=True, first=first):
+                    fresh = await self._dispatch_tool(name, arguments, context)
+                    if (fresh.structured_content != result.structured_content or fresh.content != result.content):
+                        raise SnapshotChangedError()
+                    return fresh
+            except Exception:
+                raise ToolError("Memory changed during the request; retry.") from None
         return await self._dispatch_tool(name, arguments, context)
 
     async def _dispatch_tool(self, name: str, arguments: dict[str, Any], context: Any) -> Any:
@@ -576,7 +589,7 @@ def create_mcp_server(
     request_activity = activity or nullcontext
 
     def called(name: str) -> None:
-        if on_call is not None:
+        if on_call is not None and not getattr(active_recall.get(None), "comparing", False):
             try:
                 on_call(name)
             except Exception:  # noqa: BLE001 - a count never fails the call
@@ -889,6 +902,15 @@ def create_mcp_server(
             server.read_stamp = read_stamp
             server.on_client = _client_noter(access, request_activity)
 
+    def observe(rows):
+        reader = active_recall.get(None)
+        if reader is not None:
+            try:
+                with request_activity():
+                    reader.observe(rows)
+            except Exception:
+                raise ToolError("Memory changed during the request; retry.") from None
+
     def recall_reader() -> ManagedRecall | None:
         if not replacements:
             return None
@@ -901,7 +923,7 @@ def create_mcp_server(
         from bio_ce.storage.project_schema import _installed
 
         @contextmanager
-        def recall_request(before):
+        def recall_request(before, *, pure=False, first=None):
             if replacements and (not has_spaces or connection_id is None):
                 raise ToolError("Memory storage is unavailable.")
             try:
@@ -922,13 +944,28 @@ def create_mcp_server(
                             with source._read_transaction():
                                 if _installed(source._connection):
                                     raise SnapshotChangedError()
+                    if pure:
+                        reader.watch_read()
+                    if first is not None:
+                        if access.check() != _CHECKED.get():
+                            raise SnapshotChangedError()
+                        if replacements:
+                            control.require_flag_cutover()
+                        reader.compare(first)
                 marker = active_recall.set(reader)
                 try:
-                    yield  # Never hold the lifetime lock across dispatch to a worker.
+                    yield reader  # Never hold the lifetime lock across dispatch to a worker.
                     with request_activity():
                         if source is not connections.store() or control is not access.control:
                             raise SnapshotChangedError()
-                        reader.finish(asked)
+                        if first is not None:
+                            reader.compare(first, complete=True)
+                        try:
+                            reader.finish(asked)
+                        except PeerCommit:
+                            if not pure or first is not None:
+                                raise
+                            reader.allow_comparison()
                 finally:
                     active_recall.reset(marker)
             except ToolError:
@@ -1228,6 +1265,7 @@ def create_mcp_server(
             else:
                 found = guarded_read("bio_memory_search", lambda: store.search_scopes(
                     scopes, query, limit=limit, exclude=flagged))
+            observe(found)
             results = [{**_search_hit_dict(hit), **_hit_space(by_scope[(where.project, where.namespace)])}
                        for where, hit in found]
         else:
@@ -1236,6 +1274,7 @@ def create_mcp_server(
             else:
                 hits = guarded_read("bio_memory_search", lambda: store.search(target, query, limit=limit,
                                                                               exclude=flagged))
+            observe((target, hit) for hit in hits)
             mark = {"personal": True} if resolution.space.is_personal else {}
             here = _hit_space(resolution.space)
             results = [{**_search_hit_dict(hit), **mark, **here} for hit in hits]
@@ -1307,6 +1346,7 @@ def create_mcp_server(
         revision = guarded_read("bio_memory_read", lambda: store.read(target, memory_id, revision_id=revision_id))
         # v1.1 C: the memory's dates need its revisions (one read, also for a memory with one revision).
         history = guarded_read("bio_memory_read", lambda: store.history(target, memory_id))
+        observe(((target, history[-1] if history else revision),))
         first = history[0] if history else revision
         flagged = mark_fields(target, memory_id, reader) or {"flags": []}
         return {**_revision_dict(revision), **_space_fields(resolution, access), "today": dates.today(),
@@ -1326,6 +1366,8 @@ def create_mcp_server(
         resolution, note = found_without_space(resolution, memory_id, space, project, namespace)
         target = _curated(resolution, scope)
         revisions = guarded_read("bio_memory_history", lambda: store.history(target, memory_id))
+        if revisions:
+            observe(((target, revisions[-1]),))
         result = {"memory_id": memory_id, **_space_fields(resolution, access), **note, "today": dates.today(),
                   **dates.fields(list(revisions)),  # v1.1 C: the memory's dates
                   "revisions": [{**_revision_dict(revision), "author": shown_author(revision)}
@@ -1425,6 +1467,8 @@ def create_mcp_server(
         page, more = rows[:limit], len(rows) > limit
         current = {memory_id: revisions[-1]
                    for memory_id, revisions in store.revisions_of([row[1] for row in page]).items()}
+        # Use the authorized scope from the page query, not a later unscoped lookup.
+        observe((meta[key][-1].scope, current[key]) for _, key, *_ in page)
         items = []
         for _, memory_id, saved, changed, where_space in page:
             changed_day = dates.day_of(changed)

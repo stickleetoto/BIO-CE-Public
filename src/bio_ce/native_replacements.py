@@ -4,16 +4,18 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
+from pathlib import Path
 from threading import Lock, get_ident
 from time import monotonic
 from uuid import uuid4
 
+from bio_ce.control_store import control_database_for
 from bio_ce.core.models import utc_now
 from bio_ce.project_state import Evidence
 from bio_ce.storage.project_schema import ensure_schema
+from bio_ce.storage.project_session import _continuity, repository_id
 from bio_ce.storage.replacement_store import ReplacementStore
 from bio_ce.supersession import Action, Change, Refused, Rights
 
@@ -47,6 +49,8 @@ class _Entry:
     space_name: str
     title: str
     stopped: bool
+    updated_at: str
+    expires: str | None
 
 
 def _control_stamp(control):
@@ -67,7 +71,7 @@ def _catalog(store, control):
         for key, space in spaces.items():
             scope = space.curated
             rows = store._connection.execute(
-                """SELECT m.memory_id, m.current_revision_id, r.title, c.src IS NOT NULL
+                """SELECT m.memory_id, m.current_revision_id, r.title, c.src IS NOT NULL, m.updated_at, r.valid_until
                    FROM memories m JOIN revisions r ON m.current_revision_id=r.revision_id
                      AND r.memory_id=m.memory_id
                    LEFT JOIN replacement_current c ON c.src=m.memory_id
@@ -75,11 +79,31 @@ def _catalog(store, control):
                      AND (r.valid_from IS NULL OR r.valid_from<=?)
                      AND (r.valid_until IS NULL OR r.valid_until>?)
                    ORDER BY r.title, m.memory_id""", (scope.project, scope.namespace, now, now))
-            for memory, revision, title, stopped in rows:
+            for memory, revision, title, stopped, updated, expires in rows:
                 if memory not in blocked:
                     ref = Evidence(key, memory, revision)
-                    entries[ref] = _Entry(ref, space.display_name, title, bool(stopped))
+                    entries[ref] = _Entry(ref, space.display_name, title, bool(stopped), updated, expires)
     return spaces, entries
+
+
+def _selection_snapshot(store, control, refs):
+    """Only the reviewed endpoints, their change history and incident links."""
+    blocked = {row["memory_id"] for row in control.open_flags()}
+    result = []
+    db = store._connection
+    for ref in refs:
+        space = control.space(ref.space)
+        if space.is_personal or space.archived_at is not None or ref.memory_id in blocked:
+            raise Refused()
+        epoch = control._connection.execute(
+            "SELECT value FROM app_settings WHERE key=?", ("archive." + ref.space,)).fetchone()
+        key = (ref.memory_id, ref.memory_id)
+        links = tuple(tuple(row) for row in db.execute(
+            "SELECT * FROM replacement_current WHERE src=? OR dst=? ORDER BY src", key))
+        last = db.execute(
+            "SELECT * FROM replacement_event WHERE src=? OR dst=? ORDER BY seq DESC LIMIT 1", key).fetchone()
+        result.append((space, tuple(epoch or ()), _continuity(store, control, ref), links, tuple(last or ())))
+    return result
 
 
 def _document(store, spaces, change):
@@ -127,50 +151,93 @@ def run_replacement_review(owner, store, control, *, enabled=False, trusted=lamb
                 or store._connection.in_transaction or control._connection.in_transaction):
             return False
         ensure_schema(store)
-        stamp = control.access_stamp()
-        memory = store._connection
-        mark = (memory.total_changes, store.data_version())
-        spaces, entries = _catalog(store, control)
-        if not entries:
+        if control.path != control_database_for(Path(store.path)):
             return False
+        identity = repository_id(Path(store.path))
+        memory, authority = store._connection, control._connection
+
+        def observe():
+            if (not live() or store._connection is not memory or control._connection is not authority
+                    or repository_id(Path(store.path)) != identity):
+                raise Refused()
+            return (_control_stamp(control), memory.total_changes, store.data_version(),
+                    tuple(db.execute("PRAGMA schema_version").fetchone()[0] for db in (authority, memory)))
+
+        stamp = observe()
+        spaces, entries = _catalog(store, control)
+        if not entries or observe() != stamp:
+            return False
+        refs = None
+        snapshot = None
+        expires = min((e.expires for e in entries.values() if e.expires), default=None)
 
         def unchanged():
-            return (live() and _control_stamp(control) == stamp and store._connection is memory
-                    and (memory.total_changes, store.data_version()) == mark)
+            nonlocal stamp
+            observed = observe()
+            if expires and utc_now() >= expires:
+                return False
+            if observed == stamp:
+                return True
+            if observed[-1] != stamp[-1]:
+                return False
+            ensure_schema(store)
+            if refs is None:
+                # The picker shows all original titles. Newly added rows are
+                # not in its selection and cannot be supplied by its caller.
+                fresh_spaces, fresh = _catalog(store, control)
+                if any(fresh.get(ref) != entry or fresh_spaces.get(ref.space) != spaces[ref.space]
+                       for ref, entry in entries.items()):
+                    return False
+            elif (_selection_snapshot(store, control, refs) != snapshot
+                  or _document(store, spaces, change) != document):
+                return False
+            if observe() != observed:
+                return False
+            stamp = observed
+            return True
 
-        if not unchanged():
-            return False
         ui = factory(owner) if factory is not None else _NativeScreen(owner, unchanged)
         selection = ui.choose(tuple(entries.values()))
         if type(selection) is not Selection or not unchanged():
             return False
-        refs = frozenset(entries)
+        ends = selection.sources + tuple(ref for ref in (selection.target, selection.previous) if ref is not None)
+        if not ends or any(type(ref) is not Evidence or ref not in entries for ref in ends):
+            return False
+        refs = frozenset(ends)
+        expires = min((entries[r].expires for r in refs if entries[r].expires), default=None)
+        snapshot = _selection_snapshot(store, control, refs)
 
         def access():
-            if not live() or _control_stamp(control) != stamp:
+            if not live() or _control_stamp(control) != stamp[0] or store._connection is not memory:
                 raise Refused()
             return Rights(0, refs, refs)
 
         links = ReplacementStore(store, access, scope_of=lambda key: spaces[key].curated)
         change = Change(uuid4().hex, links.generation, selection.action, selection.sources,
                         selection.target, selection.previous)
-        with ExitStack() as gate:
-            def confirm(plan):
-                if plan is not change or not unchanged():
-                    return False
-                document = _document(store, spaces, change)
-                if not unchanged():
-                    return False
-                gesture = ui.review(document)
-                if (type(gesture) is not Approval or type(gesture.displayed) is not str
-                        or gesture.displayed != document or not unchanged()):
-                    return False
-                # Only now take control before memories. Keep control held across
-                # the second endpoint check, event/projection commit and audit.
-                gate.enter_context(control.held_write())
-                return unchanged()
+        # Validate the actual plan before revealing any note or asking for a gesture.
+        with links._read_view() as view:
+            if not links._plan(view, change, "user_app", "user_app"):
+                return False
+        document = _document(store, spaces, change)
+        if observe() != stamp or not unchanged():
+            return False
+        gesture = ui.review(document)
+        if (type(gesture) is not Approval or type(gesture.displayed) is not str
+                or gesture.displayed != document or not unchanged()):
+            return False
+        # Rebind only the generation, never the request, under the control lock.
+        # apply still checks the full graph and fences every subsequent write.
+        with control.held_write():
+            if not unchanged():
+                return False
+            fresh = replace(change, expected=links.generation)
 
-            links.apply(change, actor="user_app", confirmed_by="user_app", confirm=confirm)
+            def confirm(plan):
+                return (plan is fresh and unchanged() and _selection_snapshot(store, control, refs) == snapshot
+                        and _document(store, spaces, fresh) == document and unchanged())
+
+            links.apply(fresh, actor="user_app", confirmed_by="user_app", confirm=confirm)
             control.record(host="bio-ce-desktop", connection_id=None, action="replacement", outcome="approved")
         return True
     except Exception:

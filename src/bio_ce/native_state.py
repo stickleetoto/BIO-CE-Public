@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -15,9 +16,10 @@ import time
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.handoff_review import _visible
 from bio_ce.native_review import _bounded, _source_text
+from bio_ce.project_state import Evidence
 from bio_ce.state_drafts import Unavailable
 from bio_ce.storage.project_schema import ensure_schema
-from bio_ce.storage.project_session import repository_id, require_evidence
+from bio_ce.storage.project_session import _continuity, repository_id, require_evidence
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from bio_ce.storage.state_ledger import StateLedger, StateUnavailable
 
@@ -53,8 +55,44 @@ def _require(value):
 
 
 def _stamp(store, control):
-    return tuple((db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
+    return tuple((db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0],
+                  db.execute("PRAGMA schema_version").fetchone()[0])
                  for db in (control._connection, store._connection))
+
+
+def _space_epoch(control, sid):
+    return tuple(control._connection.execute(
+        "SELECT value FROM app_settings WHERE key=?", ("archive." + sid,)).fetchone() or ())
+
+
+def _history_snapshot(ledger, control):
+    """Pin this space's history, including references redacted from stale entries."""
+    db = ledger.store._connection
+    sid = ledger.space
+    revisions = tuple(tuple(row) for row in db.execute(
+        "SELECT * FROM state_revision WHERE space=? ORDER BY rev", (sid,)))
+    parts = []
+    memories = set()
+    for row in db.execute(
+            """SELECT p.* FROM state_part p JOIN state_revision r ON r.rev=p.rev
+               WHERE r.space=? ORDER BY p.rev,p.section,p.pos""", (sid,)):
+        # Keep no separate copy of historical text in the change detector.
+        parts.append((row["rev"], row["section"], row["pos"], sha256(row["fragment"]).digest(),
+                      row["memory"], row["evidence_rev"], row["invalid"]))
+        if row["memory"] is not None:
+            memories.add(row["memory"])
+    refs = []
+    for key in sorted(memories):
+        # A stale head can name an old revision. Track today's actual revision
+        # as well, even when another change would leave its warning identical.
+        current = db.execute(
+            "SELECT project,namespace,current_revision_id FROM memories WHERE memory_id=?", (key,)).fetchone()
+        continuity = _continuity(ledger.store, control, Evidence(sid, key, current[2])) if current else None
+        edge = db.execute("SELECT * FROM replacement_current WHERE src=?", (key,)).fetchone()
+        event = db.execute("SELECT seq FROM replacement_event WHERE src=? ORDER BY seq DESC LIMIT 1",
+                           (key,)).fetchone()
+        refs.append((key, tuple(current or ()), continuity, tuple(edge or ()), tuple(event or ())))
+    return control.space(sid), _space_epoch(control, sid), ledger._chain(), revisions, parts, refs
 
 
 def _retired_source(ledger, control, space, parts):
@@ -212,13 +250,30 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
             _require(repository_id(path) == identity)
             _require(screen is None or screen.active() is True)
 
-        def check():
-            live()
-            _require(_stamp(store, control) == stamp)
+        ledger = None
+        snapshot = None
 
-        check()
+        def check():
+            nonlocal stamp
+            live()
+            observed = _stamp(store, control)
+            if observed == stamp:
+                return
+            _require(all(old[0] is new[0] and old[3] == new[3] for old, new in zip(stamp, observed)))
+            ensure_schema(store)
+            if ledger is None:
+                # Only names are visible until the owner selects a space.
+                _require(all(control.space(key) == value and _space_epoch(control, key) == epochs[key]
+                             for key, value in choices.items()))
+            else:
+                _require(_history_snapshot(ledger, control) == snapshot)
+            _require(_stamp(store, control) == observed)
+            stamp = observed
+
         ensure_schema(store)
         choices = {s.space_id: s for s in control.spaces() if not s.is_personal and s.archived_at is None}
+        epochs = {key: _space_epoch(control, key) for key in choices}
+        _require(_stamp(store, control) == stamp)
         screen = factory(owner) if factory is not None else _Forms(owner, check)
         check()
         sid = screen.select_space(tuple((key, s.display_name) for key, s in choices.items()))
@@ -228,6 +283,8 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
         _require(type(sid) is str and sid in choices)
         space = choices[sid]
         ledger = StateLedger(store, sid)
+        snapshot = _history_snapshot(ledger, control)
+        _require(snapshot[0] == space and snapshot[1] == epochs[sid] and _stamp(store, control) == stamp)
         chain = ledger._chain()
         entries = tuple(_entry(ledger, control, space, chain, rev) for rev in chain)
         if isinstance(screen, _Forms):
@@ -267,7 +324,7 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
         # current evidence inside both writer locks, after all modal callbacks return.
         with control.held_write(), store.together():
             check()
-            _require(control.space(sid) == space and ledger._chain() == chain)
+            _require(_history_snapshot(ledger, control) == snapshot)
             ensure_schema(store)
             head = _entry(ledger, control, space, chain, chain[0])
             target = head if selected.current else _entry(ledger, control, space, chain, selected.revision)

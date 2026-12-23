@@ -47,12 +47,12 @@ from bio_ce.control_store import (
     ControlStore,
     control_database_for,
 )
-from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind
+from bio_ce.core.models import MemoryRevision, MemoryScope, RevisionKind, SnapshotChangedError, utc_now
 from bio_ce.flags import QUESTIONS_FILE, askable, in_force, item as flag_item, mark_key, pick, question_notes
 from bio_ce import dates, no_data, space_list
 from bio_ce.memory_policy import POLICY_TEXT
 from bio_ce.project_handoff import ProjectHandoff, checked_state
-from bio_ce.spaces import REASON_AMBIGUOUS, RESOLVED_EXACT, Resolution, resolve_folder
+from bio_ce.spaces import PERSONAL_SPACE_ID, REASON_AMBIGUOUS, RESOLVED_EXACT, Resolution, resolve_folder
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 
@@ -445,111 +445,225 @@ def build_context(request: HookRequest, payload: Mapping[str, Any], *,
         return ""
 
 
+def _session_authority(control, cid):
+    """Bind reversible access changes to the first render, excluding unrelated activity logs."""
+    db = control._connection
+    settings = db.execute("SELECT all_projects,updated_at FROM connection_settings WHERE connection_id=?",
+                          (cid,)).fetchone()
+    explicit = tuple(map(tuple, db.execute(
+        "SELECT space_id,can_read,can_write FROM connection_spaces WHERE connection_id=? ORDER BY space_id", (cid,))))
+    generations = tuple(map(tuple, db.execute(
+        "SELECT key,value,updated_at FROM app_settings WHERE key LIKE 'archive.%' OR key='personal_enabled' "
+        "ORDER BY key")))
+    links = tuple(map(tuple, db.execute("SELECT space_id,folder_key,created_at FROM space_folders "
+                                        "ORDER BY space_id,folder_key")))
+    flags = db.execute("SELECT seq FROM sqlite_sequence WHERE name='memory_flags'").fetchone()
+    return tuple(settings or ()), explicit, generations, links, tuple(flags or ())
+
+
+class _SessionRead:
+    """Only session recall filters the management list. Keep the exact contributing heads in memory."""
+
+    def __init__(self, store, view):
+        self.store = store
+        self.view = view
+        self.now = utc_now()
+        self.until = None
+        self.heads = {}
+
+    def live(self):
+        now = utc_now()
+        return self.now <= now and (self.until is None or now < self.until)
+
+    def eligible(self, row):
+        for bound in (row.valid_from, row.valid_until):
+            if bound and self.now < bound and (self.until is None or bound < self.until):
+                self.until = bound
+        return ((not row.valid_from or row.valid_from <= self.now)
+                and (not row.valid_until or self.now < row.valid_until))
+
+    def remember(self, rows):
+        # Revisions alone do not detect a move out and back. Read updated_at
+        # alongside each current scope before rendering the selected text.
+        expected = {r.memory_id: (r.scope.project, r.scope.namespace, r.revision_id) for r in rows}
+        keys = list(expected)
+        for start in range(0, len(keys), 500):
+            batch = keys[start:start + 500]
+            marks = ",".join("?" for _ in batch)
+            result = self.store._connection.execute(
+                "SELECT memory_id,project,namespace,current_revision_id,updated_at "
+                f"FROM memories WHERE memory_id IN ({marks})", batch)
+            for current in result:
+                key, head = current[0], tuple(current[1:])
+                if expected.pop(key) != head[:3] or self.heads.setdefault(key, head) != head:
+                    raise SnapshotChangedError()
+        if expected:
+            raise SnapshotChangedError()
+
+    def list_current(self, scope, *, limit):
+        return (row for row in self.view.list_current(scope, limit=limit) if self.eligible(row))
+
+    def search(self, scope, terms, *, limit, exclude):
+        return self.view.search(scope, terms, limit=limit, exclude=exclude)
+
+    def read(self, scope, memory_id):
+        row = self.view.read(scope, memory_id)
+        if not self.eligible(row):
+            raise SnapshotChangedError()
+        return row
+
+    def revisions_of(self, ids):
+        return self.view.revisions_of(ids)
+
+
 def _build_context(request, payload, handoff, replacements):
     control_path = control_database_for(request.database)
     if not control_path.is_file() or not request.database.is_file():
         return ""
+    # Never migrate or create a database while generating host context.
+    with ControlStore(control_path, read_only=True) as control:
+        return _read_context(request, payload, handoff, replacements, control)
+
+
+def _read_context(request, payload, handoff, replacements, control):
+    previous = first_session = None
     with ExitStack() as resources:
-        control = ControlStore.for_reading(control_path)  # D-111: no write lock for a reader
-        resources.callback(control.close)
-        stamp = control.access_stamp()
-        try:
-            grant = control.authenticate(request.connection_id, request.token)
-        except AccessDenied:
-            return no_data.UNKNOWN_CONNECTION_CONTEXT if unknown_here(control, request.connection_id) else ""
-        if not grant.can_read:
-            return ""
-        if (request.project is not None and request.project != grant.project) or (
-            request.namespace is not None and request.namespace != grant.namespace
-        ):
-            return ""
-        auto = grant.mode == MODE_AUTO_MEMORY
-        general_grant = (grant.project, grant.namespace) == (DEFAULT_PROJECT, DEFAULT_NAMESPACE)
-        cwd = str(payload.get("cwd") or "")
-        folder = folder_space(control, grant.connection_id, cwd) if general_grant else False
-        # An unavailable mark store cannot be interpreted as an empty one.
-        open_flags = control.open_flags()
-        readable = control.readable_scopes(grant.connection_id)
-        own = (grant.project, grant.namespace) in readable
-        space_rows, aliases = [], {}
-        if general_grant:
-            try:  # v0.5 V2: the space list (name, description, kind, count) and the "always" spaces
-                space_rows, aliases = space_list.readable(control, grant.connection_id), control.space_aliases()
-            except Exception:  # noqa: BLE001 - recall goes on without them
-                space_rows, aliases = [], {}
-        # Recalled in every conversation besides General (which the grant's own scope already is), Personal never.
-        always = [space for space, _read, _write in space_rows
-                  if space.recall_kind == "always" and not space.is_general and not space.is_personal]
-        scope = MemoryScope(grant.project, grant.namespace)
-        store = resources.enter_context(SQLiteMemoryStore(request.database, read_only=True))
-        version = store.data_version()
-        active = False
-        if replacements:
-            from bio_ce.storage.project_schema import _installed
-
-            with store._read_transaction():
-                active = _installed(store._connection)
-            if active:
-                control.require_flag_cutover()
-
-        def unchanged() -> bool:
+        store = None
+        for attempt in range(2):
+            stamp = control.access_stamp()
             try:
-                # Compare on the original handles. A revoke followed by a regrant
-                # can leave the same visible grant and folder at both endpoints.
-                return (control.authenticate(request.connection_id, request.token) == grant
-                        and (not general_grant or folder_space(control, grant.connection_id, cwd) == folder)
-                        and store.data_version() == version and control.access_stamp() == stamp)
-            except Exception:
-                return False
-
-        state_line = ""
-        if (request.event == SESSION_START and handoff is not None and isinstance(folder, Resolution)
-                and _project_scope(folder) is not None and not folder.space.is_personal):
-            if not unchanged():
+                grant = control.authenticate(request.connection_id, request.token)
+            except AccessDenied:
+                if attempt:
+                    return ""
+                return no_data.UNKNOWN_CONNECTION_CONTEXT if unknown_here(control, request.connection_id) else ""
+            if not grant.can_read:
                 return ""
-            state_line = _state_line(handoff, grant.connection_id, folder.space.space_id)
-            if not unchanged():
+            if (request.project is not None and request.project != grant.project) or (
+                request.namespace is not None and request.namespace != grant.namespace
+            ):
                 return ""
-        flagged = in_force(None, store, open_flags, readable=readable)
-        reader = None
-        view = store
-        if replacements:
-            from bio_ce.storage.managed_recall import ManagedRecall, RecallView
+            auto = grant.mode == MODE_AUTO_MEMORY
+            general_grant = (grant.project, grant.namespace) == (DEFAULT_PROJECT, DEFAULT_NAMESPACE)
+            cwd = str(payload.get("cwd") or "")
+            folder = folder_space(control, grant.connection_id, cwd) if general_grant else False
+            # An unavailable mark store cannot be interpreted as an empty one.
+            open_flags = control.open_flags()
+            readable = control.readable_scopes(grant.connection_id)
+            own = (grant.project, grant.namespace) in readable
+            space_rows, aliases = [], {}
+            if general_grant:
+                try:  # v0.5 V2: the space list (name, description, kind, count) and the "always" spaces
+                    space_rows, aliases = space_list.readable(control, grant.connection_id), control.space_aliases()
+                except Exception:  # noqa: BLE001 - recall goes on without them
+                    space_rows, aliases = [], {}
+            # Recalled in every conversation besides General (which the grant's own scope already is), Personal never.
+            always = [space for space, _read, _write in space_rows
+                      if space.recall_kind == "always" and not space.is_general and not space.is_personal]
+            scope = MemoryScope(grant.project, grant.namespace)
+            if store is None:
+                store = resources.enter_context(SQLiteMemoryStore(request.database, read_only=True))
+            version = store.data_version()
+            active = False
+            if replacements:
+                from bio_ce.storage.project_schema import _installed
 
-            if active:
-                reader = ManagedRecall(store, control, grant.connection_id,
-                                       lambda: control.authenticate(request.connection_id, request.token))
-                view = RecallView(store, reader)
-                # The folder is already recalled first. Do not issue the same query twice.
-                always = [space for space in always if space.curated != _project_scope(folder)]
-        if request.event == SESSION_START:
-            listed = []
-            if space_rows:
+                with store._read_transaction():
+                    active = _installed(store._connection)
+                if active:
+                    control.require_flag_cutover()
+
+            session = None
+            if request.event == SESSION_START:
+                session_access = _session_authority(control, grant.connection_id)
+                explicit = session_access[1]
+                authority = (grant, folder, readable, active, open_flags, session_access)
+                if previous is not None and previous[0] != authority:
+                    return ""
+
+            def unchanged() -> bool:
                 try:
-                    folder_id = folder.space.space_id if folder else None
-                    listed = space_list.describe(space_list.entries(space_rows, aliases, view.count_current),
-                                                 folder_space_id=folder_id)
-                except Exception:  # noqa: BLE001 - legacy recall goes on without the list
-                    if reader is not None:
-                        raise
-                    listed = []
-            context = _session_context(view, scope, payload, auto, host=request.host, folder=folder,
-                                       skip=set(flagged), space_lines=listed, always=always, own=own,
-                                       state_line=state_line)
-        else:
-            context = _prompt_context(view, scope, payload, auto, folder=folder, skip=set(flagged), always=always,
-                                      own=own)
-        if not unchanged():
-            return ""
-        questions = askable(control, grant.connection_id, flagged)
-        if reader is not None:
-            questions = reader.questions(questions)
-            reader.validate()
-        result = _with_question(context, request, payload, questions, valid=unchanged,
-                                limit=SESSION_CONTEXT_LIMIT if state_line else None)
-        if reader is not None:
-            reader.validate()
-        return result if unchanged() else ""
+                    # Compare on the original handles. A revoke followed by a regrant
+                    # can leave the same visible grant and folder at both endpoints.
+                    return ((session is None or session.live())
+                            and (first_session is None or first_session.live())
+                            and control.authenticate(request.connection_id, request.token) == grant
+                            and (not general_grant or folder_space(control, grant.connection_id, cwd) == folder)
+                            and store.data_version() == version and control.access_stamp() == stamp)
+                except Exception:
+                    return False
+
+            state_line = ""
+            if (request.event == SESSION_START and handoff is not None and isinstance(folder, Resolution)
+                    and _project_scope(folder) is not None and not folder.space.is_personal):
+                if not unchanged():
+                    return ""
+                state_line = _state_line(handoff, grant.connection_id, folder.space.space_id)
+                if not unchanged():
+                    return ""
+            flagged = in_force(None, store, open_flags, readable=readable)
+            reader = None
+            view = store
+            if replacements:
+                from bio_ce.storage.managed_recall import ManagedRecall, RecallView
+
+                if active:
+                    reader = ManagedRecall(store, control, grant.connection_id,
+                                           lambda: control.authenticate(request.connection_id, request.token))
+                    view = RecallView(store, reader)
+                    # The folder is already recalled first. Do not issue the same query twice.
+                    always = [space for space in always if space.curated != _project_scope(folder)]
+            if request.event == SESSION_START:
+                listed = []
+                if space_rows:
+                    try:
+                        folder_id = folder.space.space_id if folder else None
+                        listed = space_list.describe(space_list.entries(space_rows, aliases, view.count_current),
+                                                     folder_space_id=folder_id)
+                    except Exception:  # noqa: BLE001 - legacy recall goes on without the list
+                        if reader is not None:
+                            raise
+                        listed = []
+                if not unchanged():
+                    return ""
+                session = _SessionRead(store, view)
+                session.remember(flag["revision"] for flag in flagged.values())
+                context = _session_context(session, scope, payload, auto, host=request.host, folder=folder,
+                                           skip=set(flagged), space_lines=listed, always=always, own=own,
+                                           state_line=state_line)
+            else:
+                context = _prompt_context(view, scope, payload, auto, folder=folder, skip=set(flagged), always=always,
+                                          own=own)
+            if session is not None:
+                # Only a fully rendered, side-effect-free SessionStart can be compared.
+                # A second change, lost access, changed input or crossed expiry cancels it.
+                observed = (authority, session.heads, context, state_line)
+                if previous is not None and previous != observed:
+                    return ""
+                if (not attempt and session.live()
+                        and (store.data_version() != version or control.access_stamp() != stamp)):
+                    # Personal grants have no persistent generation. A revoke
+                    # and regrant could otherwise look like uninterrupted access.
+                    if any(key == PERSONAL_SPACE_ID for key, _, _ in explicit):
+                        return ""
+                    previous = observed
+                    first_session = session
+                    continue
+            if not unchanged():
+                return ""
+            questions = askable(control, grant.connection_id, flagged)
+            if session is not None:
+                questions = {key: flag for key, flag in questions.items() if session.eligible(flag["revision"])}
+            if reader is not None:
+                questions = reader.questions(questions)
+                reader.validate()
+            # No retry beyond this point. A question may consume a session receipt.
+            result = _with_question(context, request, payload, questions, valid=unchanged,
+                                    limit=SESSION_CONTEXT_LIMIT if state_line else None)
+            if reader is not None:
+                reader.validate()
+            return result if unchanged() else ""
+    return ""
 
 
 QUESTIONS_KEPT = 500
@@ -764,6 +878,8 @@ def _recent(store: SQLiteMemoryStore, scope: MemoryScope, payload: Mapping[str, 
             break
         if revision.memory_id not in skip:
             chosen.setdefault(revision.memory_id, revision)
+    if isinstance(store, _SessionRead):
+        store.remember(chosen.values())
     return chosen
 
 
