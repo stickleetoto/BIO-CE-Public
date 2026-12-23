@@ -39,6 +39,8 @@ def case(request, tmp_path, monkeypatch, capsys):
         cid = grant.connection_id
         if migrated:
             ensure_schema(store, initialize=True)
+            with control.held_write():
+                control.install_flag_cutover()
         store.add(control.space("general").curated, title=PUBLIC, content="Public notes", source=USER)
 
         def access(space, allowed):

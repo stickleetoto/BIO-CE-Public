@@ -31,6 +31,8 @@ def project(tmp_path):
         other, secret = control.create_grant("claude")
         cid, sid = grant.connection_id, space.space_id
         ensure_schema(store, initialize=True)
+        with control.held_write():
+            control.install_flag_cutover()
         peer = SimpleNamespace(live=True)
         binding = Binding("1"*32, repository_id(path), sid, cid, "2"*32, "3"*32, "4"*32, 7)
         note = Item("attempt", "failed", "observation", "codex", STAMP, "Tests used synthetic input.")

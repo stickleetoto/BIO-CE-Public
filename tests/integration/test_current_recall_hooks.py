@@ -47,6 +47,8 @@ def setup(tmp_path):
 
         def install():
             ensure_schema(store, initialize=True)
+            with control.held_write():
+                control.install_flag_cutover()
             refs = frozenset((*sources, target, other))
             links = ReplacementStore(store, lambda: Rights(0, refs, refs),
                                      scope_of=lambda key: control.space(key).curated)

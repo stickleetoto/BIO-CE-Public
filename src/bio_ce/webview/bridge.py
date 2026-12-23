@@ -244,10 +244,7 @@ class Bridge:
         return self._service.project_view(self._control, self._spaces)
 
     def _flagged(self) -> set[str]:
-        try:
-            return {flag["memory_id"] for flag in self._control.open_flags()}
-        except Exception:  # noqa: BLE001 - an older control file: no marks
-            return set()
+        return {flag["memory_id"] for flag in self._control.open_flags()}
 
     def _row(self, space: Space, revision, created: str | None, flagged: set[str]) -> dict[str, Any]:
         content = " ".join((revision.content or "").split())
@@ -430,7 +427,8 @@ class Bridge:
                            "changed_at": current.recorded_at, "created_at": history[0].recorded_at if history
                            else current.recorded_at},
                 "first": first, "now": now, "versions": versions, "moves": list(reversed(moves)),
-                "flag": {"on": True, "at": flag.get("flagged_at") if isinstance(flag, dict) else None} if flag
+                "flag": {"on": True, "id": str(flag["flag_id"]), "revision_id": flag["revision_id"],
+                         "at": flag["created_at"]} if flag
                 else {"on": False}, "targets": targets,
                 "bulk": {"connection_id": now["connection_id"], "name": now["name"]} if now["kind"] == "ai"
                 and now["connection_id"] else None}
@@ -682,8 +680,20 @@ class Bridge:
         return {}
 
     @_call
-    def clear_flag(self, space_id: str, memory_id: str) -> dict:
-        self._service.clear_flag(self._control, memory_id)
+    def clear_flag(self, space_id: str, memory_id: str, revision_id: str, flag_id: str) -> dict:
+        if (type(flag_id) is not str or not 1 <= len(flag_id) <= 19
+                or not flag_id.isascii() or not flag_id.isdecimal() or str(int(flag_id)) != flag_id
+                or type(revision_id) is not str or not revision_id):
+            raise SnapshotChangedError()
+        service = self._service
+        before = service.scope
+        try:
+            self._use(self._space(space_id))
+            if not service.clear_flag(self._control, memory_id, displayed_revision=revision_id,
+                                      displayed_flag=int(flag_id)):
+                raise SnapshotChangedError()
+        finally:
+            service.use_space(before)
         return {}
 
     @_call

@@ -479,6 +479,14 @@ def _build_context(request, payload, handoff, replacements):
         scope = MemoryScope(grant.project, grant.namespace)
         store = resources.enter_context(SQLiteMemoryStore(request.database, read_only=True))
         version = store.data_version()
+        active = False
+        if replacements:
+            from bio_ce.storage.project_schema import _installed
+
+            with store._read_transaction():
+                active = _installed(store._connection)
+            if active:
+                control.require_flag_cutover()
 
         def unchanged() -> bool:
             try:
@@ -503,10 +511,7 @@ def _build_context(request, payload, handoff, replacements):
         view = store
         if replacements:
             from bio_ce.storage.managed_recall import ManagedRecall, RecallView
-            from bio_ce.storage.project_schema import _installed
 
-            with store._read_transaction():
-                active = _installed(store._connection)
             if active:
                 reader = ManagedRecall(store, control, grant.connection_id,
                                        lambda: control.authenticate(request.connection_id, request.token))

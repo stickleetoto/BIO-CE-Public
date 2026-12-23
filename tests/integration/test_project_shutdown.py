@@ -16,6 +16,8 @@ from .test_webview_projects import Signal
 
 def test_review_expiry_runs_while_web_bridge_owns_the_service_lock(app):
     ensure_schema(app.store, initialize=True)
+    with app.context.control.held_write():
+        app.context.control.install_flag_cutover()
     app.context.state = "ready"
     app.runtime.tick()
     listener, = app.seen

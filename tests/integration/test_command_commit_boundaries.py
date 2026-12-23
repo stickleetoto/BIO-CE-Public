@@ -32,6 +32,8 @@ def desk(tmp_path):
 def test_failed_undo_keeps_positions_and_original_move_history_together(desk, monkeypatch, fault):
     p = desk
     ensure_schema(p.app._store, initialize=True)
+    with p.control.held_write():
+        p.control.install_flag_cutover()
     source = p.control.space("general").curated
     target = p.control.create_space("Planning").curated
     ids = [p.app.add(title=title, content=title + " notes", source_ref="synthetic").memory_id

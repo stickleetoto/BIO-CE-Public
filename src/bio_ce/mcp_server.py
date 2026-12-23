@@ -798,6 +798,7 @@ def create_mcp_server(
             return []
         reader = active_recall.get(None) if replacements else None
         if replacements and reader is None:
+            control_store.require_flag_cutover()
             reader = ManagedRecall(connections.store(), control_store, connection_id, access.check)
         view = RecallView(store, reader) if reader is not None else store
         entries = space_list.entries(space_list.readable(control_store, connection_id),
@@ -849,7 +850,13 @@ def create_mcp_server(
     if connection_id is not None:
         def check_access() -> Grant | None:
             with request_activity():  # like a request: the idle release does not close the files meanwhile
-                return access.check()
+                grant = access.check()
+                if replacements:
+                    try:
+                        access.control.require_flag_cutover()
+                    except (ControlStoreError, sqlite3.Error):
+                        raise ToolError("Memory storage is unavailable.") from None
+                return grant
         def read_stamp():
             try:
                 with request_activity():
@@ -1097,7 +1104,9 @@ def create_mcp_server(
                         commit.identify = lambda: saved_revision(resolution.space, mid, rid)
 
                 writer.on_commit_attempt = attempting
-            if not replacements and getattr(sys, "frozen", False):
+            if replacements:
+                writer.require_migrated = True
+            elif getattr(sys, "frozen", False):
                 writer.require_unmigrated = True
                 writer.check_layout(connections.store())
             result = action(writer)

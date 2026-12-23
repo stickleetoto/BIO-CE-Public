@@ -20,6 +20,8 @@ from bio_ce.storage.project_schema import ensure_schema
 def snapshots(tmp_path):
     path = tmp_path / "local" / "memories.sqlite3"
     with closing(desktop.DesktopMemoryService(path)) as app, ControlStore(control_database_for(path)) as control:
+        with control.held_write():
+            control.install_flag_cutover()
         ensure_schema(app._store, initialize=True)
         app.add(title="First", content="One", source_ref="synthetic")
         first = app.create_backup(tmp_path / "first.sqlite3")

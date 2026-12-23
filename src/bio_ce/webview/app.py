@@ -161,6 +161,24 @@ def open_data(context: Context) -> None:
         context.problem = {"kind": "disk", "name": exc.database.name, "files": [str(exc.database)],
                            "detail": str(exc)}
         return
+    from bio_ce.project_entry import resume_moves
+    from bio_ce.storage.move_receipts import MoveRecoveryError
+
+    try:
+        resume_moves(manager.control, service._store)
+    except MoveRecoveryError:
+        # The app can still inspect the live memories. Further moves and backup
+        # replacement require a verifiable pair and are independently guarded.
+        context.problem = {"move_pending": True}
+    except Exception:
+        try:
+            manager.close()
+        finally:
+            service.close()
+        context.state = "failed"
+        context.problem = {"detail": "Could not verify project data. Keep the original database pair. / "
+                                     "프로젝트 데이터 확인에 실패했습니다. 원래 데이터베이스 두 파일을 보존하세요."}
+        return
     context.service, context.connections, context.control = service, manager, manager.control
     context.state = "ready"
 

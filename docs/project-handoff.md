@@ -105,6 +105,15 @@ be restored over an enabled store through this workflow. Even a matching pair ma
 would bring back erased or withdrawn data or undo a replacement change. Keep the originals and
 avoid manually swapping database files. Restart the app and connected tools after a restore.
 
+An enabled backup cannot restore projects into an empty store. If an interrupted
+move leaves a warning, keep the original pair together. Restart the desktop app
+with that pair and check the current location and history before moving again.
+A protected wrong mark that an older AI connection closes still applies when
+you return. Check the current text and space before clearing a mark in the app.
+Deleting a marked memory in an older desktop can leave its identifiers pending.
+Only the new desktop can check that deletion and clear the pending record.
+See [Project backups and recovery](project-backup-and-recovery.md).
+
 ## Manage memory replacements
 
 Choose **Projects → Memory replacements…**. Select the source memories and the action. Check

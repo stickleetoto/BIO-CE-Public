@@ -41,6 +41,8 @@ def test_host_cannot_create_or_repair_an_installation(installed, monkeypatch, re
     db = p.database
     if reason != "old":
         p.ensure_schema(p.store, initialize=True)
+        with p.control.held_write():
+            p.control.install_flag_cutover()
     if reason == "partial":
         p.store._connection.execute("DROP TRIGGER replacement_erased")
     if reason == "untrusted":
@@ -61,6 +63,8 @@ def test_host_cannot_create_or_repair_an_installation(installed, monkeypatch, re
 def test_trusted_existing_project_opens_and_closes_the_host_adapter(installed, monkeypatch):
     p = installed
     p.ensure_schema(p.store, initialize=True)
+    with p.control.held_write():
+        p.control.install_flag_cutover()
     monkeypatch.setattr(p.entry, "_installed_client", lambda: (p.verify, p.identity))
     with p.entry.host_projects(p.database, p.cid, p.token) as client:
         assert client is not None

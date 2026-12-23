@@ -35,6 +35,8 @@ def test_question_losing_authority_during_render_is_neither_sent_nor_counted(
         request = hooks.HookRequest(event, "codex", database, cid, token)
         if migrated:
             ensure_schema(store, initialize=True)
+            with control.held_write():
+                control.install_flag_cutover()
         private, visible = PERSONAL_SPACE.curated, project.curated
         assert control.space_access(cid, project)[0] and not control.space_access(cid, PERSONAL_SPACE)[0]
         row = store.add(private, title="Orchard qxheading", content="Orchard qxbody",

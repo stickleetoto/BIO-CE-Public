@@ -35,7 +35,23 @@ def current_mode(context):
         return False
     store = context.service._store
     with store._read_transaction():
-        return _installed(store._connection)
+        active = _installed(store._connection)
+    if active:
+        context.control.require_flag_cutover()
+    return active
+
+
+def resume_moves(control, store) -> int:
+    """Desktop startup only. Never initialize the schema or recreate missing consent."""
+    from bio_ce.flag_cutover import resume_erasure
+    from bio_ce.storage.move_receipts import recover_moves
+
+    with store._read_transaction():
+        if not _installed(store._connection):
+            return 0
+    resume_erasure(control, store)
+    control.require_flag_cutover()
+    return recover_moves(control, store)
 
 
 def filtering_required(database):
@@ -60,6 +76,7 @@ def _eligible(database, cid, token):
             return False
         with SQLiteMemoryStore(database, read_only=True) as store:
             ensure_schema(store)
+        control.require_flag_cutover()
         return stamp == control.access_stamp()
 
 
@@ -104,12 +121,18 @@ def enable_projects(database, backup, *, confirm):
         message = (
             "Enable project handoff and memory replacements for this database?\n\n"
             "BIO CE will create and verify a backup of both local databases, then add project tables, "
-            "indexes and triggers. Approved state and links stay on this PC. AI tools allowed to read "
+            "indexes and triggers. It will record the wrong marks now open and keep pending move history "
+            "until both databases agree. Only you can clear a mark after enabling. "
+            "An interrupted deletion may leave identifiers for the app to verify. "
+            "Approved state and links stay on this PC. AI tools allowed to read "
             "the project may send its state to their providers. Each proposed change needs your approval. "
             "Version 1.2 cannot show these records or filter replaced memories. Its edits may suspend links. "
             "Restart connected AI tools after enabling. Continue only with an original, unmigrated pair.\n\n"
             "이 데이터베이스에서 프로젝트 인수인계와 기억 대체를 사용하시겠습니까?\n\n"
-            "두 데이터베이스의 백업을 검증한 뒤 표·색인·트리거를 추가합니다. 승인한 상태와 관계는 이 PC에 저장됩니다. "
+            "두 데이터베이스의 백업을 검증한 뒤 표·색인·트리거를 추가합니다. 현재 열린 틀림 표시의 번호와 "
+            "두 파일에 반영을 마치지 못한 이동 기록을 보관합니다. 전환 후 틀림 표시는 사용자만 해제할 수 있습니다. "
+            "삭제 도중 중단되면 앱에서 확인할 때까지 표시 번호와 기억 ID가 남을 수 있습니다. "
+            "승인한 상태와 관계는 이 PC에 저장됩니다. "
             "읽기를 허용한 AI 도구는 상태를 해당 서비스에 전송할 수 있습니다. 초안은 승인해야 저장됩니다. "
             "1.2에서는 새 기록을 표시하거나 대체된 기억을 걸러내지 못하며, 수정으로 관계가 중단될 수 있습니다. "
             "이관한 적 없는 원본 두 파일이 맞을 때만 진행하세요. 완료 후 연결된 AI 도구를 다시 시작하세요."

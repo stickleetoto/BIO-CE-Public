@@ -40,6 +40,7 @@ BIO.main = {
     if (overview.state === "privacy") { BIO.start.privacy(); return; }
     if (overview.state !== "ready") { BIO.start.problem(overview.state, overview.problem || {}); return; }
     await this.go("memories");
+    if (overview.problem && overview.problem.move_pending) BIO.toast(BIO.t("start.move.pending"), "error");
     await BIO.start.migration(overview.migration, overview.migration_folder);
     await BIO.start.firstSetup(overview.first_setup);
   },

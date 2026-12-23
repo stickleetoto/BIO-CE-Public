@@ -48,6 +48,8 @@ def approved(tmp_path):
     path = tmp_path / "local" / "memories.sqlite3"
     with closing(DesktopMemoryService(path)) as app, ControlStore(control_database_for(path)) as control:
         store = app._store
+        with control.held_write():
+            control.install_flag_cutover()
         ensure_schema(store, initialize=True)
         ledger = StateLedger(store, "general")
 

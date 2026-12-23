@@ -160,7 +160,9 @@ class WriteTests(_Fixture):
         self.assertTrue(self.bridge.flag_wrong(self.general.space_id, self.tea.memory_id)["ok"])
         self.assertEqual([row["title"] for row in self.rows(flagged=True)], ["Tea"])
         self.assertTrue(self.bridge.memory(self.general.space_id, self.tea.memory_id)["flag"]["on"])
-        self.assertTrue(self.bridge.clear_flag(self.general.space_id, self.tea.memory_id)["ok"])
+        card = self.bridge.memory(self.general.space_id, self.tea.memory_id)
+        self.assertTrue(self.bridge.clear_flag(self.general.space_id, self.tea.memory_id,
+                                               self.tea.revision_id, card["flag"]["id"])["ok"])
         self.assertEqual(self.rows(flagged=True), [])
 
     def test_spaces_made_renamed_described_and_archived(self):

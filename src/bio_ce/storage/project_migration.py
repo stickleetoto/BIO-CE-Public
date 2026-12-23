@@ -7,6 +7,7 @@ known pre-migration pair. Absence of all project objects cannot prove that histo
 """
 
 from pathlib import Path
+import shutil
 import sqlite3
 from threading import RLock
 
@@ -67,11 +68,26 @@ class _ExistingMemories(SQLiteMemoryStore):
 def _require_original(control: ControlStore, store: SQLiteMemoryStore) -> None:
     db = control._connection
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    required = {"connections", "spaces", "connection_spaces", "connection_settings", "memory_flags"}
+    required = {"connections", "spaces", "connection_spaces", "connection_settings", "memory_flags", "app_settings"}
     if db.execute("PRAGMA user_version").fetchone()[0] != 2 or not required <= tables or "backup_info" in tables:
         raise ProjectSchemaError("Unsupported live control store.")
+    # A prior transition with a missing memory schema is not an original pair.
+    if db.execute("SELECT 1 FROM app_settings WHERE key='flags.cutover.v1'").fetchone():
+        raise ProjectSchemaError("This control store already has a flag transition.")
     if project_schema._installed(store._connection):
         raise ProjectSchemaError("Migration is only for an original memory store.")
+
+
+def _check_capacity(control, store, destination: Path) -> None:
+    # Count logical pages, including those still in WAL. SQLite remains authoritative
+    # for allocation failures, concurrent disk use and sidecar/temporary file costs.
+    parent = next(path for path in destination.parents if path.exists())
+
+    def size(db):
+        return db.execute("PRAGMA page_size").fetchone()[0] * db.execute("PRAGMA page_count").fetchone()[0]
+
+    if shutil.disk_usage(parent).free < size(store._connection) + size(control._connection):
+        raise ProjectSchemaError("Insufficient space for the migration backup.")
 
 
 def _identity(path: Path) -> tuple[int, int]:
@@ -97,6 +113,7 @@ def migrate_projects(database: str | Path, backup: str | Path) -> Path:
         # Preflight before any writable connection. Recheck under both locks.
         with ControlStore(authority, read_only=True) as control, SQLiteMemoryStore(source, read_only=True) as store:
             _require_original(control, store)
+            _check_capacity(control, store, destination)
         with _ExistingControl(authority) as control, control.held_write():
             with _ExistingMemories(source) as store, store.together():
                 _require_original(control, store)
@@ -111,10 +128,23 @@ def migrate_projects(database: str | Path, backup: str | Path) -> Path:
                     raise ProjectSchemaError("The migration backup pair did not verify.")
                 if tuple(map(_identity, live)) != identity:
                     raise ProjectSchemaError("Live database changed during backup.")
+                # Both writers are still held. No setting is written before the original pair verifies.
+                page_size = store._connection.execute("PRAGMA page_size").fetchone()[0]
+                if shutil.disk_usage(source.parent).free < page_size * (len(project_schema._DDL) + 1):
+                    raise ProjectSchemaError("Insufficient space for project installation.")
+                control.install_flag_cutover()
+                control.require_flag_cutover()
                 project_schema.ensure_schema(store, initialize=True)
                 project_schema.ensure_schema(store)
                 if tuple(map(_identity, live)) != identity:
                     raise ProjectSchemaError("Live database changed during migration.")
+        # The two independent commits cannot prove each other. A failed close or a
+        # missing boundary after reopening must never result in automatic activation.
+        with ControlStore(authority, read_only=True) as control, SQLiteMemoryStore(source, read_only=True) as store:
+            if tuple(map(_identity, live)) != identity:
+                raise ProjectSchemaError("Live database changed after migration.")
+            control.require_flag_cutover()
+            project_schema.ensure_schema(store)
         return saved
     except ProjectSchemaError:
         raise

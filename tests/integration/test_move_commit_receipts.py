@@ -27,6 +27,8 @@ def test_failed_history_commit_keeps_the_original_event_identity(tmp_path, monke
     path = tmp_path / "synthetic" / "memories.sqlite3"
     with closing(DesktopMemoryService(path)) as app, ControlStore(control_database_for(path)) as ctl:
         ensure_schema(app._store, initialize=True)
+        with ctl.held_write():
+            ctl.install_flag_cutover()
         source, target = ctl.space("general"), ctl.create_space("Willow")
         row = app.add(title="Plan", content="Synthetic item.", source_ref="fixture")
         key = row.memory_id

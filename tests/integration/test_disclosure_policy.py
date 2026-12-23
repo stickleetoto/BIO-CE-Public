@@ -51,6 +51,9 @@ def hosts(tmp_path, request):
         if request.param:
             ensure_schema(store, initialize=True)
         control = stack.enter_context(ControlStore(control_database_for(db)))
+        if request.param:
+            with control.held_write():
+                control.install_flag_cutover()
         first, a = control.create_grant("codex", mode=MODE_AUTO_MEMORY)
         other, b = control.create_grant("claude", mode=MODE_AUTO_MEMORY)
 

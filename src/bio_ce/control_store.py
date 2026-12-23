@@ -1837,37 +1837,69 @@ class ControlStore:
 
     # The "wrong" flag (LLM-only stage 1) ------------------------------------------------------------------------
 
+    def install_flag_cutover(self) -> None:
+        """Called only by explicit activation inside the existing control transaction."""
+        from bio_ce import flag_cutover
+
+        with self._lock:
+            if self.read_only or not self._held or not self._connection.in_transaction:
+                raise ControlStoreError("Activation requires the control writer.")
+            flag_cutover.install(self._connection, _now())
+
+    def require_flag_cutover(self) -> None:
+        """Reject missing or damaged activation evidence without ever replacing it."""
+        from bio_ce import flag_cutover
+
+        with self._lock, flag_cutover.snapshot(self._connection):
+            flag_cutover.read(self._connection, required=True)
+
     def flag_wrong(self, memory_id: str, revision_id: str, *, project: str, namespace: str) -> int:
         """The person marks the memory wrong (its text is not touched). A mark already open on it stays; returns the
         open mark's id."""
+        from bio_ce import flag_cutover
+
         with self._write():
-            row = self._connection.execute(
-                "SELECT flag_id FROM memory_flags WHERE memory_id = ? AND status = 'open'", (memory_id,)).fetchone()
-            if row is not None:
-                return int(row["flag_id"])
+            rows = flag_cutover.effective(self._connection, flag_cutover.read(self._connection), memory_id)
+            if rows:
+                return int(rows[0]["flag_id"])
             cursor = self._connection.execute(
                 "INSERT INTO memory_flags (memory_id, revision_id, project, namespace, created_at) "
                 "VALUES (?, ?, ?, ?, ?)", (memory_id, revision_id, project, namespace, _now()))
             return int(cursor.lastrowid)
 
-    def close_flag(self, memory_id: str, status: str, *, closed_by: str, closed_revision_id: str | None = None) -> bool:
-        """Resolve the open mark (owner, dev9 review): ``cleared`` by the person, ``kept`` / ``fixed`` by an AI that
-        asked the user, ``retracted``. ``closed_by``: a connection id, or ``user_app``. False when none was open."""
+    def close_flag(self, memory_id: str, status: str, *, closed_by: str, closed_revision_id: str | None = None,
+                   expected_flag_id: int | None = None) -> bool:
+        """Only an owner action can end an effective mark after activation."""
+        from bio_ce import flag_cutover
+
         if status not in FLAG_CLOSINGS:
             raise ValueError("status must be cleared, kept, fixed, or retracted")
         with self._write():
+            boundary = flag_cutover.read(self._connection)
+            if boundary is not None and (closed_by != "user_app" or status not in ("cleared", "retracted")):
+                return False
+            if boundary is not None or expected_flag_id is not None:
+                rows = flag_cutover.effective(self._connection, boundary, memory_id)
+                if not rows:
+                    return False
+                latest = max(row["flag_id"] for row in rows)
+                if expected_flag_id is not None and (type(expected_flag_id) is not int or expected_flag_id != latest):
+                    return False
+                return self._connection.execute(
+                    "UPDATE memory_flags SET status=?, closed_at=?, closed_by=?, closed_revision_id=? "
+                    "WHERE memory_id=? AND flag_id=?",
+                    (status, _now(), closed_by, closed_revision_id, memory_id, latest)).rowcount == 1
             return bool(self._connection.execute(
                 "UPDATE memory_flags SET status = ?, closed_at = ?, closed_by = ?, closed_revision_id = ? "
                 "WHERE memory_id = ? AND status = 'open'",
                 (status, _now(), str(closed_by)[:80], closed_revision_id, memory_id)).rowcount)
 
     def open_flags(self) -> tuple[dict[str, Any], ...]:
-        """Open flags, oldest first. Whether one is still in force (its revision still the current one) is for the
-        caller to check against the memories file."""
-        with self._lock:
-            rows = self._connection.execute(
-                "SELECT * FROM memory_flags WHERE status = 'open' ORDER BY created_at, flag_id").fetchall()
-        return tuple(dict(row) for row in rows)
+        """Effective marks, oldest first. The caller checks location and read rights."""
+        from bio_ce import flag_cutover
+
+        with self._lock, flag_cutover.snapshot(self._connection):
+            return flag_cutover.effective(self._connection, flag_cutover.read(self._connection))
 
     def mark_flag_asked(self, flag_id: int, connection_id: str | None) -> None:
         with self._write():
@@ -1936,7 +1968,8 @@ class ControlStore:
                 f"WHERE memory_id IN ({marks})", ids)
             self._connection.execute(f"DELETE FROM inbox_usage WHERE memory_id IN ({marks})", ids)
             # A "wrong" flag's note may quote the memory (LLM-only stage 1): it goes with the memory.
-            self._connection.execute(f"DELETE FROM memory_flags WHERE memory_id IN ({marks})", ids)
+            from bio_ce import flag_cutover
+            flag_cutover.forget(self._connection, ids, _now())
             # A forgotten memory leaves no trace in a bulk revert either (ids only, but forgetting means gone).
             self._connection.execute(f"DELETE FROM bulk_revert_items WHERE memory_id IN ({marks})", ids)
             # A suggestion's draft repeats its items' text (found 2026-11-16: it outlived a discard). An undo needs
@@ -2073,8 +2106,9 @@ class ControlStore:
             # file already has that very mark (open, or closed since: the newer decision wins) or another open mark
             # on the memory. Its question waits again (asked_* as they were).
             marks_restored = 0
+            active = {row["memory_id"] for row in self.open_flags()}
             for row in backup_rows.get("memory_flags", ()):
-                if row["status"] != "open" or row["memory_id"] not in restored:
+                if row["status"] != "open" or row["memory_id"] not in restored or row["memory_id"] in active:
                     continue
                 known = self._connection.execute(
                     "SELECT 1 FROM memory_flags WHERE memory_id = ? AND (status = 'open' OR "
@@ -2087,6 +2121,7 @@ class ControlStore:
                         (row["memory_id"], row["revision_id"], row["project"], row["namespace"], row["created_at"],
                          row["asked_at"], row["asked_by"]))
                     marks_restored += 1
+                    active.add(row["memory_id"])
             # Project spaces the restored memories use but this file does not know get a visible placeholder name.
             projects = {project for _memory_id, project, _namespace in memories if project.startswith("project:")}
             have = {row[0] for row in self._connection.execute("SELECT project FROM spaces")}
@@ -2173,8 +2208,16 @@ def _read_backup_tables(path: Path) -> dict[str, list[sqlite3.Row]]:
     connection.row_factory = sqlite3.Row
     try:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        return {name: connection.execute(f"SELECT * FROM {name}").fetchall()
-                for name in RESTORED_FROM_BACKUP if name in tables}
+        from bio_ce import flag_cutover
+
+        # Only the source's effective marks cross this boundary. The destination
+        # keeps its own activation record and allocates its own new flag IDs.
+        result = {name: connection.execute(f"SELECT * FROM {name}").fetchall()
+                  for name in RESTORED_FROM_BACKUP if name in tables and name != "memory_flags"}
+        boundary = flag_cutover.read(connection) if "app_settings" in tables else None
+        if "memory_flags" in tables:
+            result["memory_flags"] = list(flag_cutover.effective(connection, boundary))
+        return result
     finally:
         connection.close()
 

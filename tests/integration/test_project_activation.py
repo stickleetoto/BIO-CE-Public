@@ -16,11 +16,14 @@ from .test_managed_recall import call, desk
 
 
 def test_current_mode_requires_a_ready_installed_app_and_an_intact_schema(tmp_path, monkeypatch):
-    with SQLiteMemoryStore(tmp_path / "memories.sqlite3") as store:
-        context = SimpleNamespace(state="ready", service=SimpleNamespace(_store=store))
+    path = tmp_path / "memories.sqlite3"
+    with SQLiteMemoryStore(path) as store, ControlStore(tmp_path / "control.sqlite3") as control:
+        context = SimpleNamespace(state="ready", service=SimpleNamespace(_store=store), control=control)
         monkeypatch.setattr(project_entry.sys, "frozen", True, raising=False)
         assert project_entry.current_mode(context) is False
         ensure_schema(store, initialize=True)
+        with control.held_write():
+            control.install_flag_cutover()
         assert project_entry.current_mode(context) is True
         context.state = "privacy"
         assert project_entry.current_mode(context) is False
@@ -131,6 +134,8 @@ def test_stdio_filters_even_without_review_identity_and_blocks_a_late_migration(
             if len(observed) == 1:
                 with SQLiteMemoryStore(db) as writable:
                     ensure_schema(writable, initialize=True)
+                with ControlStore(control_database_for(db)) as migrating, migrating.held_write():
+                    migrating.install_flag_cutover()
                 with pytest.raises(ToolError):
                     call(server, "bio_memory_list", space="General")
 

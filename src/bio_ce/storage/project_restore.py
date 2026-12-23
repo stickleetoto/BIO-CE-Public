@@ -127,6 +127,8 @@ def _relations(db, projects):
 def _validate(store, projects, *, restoring=False):
     _require(installed(store))
     db = store._connection
+    # A paired snapshot cannot carry unfinished move history across file identities.
+    _require(not db.execute("SELECT 1 FROM main.move_receipt LIMIT 1").fetchone())
     _require(not db.execute("PRAGMA foreign_key_check").fetchone())
     _require(not db.execute("SELECT 1 FROM memories m LEFT JOIN revisions r "
                             "ON m.memory_id=r.memory_id AND m.current_revision_id=r.revision_id "
@@ -142,6 +144,7 @@ def create_project_backup(store: SQLiteMemoryStore, destination: str | Path, ver
         _require(authority.is_file())
         with _ExistingControl(authority) as control, control.held_write(), store.together():
             _require(control._connection.execute("PRAGMA user_version").fetchone()[0] == 2)
+            control.require_flag_cutover()
             _validate(store, _spaces(control._connection))
             saved = backup.create_backup(store.path, destination, control=authority, app_version=version)
             _require(backup.check_pair(saved) == (backup.PAIR_MATCHED, backup.pair_path(saved)))
@@ -164,7 +167,7 @@ def _same_snapshot(source, live):
                          ("revisions", "revision_id"), ("memory_fts", "rowid"),
                          ("state_head", "space"), ("state_revision", "rev"),
                          ("state_part", "rev,section,pos"), ("replacement_event", "seq"),
-                         ("replacement_current", "src")):
+                         ("replacement_current", "src"), ("move_receipt", "move_id")):
         _same_rows(source, live, table, order)
 
 
@@ -214,8 +217,12 @@ def verify_restore(store: SQLiteMemoryStore, source: Path, pair: Path | None, *,
             authority = control_database_for(store.path)
             _require(authority.is_file() and (control is None or control.path == authority))
             with closing(backup._open_read_only(pair, immutable=True)) as paired:
+                from bio_ce import flag_cutover
+
+                flag_cutover.read(paired, required=True)
                 projects = _spaces(paired)
             with ControlStore(authority, read_only=True) as current:
+                current.require_flag_cutover()
                 active = _spaces(current._connection)
             _require(all(active.get(key) == project for key, project in projects.items()))
             _validate(candidate, projects, restoring=True)
@@ -273,6 +280,7 @@ def prepare_replacement(store, source, pair, staged, control, selected, safety):
                     with SQLiteMemoryStore(staged, read_only=True) as candidate:
                         report = current.apply_restore(memories=candidate.inventory(), backup_control=pair,
                                                        pair_status=backup.PAIR_MATCHED)
+                    current.require_flag_cutover()
                     _require(selection(store, source, pair) == selected)
                 # The live memory handle must leave its transaction for WAL
                 # checkpointing. Retain the local lock and control writer.

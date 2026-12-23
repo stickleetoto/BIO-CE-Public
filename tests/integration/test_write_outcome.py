@@ -26,6 +26,8 @@ def desk(tmp_path):
     path = tmp_path / "memories.sqlite3"
     with SQLiteMemoryStore(path) as store, ControlStore(control_database_for(path)) as control:
         ensure_schema(store, initialize=True)
+        with control.held_write():
+            control.install_flag_cutover()
         grant, token = control.create_grant("codex", mode=MODE_AUTO_MEMORY)
         seed = store.add(control.space("general").curated, title="Release notes", content=ORIGINAL,
                          source=SourceProvenance("user-entered", "synthetic"))

@@ -17,6 +17,8 @@ def test_desktop_move_keeps_scope_and_history_together(tmp_path, monkeypatch, fa
     path = tmp_path / "synthetic" / "memories.sqlite3"
     with closing(DesktopMemoryService(path)) as app, ControlStore(control_database_for(path)) as control:
         ensure_schema(app._store, initialize=True)
+        with control.held_write():
+            control.install_flag_cutover()
         source = control.space("general")
         target = control.create_space("Atlas")
         entries = [app.add(title=f"Member {n}", content=f"Separate text for item {n}.", source_ref="fixture")

@@ -4,6 +4,7 @@
 
 import sqlite3
 
+from bio_ce.storage.move_receipts import DDL as MOVE_RECEIPT_DDL
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 
 
@@ -13,6 +14,7 @@ class ProjectSchemaError(RuntimeError):
 
 # Keep each statement separate. executescript would commit the caller's transaction.
 _DDL = (
+    MOVE_RECEIPT_DDL,
     """CREATE TABLE state_head (
   space TEXT PRIMARY KEY, rev TEXT NOT NULL
 ) WITHOUT ROWID""",

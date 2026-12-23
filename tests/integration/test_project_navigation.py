@@ -22,6 +22,8 @@ def test_native_change_invalidates_the_page_without_passing_review_data(app, act
     app.context._project_changed = lambda: changes.append("refresh")
     if action == "relationships":
         ensure_schema(app.store, initialize=True)
+        with app.context.control.held_write():
+            app.context.control.install_flag_cutover()
     app.context.state = "ready"
     app.runtime.tick()
     assert not changes

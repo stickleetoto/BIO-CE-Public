@@ -61,7 +61,7 @@ def test_marked_owner_history_is_readable_without_implicitly_clearing_the_mark(d
     assert d.app.flag_of(d.control, key)["revision"].revision_id == latest["id"]
 
     # Clearing is a separate owner operation. It must not rewrite any revision.
-    assert bridge.clear_flag("general", key)["ok"]
+    assert bridge.clear_flag("general", key, latest["id"], str(mark["flag_id"]))["ok"]
     assert not d.control.open_flags() and d.app.history(key) == history
     assert not bridge.memory("general", key)["flag"]["on"]
     assert key in {row["id"] for row in rows(bridge)}

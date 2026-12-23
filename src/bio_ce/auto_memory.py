@@ -139,6 +139,7 @@ class AutoMemoryWriter:
         self._route = candidate_route
         self._revalidate = revalidate
         self.require_unmigrated = False
+        self.require_migrated = False
         self.on_commit_attempt: Callable[[MemoryRevision | None], None] | None = None
         self.database = Path(database).expanduser().resolve()
         self.control = control
@@ -153,7 +154,12 @@ class AutoMemoryWriter:
     # Public operations ------------------------------------------------------
 
     def check_layout(self, store: SQLiteMemoryStore) -> None:
-        """An already running legacy host must reconnect after the app opts in."""
+        """Check the opted-in pair under the write locks, including after a long preflight."""
+        if self.require_migrated:
+            from bio_ce.storage.project_schema import ensure_schema
+
+            self.control.require_flag_cutover()
+            ensure_schema(store)
         if self.require_unmigrated:
             from bio_ce.storage.project_schema import _installed
 

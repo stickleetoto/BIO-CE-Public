@@ -53,6 +53,8 @@ def append(live, expected, title):
 
 @pytest.fixture
 def project(live):
+    with live.control.held_write():
+        live.control.install_flag_cutover()
     ensure_schema(live.app._store, initialize=True)
     links = relationships(live)
     change = Change(uuid4().hex, links.generation, Action.LINK, (live.a,), live.b)
@@ -221,6 +223,8 @@ def test_project_restore_cannot_reexpose_independent_memory(live, change):
 
     p = live
     store = p.app._store
+    with p.control.held_write():
+        p.control.install_flag_cutover()
     ensure_schema(store, initialize=True)
     p.app.create_backup(p.backup)
     if change == "move":

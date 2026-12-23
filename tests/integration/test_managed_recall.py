@@ -43,6 +43,8 @@ def desk(tmp_path):
         store = stack.enter_context(SQLiteMemoryStore(path))
         ensure_schema(store, initialize=True)
         control = stack.enter_context(ControlStore(control_database_for(path)))
+        with control.held_write():
+            control.install_flag_cutover()
         project = control.create_space("Woodland")
         empty = control.create_space("Harbour")
         grant, token = control.create_grant("codex", mode=MODE_READ_ONLY)

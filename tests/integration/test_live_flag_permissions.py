@@ -33,6 +33,8 @@ def live(tmp_path, request):
         store = stack.enter_context(SQLiteMemoryStore(db))
         ensure_schema(store, initialize=True)
         control = stack.enter_context(ControlStore(control_database_for(db)))
+        with control.held_write():
+            control.install_flag_cutover()
         control.set_personal_enabled(True)
         project = control.create_space("Glacier")
         general = control.space("general")

@@ -189,7 +189,8 @@ def test_flagged_target_blocks_route_but_stays_manageable(active):
     assert status_by_id(d)[d.a.memory_id] == "suspended"
     flagged, = rows(d.bridge, flagged=True)
     assert flagged["id"] == d.b.memory_id and flagged["flagged"]
-    assert d.bridge.clear_flag("general", d.b.memory_id)["ok"]
+    card = d.bridge.memory("general", d.b.memory_id)
+    assert d.bridge.clear_flag("general", d.b.memory_id, d.b.revision_id, card["flag"]["id"])["ok"]
     assert [r["id"] for r in rows(d.bridge)] == [d.b.memory_id]
 
 

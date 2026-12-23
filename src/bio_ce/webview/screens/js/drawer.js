@@ -58,7 +58,7 @@ BIO.drawer = {
     root.appendChild(BIO.el("div", { cls: "drawer-body", text: m.content }));
     if (data.flag.on) {
       root.appendChild(BIO.el("div", { cls: "notice warn" }, BIO.el("span", { text: BIO.t("drawer.flag.on") }),
-        BIO.button(BIO.t("drawer.flag.clear"), () => this.clearFlag(m), "small")));
+        BIO.button(BIO.t("drawer.flag.clear"), () => this.clearFlag(m, data.flag.id), "small")));
     }
     // One row of actions; the move picker opens on demand (no stacked control rows).
     const actions = BIO.el("div", { cls: "drawer-actions" });
@@ -127,8 +127,8 @@ BIO.drawer = {
     if ((await BIO.call("flag_wrong", m.space_id, m.id)).ok) await BIO.memories.refresh();
   },
 
-  async clearFlag(m) {
-    if ((await BIO.call("clear_flag", m.space_id, m.id)).ok) await BIO.memories.refresh();
+  async clearFlag(m, flagId) {
+    if ((await BIO.call("clear_flag", m.space_id, m.id, m.revision_id, flagId)).ok) await BIO.memories.refresh();
   },
 
   async revert(m, version) {

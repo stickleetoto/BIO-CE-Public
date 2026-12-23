@@ -135,6 +135,7 @@ def _continuity(store, control, ref):
 
 
 def _target(control, cid, sid, token, *, display=False, write=False):
+    control.require_flag_cutover()
     if display:
         grant = control.grant(cid)
     else:

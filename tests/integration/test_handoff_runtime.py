@@ -127,6 +127,8 @@ def test_mcp_and_desktop_with_real_pipe_and_synthetic_decision(tmp_path, action)
         other, secret = ctl.create_grant("claude")
         cid = grant.connection_id
         ensure_schema(store, initialize=True)
+        with ctl.held_write():
+            ctl.install_flag_cutover()
         if action == "evidence":
             from bio_ce.core.models import SourceProvenance
             from bio_ce.project_state import Evidence

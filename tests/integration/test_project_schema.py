@@ -13,7 +13,7 @@ from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 SCOPE = MemoryScope("project:alpha", "default")
 OTHER = MemoryScope("project:beta", "default")
 USER = SourceProvenance("user-entered", "synthetic")
-TABLES = {"state_head", "state_revision", "state_part", "replacement_event", "replacement_current"}
+TABLES = {"state_head", "state_revision", "state_part", "replacement_event", "replacement_current", "move_receipt"}
 TRIGGERS = {"state_changed", "state_erased", "replacement_changed", "replacement_erased"}
 INDEXES = {"state_part_by_memory", "replacement_current_by_dst", "replacement_event_by_src",
            "replacement_event_by_dst", "replacement_event_by_prior"}

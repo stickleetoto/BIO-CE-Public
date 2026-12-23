@@ -63,12 +63,46 @@ If the active pair is missing or badly damaged, the usual continuity checks may
 be impossible. Preserve the files for recovery assistance. Do not initialize an
 empty store over them or mix files from different backups.
 
+An enabled project backup cannot initialize an empty replacement store. A
+new PC or a lost original may have no matching history to check. A restore that
+would undo a deletion, withdrawal or move can also be refused. Keep the pair
+for recovery assistance. A backup alone cannot guarantee recovery.
+
+## Interrupted moves
+
+On an enabled database, BIO CE saves a pending history record with the move.
+It includes identifiers, the revision, the two spaces, a time and a check of
+the original pair. It contains no title, memory text or connection token.
+The desktop app checks pending history when it opens the original pair. It can
+fill in missing history once or finish clearing a confirmed record. It never
+repeats the move or replays a space archive.
+
+If the files, current revision, access or history cannot be verified, stop
+moving memories and preserve both files. Do not switch versions, retry the move
+or replace the pair with a backup to clear the warning. The legacy path has no
+durable handoff between the two files. A process exit between commits there
+can still leave a move without history.
+
 ## Returning from version 1.2
 
 **Version 1.2 can show a replaced decision as current.** It cannot display the
 new project records or apply their replacement rules. Avoid relying on its
 search results for current project decisions. Keep the added database objects
 intact. The database version numbers alone do not identify project support.
+
+Enabling projects records which wrong marks were open at the time. A mark
+already closed before that point stays closed. An AI using an older build can
+still change data there. On return, its later closure of a protected mark does
+not clear your decision. Review the live memory in its current space before
+clearing the mark yourself. Missing or damaged activation records require
+recovery assistance. Keep the original pair together.
+
+When an older desktop permanently deletes a marked memory, the control
+database temporarily records the mark number and memory ID. The new desktop
+removes these identifiers only after checking the deletion record and the
+absence of the memory and its revisions. A tool or hook cannot perform that
+cleanup. If deletion stopped early, keep both files and seek recovery help.
+A failure to record the identifiers can also stop an older app's deletion.
 
 Older edits and moves can invalidate evidence or suspend a link, even after a
 move back. Restoring a withdrawn memory does not automatically reactivate it or

@@ -113,6 +113,8 @@ def test_opt_in_verifies_backup_and_repeated_tick_is_idempotent(app):
 def test_lost_trust_or_replacement_tears_down_existing_listener_and_cannot_auto_retry(app, reason):
     a = app
     ensure_schema(a.store, initialize=True)
+    with a.context.control.held_write():
+        a.context.control.install_flag_cutover()
     a.context.state = "ready"
     a.runtime.tick()
     assert len(a.seen) == 1

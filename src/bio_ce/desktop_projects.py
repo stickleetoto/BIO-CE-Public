@@ -204,7 +204,10 @@ class DesktopProjects:
 
     def _migrated(self):
         with self._store._read_transaction():
-            return _installed(self._store._connection)
+            active = _installed(self._store._connection)
+        if active:
+            self._control.require_flag_cutover()
+        return active
 
     def _attach(self):
         identity = _installed_gui()

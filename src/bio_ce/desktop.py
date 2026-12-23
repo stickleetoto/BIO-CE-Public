@@ -305,8 +305,17 @@ class DesktopMemoryService:
         return control.flag_wrong(memory_id, current.revision_id, project=self.scope.project,
                                   namespace=self.scope.namespace)
 
-    def clear_flag(self, control: ControlStore, memory_id: str) -> bool:
-        return control.close_flag(memory_id, "cleared", closed_by=USER_APP_CLOSER)
+    def clear_flag(self, control: ControlStore, memory_id: str, *,
+                   displayed_revision: str | None = None, displayed_flag: int | None = None) -> bool:
+        """Check the displayed mark and the current location under the normal two writer locks."""
+        with control.held_write(), self._store.together():
+            current = self._store.read(self.scope, memory_id)
+            if displayed_revision is not None and current.revision_id != displayed_revision:
+                raise SnapshotChangedError()
+            if (displayed_revision is None) != (displayed_flag is None):
+                raise SnapshotChangedError()
+            return control.close_flag(memory_id, "cleared", closed_by=USER_APP_CLOSER,
+                                      expected_flag_id=displayed_flag)
 
     def flag_of(self, control: ControlStore, memory_id: str) -> dict | None:
         """The flag in force on this memory, or None."""
