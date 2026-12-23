@@ -102,6 +102,9 @@ def reviews(project, monkeypatch):
     with runtime.DesktopReviews(p.path, None, controls, timers, report=reports.append) as desk:
         assert desk.dispatch(independent, peer).status == "PENDING"
         survivor = desk._pending[independent.request_id]
+        assert not forms[0].approval
+        forms[0].events.confirmed()
+        assert forms[0].approval
         yield SimpleNamespace(**locals())
 
 
@@ -113,6 +116,9 @@ def test_failed_reply_retires_just_its_review_without_waiting_for_the_next_tick(
         assert r.desk.dispatch(req, r.peer).status == "PENDING"
         assert "Sensitive evidence body" in r.forms[-1].document
         if phase == "decision":
+            assert not r.forms[-1].approval
+            r.forms[-1].events.confirmed()
+            assert r.forms[-1].approval
             r.forms[-1].events.approve()
         req = runtime._next(req, "POLL")
 

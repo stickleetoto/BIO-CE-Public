@@ -82,6 +82,7 @@ def gui(database, name, ready, presented, proceed, stop, saved, action):
                         continue
                     delivered = True
                     form = forms[-1]
+                    assert not form.enabled
                     if action == "exit":
                         return
                     if action in ("restart", "decline-restart"):
@@ -90,19 +91,26 @@ def gui(database, name, ready, presented, proceed, stop, saved, action):
                     if action in ("reject", "decline-restart"):
                         form.events.reject()
                     elif action == "tamper":
+                        form.events.confirmed()
+                        assert form.enabled
                         form.document += "changed"
                         form.events.approve()
                     elif action == "revoke":
                         form.events.refresh()
                     else:
-                        assert form.enabled and "Original synthetic marker" in form.document
+                        assert "Original synthetic marker" in form.document
+                        form.events.confirmed()
+                        assert form.enabled
                         if action == "evidence":
                             assert "Agreed data format" in form.document
                             assert "Keep UTF-8 for exports." in form.document
                             assert "AI-written" in form.document and "claude" in form.document
                         form.events.dirty()
+                        assert not form.enabled
                         form.events.edit("step", "User edited this reason.")
-                        assert forms[-1].enabled and "User edited this reason." in forms[-1].document
+                        assert not forms[-1].enabled and "User edited this reason." in forms[-1].document
+                        forms[-1].events.confirmed()
+                        assert forms[-1].enabled
                         forms[-1].events.approve()
                         if action == "interrupt":
                             create.stopped.set()

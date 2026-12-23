@@ -117,6 +117,7 @@ class _Request:
     binding: Binding
     evidence: Callable | None
     original: tuple | None = None
+    before_first_show: Callable[[], None] | None = None
 
     def document(self, page):
         rows = self.evidence() if self.evidence is not None else ()
@@ -142,10 +143,15 @@ class _View:
     gesture: Gesture | None = None
     dirty: bool = False
     deciding: bool = False
+    confirmed: bool = False
+    confirming: bool = False
+    focus_epoch: int = 0
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _Events:
+    confirmed: Callable
+    focus_lost: Callable
     approve: Callable
     reject: Callable
     edit: Callable
@@ -179,6 +185,8 @@ class _Input:
         gesture, view.gesture = view.gesture, None
         if gesture.choice is Decision.APPROVE:
             self._ui._read(rendered.page, view)
+            if not view.confirmed:
+                raise Unavailable()
         return gesture
 
     def discard(self, page: Page) -> None:
@@ -197,6 +205,7 @@ class NativeReview:
         self._result = on_result
         self._views: dict[Page, _View] = {}
         self._opening: _Request | None = None
+        self._rendering = False
         self._final: dict[Ticket, Page] = {}
         self._closed = False
         self.surface = _Surface(self)
@@ -213,11 +222,13 @@ class NativeReview:
         # to reject a late decision, including inside the synchronous result callback.
         return self._closed or (isinstance(self._factory, _WinFormsFactory) and self._factory.stopped.is_set())
 
-    def show(self, flow: ReviewFlow, ticket: Ticket, binding: Binding, *, evidence=None) -> Page:
+    def show(self, flow: ReviewFlow, ticket: Ticket, binding: Binding, *, evidence=None,
+             before_first_show: Callable[[], None] | None = None) -> Page:
         self._owner_only()
         if self._blocked() or self._opening is not None or type(binding) is not Binding or not binding.valid():
             raise Unavailable()
-        return self._open(_Request(flow, ticket, binding, evidence), lambda: flow.show(ticket))
+        request = _Request(flow, ticket, binding, evidence, before_first_show=before_first_show)
+        return self._open(request, lambda: flow.show(ticket))
 
     def _open(self, request, operation):
         if self._blocked() or self._opening is not None:
@@ -229,7 +240,7 @@ class NativeReview:
             if view is None or view.request is not request or view.shown is None:
                 raise Unavailable()
             self._read(page, view)
-            view.controls.enable_approval(True)
+            view.controls.enable_approval(False)
             return page
         except Exception:
             request.flow.cancel(request.ticket)
@@ -239,11 +250,21 @@ class NativeReview:
 
     def _render(self, page: Page) -> Rendered:
         self._owner_only()
+        if self._rendering:
+            raise Unavailable()
+        self._rendering = True
+        try:
+            return self._render_page(page)
+        finally:
+            self._rendering = False
+
+    def _render_page(self, page: Page) -> Rendered:
         request = self._opening
         if (self._blocked() or request is None or request.binding.space != page.space or page in self._views
                 or page.payload != page.proposed.encode()):
             raise Unavailable()
-        events = _Events(lambda: self._decide(page, Decision.APPROVE), lambda: self._decide(page, Decision.REJECT),
+        events = _Events(lambda: self._confirmed(page), lambda: self._focus_lost(page),
+                         lambda: self._decide(page, Decision.APPROVE), lambda: self._decide(page, Decision.REJECT),
                          lambda key, text: self._edit(page, key, text), lambda key: self._edit(page, key, None),
                          lambda: self._dirty(page), lambda: self._cancel(page), self.interrupt,
                          lambda: self._refresh(page))
@@ -254,6 +275,13 @@ class NativeReview:
         self._views[page] = view
         edits = tuple((i.key, i.body) for i in page.proposed.items if i.kind == "failed")
         exclusions = tuple(c.key for c in page.diff if c.section == "items")
+        # Rendering and control construction can take time. Reserve at the display boundary,
+        # once per request, never on edits. A callback may synchronously retire this page.
+        reserve, request.before_first_show = request.before_first_show, None
+        if reserve is not None:
+            reserve()
+        if self._blocked() or self._opening is not request or self._views.get(page) is not view:
+            raise Unavailable()
         view.controls.show(document, edits, exclusions)
         payload = self._read(page, view)
         view.shown = Rendered(page, payload, True)
@@ -274,6 +302,7 @@ class NativeReview:
         self._owner_only()
         view = self._views.pop(page, None)
         if view is not None:
+            view.confirmed = False
             view.shown = view.gesture = None
             view.document = ""
             view.controls.erase()
@@ -297,13 +326,52 @@ class NativeReview:
             except Exception:
                 self._cancel(page)
 
+    def _focus_lost(self, page):
+        self._owner_only()
+        view = self._views.get(page)
+        if view is None:
+            return
+        view.focus_epoch += 1
+        view.confirmed = False
+        view.gesture = None
+        try:
+            view.controls.enable_approval(False)
+        except Exception:
+            self._cancel(page)
+
+    def _confirmed(self, page):
+        self._owner_only()
+        view = self._views.get(page)
+        if (view is None or view.shown is None or view.dirty or view.deciding or view.confirming
+                or view.confirmed or self._opening is not None):
+            return
+        # Reading a control or rechecking evidence may dispatch a focus change.
+        # A later activation must never complete that earlier confirmation.
+        epoch = view.focus_epoch
+        view.confirming = True
+        try:
+            view.request.flow.refresh()
+            if self._views.get(page) is not view:
+                return
+            self._read(page, view)
+            if view.focus_epoch != epoch or view.dirty:
+                return
+            view.controls.enable_approval(True)
+            if self._views.get(page) is view and not self._blocked():
+                view.confirmed = view.focus_epoch == epoch and not view.dirty
+                if not view.confirmed:
+                    view.controls.enable_approval(False)
+        except Exception:
+            self._cancel(page)
+        finally:
+            view.confirming = False
+
     def _dirty(self, page):
         self._owner_only()
         view = self._views.get(page)
         if view is not None:
             view.dirty = True
-            view.gesture = None
-            view.controls.enable_approval(False)
+            self._focus_lost(page)
 
     def _edit(self, page, key, text):
         self._owner_only()
@@ -328,12 +396,18 @@ class NativeReview:
         view = self._views.get(page)
         if view is None or view.deciding or view.shown is None or self._opening is not None:
             return
+        if choice is Decision.APPROVE and (view.confirming or not view.confirmed):
+            if view.dirty:
+                self._cancel(page)
+            return
         request = view.request
         view.deciding = True
         try:
             view.controls.enable_approval(False)
             if choice is Decision.APPROVE:
                 self._read(page, view)
+                if not view.confirmed:
+                    raise Unavailable()
             view.gesture = Gesture(view.shown, choice)
             outcome = request.flow.decide(page)
             if self._blocked():
@@ -513,7 +587,9 @@ class _WinFormsControls:
         self.editor.Dock = forms.DockStyle.Bottom
         self.editor.Height = 90
         self.edit_key, self.exclude_key = choices(), choices()
-        self.approve = button("Approve entire revision")
+        self.confirm = button("I reviewed this entire revision · 전체 확인")
+        self.confirm.TabStop = False
+        self.approve = button("Approve entire revision · 이 개정 승인")
         self.approve.Enabled = False
         self.approve.TabStop = False
         self.reject = button("Reject")
@@ -525,6 +601,12 @@ class _WinFormsControls:
         tools.AutoSize = True
         for item in (self.edit_key, self.apply, self.exclude_key, self.exclude):
             tools.Controls.Add(item)
+        # Keep both actions in different fixed rows. A repeated click on the
+        # confirmation control cannot land on the newly enabled approval.
+        review = forms.FlowLayoutPanel()
+        review.Dock = forms.DockStyle.Top
+        review.AutoSize = True
+        review.Controls.Add(self.confirm)
         actions = forms.FlowLayoutPanel()
         actions.Dock = forms.DockStyle.Bottom
         actions.AutoSize = True
@@ -536,7 +618,7 @@ class _WinFormsControls:
                        "If another app controls your desktop, reject this request and disable that control.")
         notice.Dock = forms.DockStyle.Top
         notice.Height = 54
-        for control in (self.document, notice, tools, self.editor, actions):
+        for control in (self.document, review, notice, tools, self.editor, actions):
             form.Controls.Add(control)
 
         def select(*_):
@@ -570,6 +652,15 @@ class _WinFormsControls:
             if not self._erased:
                 self.exclude.Enabled = self.exclude_key.SelectedIndex >= 0
 
+        def confirm(sender, args):
+            if (not self._erased and self.confirm.Enabled and args.Button == forms.MouseButtons.Left
+                    and args.Clicks == 1 and form.ContainsFocus and not self.factory.stopped.is_set()):
+                self.events.confirmed()
+
+        def focus_lost(*_):
+            if not self._erased:
+                self.events.focus_lost()
+
         def approve(sender, args):
             if (not self._erased and self.approve.Enabled and args.Button == forms.MouseButtons.Left
                     and args.Clicks == 1 and form.ContainsFocus and not self.factory.stopped.is_set()):
@@ -596,10 +687,12 @@ class _WinFormsControls:
         self.apply.Click += edit
         self.exclude.Click += exclude
         # Enter, Space, a default button and programmatic PerformClick cannot approve.
+        self.confirm.MouseClick += confirm
         self.approve.MouseClick += approve
         self.reject.Click += reject
         form.FormClosing += closing
         form.Activated += refresh
+        form.Deactivate += focus_lost
         self.timer.Tick += refresh
 
     def show(self, document, edits, exclusions):
@@ -647,6 +740,7 @@ class _WinFormsControls:
         if self._erased or self.factory.stopped.is_set():
             raise Unavailable()
         self.approve.Enabled = enabled
+        self.confirm.Enabled = not enabled
 
     def erase(self):
         if self._erased:

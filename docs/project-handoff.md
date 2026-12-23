@@ -62,8 +62,14 @@ open the memory and choose **Clear the mark** if it is correct. A connected tool
 - If anything is unexpected, incomplete or difficult to read, click **Reject** or close the window.
   If another app can control your desktop, disable that control before reviewing. The window
   cannot distinguish every simulated click from a physical click.
+- Click **I reviewed this entire revision** after reading it. This step alone saves nothing.
+  Editing or switching windows clears the confirmation. Review the current revision again.
 - Click **Approve entire revision** only if the entire comparison is correct. Pressing Enter does
   not approve the revision. Check for **Project state saved.** before relying on the update.
+
+New reviews appear at most once per connection and space in 30 seconds, with at most five
+across the app in any 60 seconds. Rejecting or cancelling a review still counts. Reviewing an
+edit within the same request uses no extra slot. The app discards the counters on exit.
 
 ## If the result is missing or uncertain
 

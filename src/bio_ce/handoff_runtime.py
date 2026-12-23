@@ -70,6 +70,8 @@ class DesktopReviews:
         self.stopped = controls_factory.stopped
         self._closed = False
         self._seen = {}
+        # One owner thread, at most five first displays. Never keep draft bytes or decisions here.
+        self._displays: list[tuple[int, str, str]] = []
         self._pending: dict[str, _Slot] = {}
         self._sessions = {}
         self._ui = NativeReview(controls_factory, self._decide)
@@ -144,6 +146,27 @@ class DesktopReviews:
                 if slot.delivered:
                     self._report("UNKNOWN")
 
+    def _reserve_display(self, slot):
+        """Recheck authority and charge once immediately before the first controls.show()."""
+        req = slot.previous
+        b = req.binding
+        # current() rechecks the pinned process, live grant, base and evidence. Do not
+        # charge a failed authorization or let a callback revive an abandoned slot.
+        if slot.session.current(b) is None:
+            raise Unavailable()
+        self._require_owner()
+        now = _ms()
+        if (self.stopped.is_set() or now >= req.deadline_ms or self._pending.get(req.request_id) is not slot
+                or slot.ticket is None or not self._flow.contains(slot.ticket)):
+            raise Unavailable()
+        self._displays = [row for row in self._displays if now - row[0] < 60_000]
+        if len(self._displays) >= 5 or any(
+            cid == b.connection and sid == b.space and now - shown < 30_000
+            for shown, cid, sid in self._displays
+        ):
+            raise Unavailable()
+        self._displays.append((now, b.connection, b.space))
+
     def _submit(self, req, pin):
         key, b = req.request_id, req.binding
         if key in self._seen or len(self._seen) >= 2048:
@@ -167,7 +190,8 @@ class DesktopReviews:
             opened.pop_all()
         try:
             slot.ticket = self._flow.submit(b, req.base_revision, state)
-            self._ui.show(self._flow, slot.ticket, b, evidence=slot.session.evidence_for_review)
+            self._ui.show(self._flow, slot.ticket, b, evidence=slot.session.evidence_for_review,
+                          before_first_show=lambda: self._reserve_display(slot))
             if self.stopped.is_set() or self._pending.get(key) is not slot:
                 raise Unavailable()
             return Reply("PENDING")
@@ -246,6 +270,7 @@ class DesktopReviews:
             except Exception:
                 continue
         self._seen.clear()
+        self._displays.clear()
         try:
             self._flow.close()
         finally:

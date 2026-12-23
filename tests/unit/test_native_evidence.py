@@ -52,7 +52,9 @@ def test_show_previous_and_proposed_source_text_once_without_changing_the_payloa
         assert text in form.document
     assert form.document.count("AI가 적음(사용자 미확인)") == 1
     assert "source text" not in page.plain_text() and b"source text" not in page.payload
-    assert "\u3164" not in form.document and form.approval
+    assert "\u3164" not in form.document and not form.approval
+    form.events.confirmed()
+    assert form.approval
     form.events.approve()
     assert lab.results == [(lab.ticket, Outcome.APPROVED)]
     assert lab.flow.claim(lab.ticket, BIND).payload == lab.draft.encode()
@@ -97,6 +99,8 @@ def test_evidence_changed_between_display_and_action_cancels_approval(problem):
 
     lab.ui.show(lab.flow, lab.ticket, BIND, evidence=read)
     form = lab.forms[-1]
+    form.events.confirmed()
+    assert form.approval
     if problem == "revoked":
         allowed = False
     elif problem == "control":
@@ -180,11 +184,16 @@ def test_owner_can_view_history_but_filtered_restore_stops_before_confirmation(a
 def test_excluded_item_drops_its_evidence_but_keeps_the_previous_reference():
     lab = comparison()
     lab.ui.show(lab.flow, lab.ticket, BIND, evidence=sources)
+    lab.forms[-1].events.confirmed()
     lab.forms[-1].events.exclude("storage")
+    assert not lab.forms[-1].approval
+    lab.forms[-1].events.confirmed()
     assert lab.forms[-1].approval
     lab.forms[-1].events.exclude("trial")
     form = lab.forms[-1]
-    assert form.approval and "Old source text" in form.document
+    assert not form.approval and "Old source text" in form.document
+    form.events.confirmed()
+    assert form.approval
     assert "한글 source text" not in form.document and REF.memory_id not in form.document
 
 
