@@ -54,3 +54,14 @@ class BundledGuidesTests(unittest.TestCase):
             with self.subTest(guide=name):
                 for url in re.findall(r"\]\(([^)]+)\)", guide):
                     self.assertTrue(url.startswith(("https://", "#")), url)
+
+
+def test_security_guide_covers_the_per_user_installation_record():
+    setup = (ROOT / "packaging" / "BIO-CE.iss").read_text(encoding="utf-8-sig")
+    key = re.search(r"HandoffKey\s*=\s*'([^']+)'", setup)
+    assert key and "HKCU\\" + key.group(1) in SECURITY
+    names = set(re.findall(r"RegWriteStringValue\(HKCU, HandoffKey, '([^']+)'", setup))
+    assert names == {"InstallRoot", "Version", "ManifestSHA256"}
+    for name in names:
+        assert name in SECURITY
+    assert "same account" in SECURITY and "uninstaller" in SECURITY and "local pipe" in SECURITY

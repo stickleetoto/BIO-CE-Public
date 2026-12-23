@@ -50,3 +50,14 @@ def test_old_host_writes_and_disclosure_are_explained_before_consent(notice, lan
 def test_automatic_backup_is_not_an_in_app_rollback(notice, language, phrases):
     for phrase in phrases:
         assert phrase in notice[language]
+
+
+@pytest.mark.parametrize("language,phrases", [
+    (0, ("do not reopen", "1.2", "marked memory", "interrupted", "app and tools",
+         "pending move", "block backups", "preserve both", "do not retry")),
+    (1, ("1.2", "다시 열지 마세요", "표시한 기억", "중단", "앱과 도구",
+         "미완료 이동", "백업이 차단", "두 파일을 보존", "재시도하지 마세요")),
+])
+def test_mixed_version_and_interruption_risks_precede_the_first_write(notice, language, phrases):
+    for phrase in phrases:
+        assert phrase in notice[language]

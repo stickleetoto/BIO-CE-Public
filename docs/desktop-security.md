@@ -65,9 +65,17 @@ The SQLite store checks the selected revision again in a final fresh transaction
 The installer is built with Inno Setup and runs `asInvoker` with `PrivilegesRequired=lowest`: it never
 requests elevation and writes only per-user locations: program files under
 `%LOCALAPPDATA%\Programs\BIO-CE` (or the folder the user picks), a Start menu shortcut, an optional desktop
-shortcut, and an `HKCU` uninstall entry. No PowerShell script, execution-policy change, service, scheduled
+shortcut, an `HKCU` uninstall entry and the per-user handoff record described below.
+No PowerShell script, execution-policy change, service, scheduled
 task, or machine-wide setting is involved. Setup refuses a program folder that overlaps
 `%LOCALAPPDATA%\BIO-CE`, and updates replace the frozen runtime folders wholesale so no stale DLL survives.
+
+For builds with a handoff manifest, setup verifies the installed manifest against its embedded digest.
+It writes `InstallRoot`, `Version` and `ManifestSHA256` under `HKCU\Software\BIO-CE\Handoff` and reads them
+back. Setup clears the previous values before installing. The uninstaller clears them when the recorded
+folder matches the installation being removed. These values identify the installation and contain no
+memory text. A process controlling the same account could change both the files and these values.
+Keep handoff off if you cannot verify the installation. Never edit the values to make a check pass.
 
 Memory data remains under `%LOCALAPPDATA%\BIO-CE`. Uninstall keeps memories, settings, and configuration
 backups unless the user answers **Yes** to a separate prompt whose default is **No**; silent uninstall
@@ -75,8 +83,11 @@ always keeps them. Uninstall disconnects managed integrations using this install
 manual connection tokens but cannot edit those clients’ settings. Remove their entries yourself.
 After reinstalling with retained data, reissue the token before using a manual connection again.
 
-The GUI (`BIO-CE.exe`) and the MCP server (`MCP\BIO-CE-MCP.exe`) are separate PyInstaller programs; the MCP
-server speaks only stdio and is started by the host, never by the installer. BIO CE records local activity in its control
+The GUI (`BIO-CE.exe`) and the MCP server (`MCP\BIO-CE-MCP.exe`) are separate PyInstaller programs. The MCP
+host starts the server and communicates with it over stdio. Setup does not start the server.
+Project review uses a separate local pipe restricted to the same interactive logon. An authenticated
+connection still needs access to the current space. Only the native desktop window can accept a proposal.
+BIO CE records local activity in its control
 database. Protect diagnostic exports and host backups. Inno Setup writes its own install log to `%TEMP%`; it
 contains file paths, not memory content.
 

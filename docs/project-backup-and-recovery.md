@@ -73,9 +73,14 @@ for recovery assistance. A backup alone cannot guarantee recovery.
 On an enabled database, BIO CE saves a pending history record with the move.
 It includes identifiers, the revision, the two spaces, a time and a check of
 the original pair. It contains no title, memory text or connection token.
-The desktop app checks pending history when it opens the original pair. It can
+The desktop app checks pending history when it opens the original pair.
+BIO CE also checks before the next move on the managed path. It can
 fill in missing history once or finish clearing a confirmed record. It never
 repeats the move or replays a space archive.
+
+An unresolved move can block further moves, manual and automatic backups,
+and restores even when the app can still show other memories. Keep the last
+verified backup separate. Do not delete the pending record.
 
 If the files, current revision, access or history cannot be verified, stop
 moving memories and preserve both files. Do not switch versions, retry the move
@@ -84,6 +89,10 @@ durable handoff between the two files. A process exit between commits there
 can still leave a move without history.
 
 ## Returning from version 1.2
+
+**Do not open an enabled data folder with version 1.2.** A running older
+server can keep writing. If you already used an older version, stop all
+connected tools before opening the folder with the matching new desktop app.
 
 **Version 1.2 can show a replaced decision as current.** It cannot display the
 new project records or apply their replacement rules. Avoid relying on its
@@ -101,7 +110,10 @@ When an older desktop permanently deletes a marked memory, the control
 database temporarily records the mark number and memory ID. The new desktop
 removes these identifiers only after checking the deletion record and the
 absence of the memory and its revisions. A tool or hook cannot perform that
-cleanup. If deletion stopped early, keep both files and seek recovery help.
+cleanup. Until the new desktop verifies a completed deletion, a read of an
+unrelated memory can fail and a session hook can return no context.
+If deletion stopped early, even the new desktop may be unable to open the
+folder. Keep both files and seek recovery help.
 A failure to record the identifiers can also stop an older app's deletion.
 
 Older edits and moves can invalidate evidence or suspend a link, even after a
@@ -112,6 +124,12 @@ each affected link separately. If history is incomplete, leave the affected
 project unused until its records can be verified.
 
 ## When the result is uncertain
+
+During first activation, the two databases commit separately. If activation
+stops after the memory file changes but before the control file commits,
+the desktop and connected tools may be unable to open the folder. A backup
+pair alone cannot distinguish this interruption from loss of one file after
+a successful activation. Do not repeat setup or exchange individual files.
 
 A failed or interrupted operation can leave changes on disk. In particular,
 memory replacement and the final control update are separate steps. An approval
