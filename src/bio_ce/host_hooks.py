@@ -739,15 +739,16 @@ def _record_question(path: Path, session: str, mark: str, *, valid: Callable[[],
         except OSError:
             # A missing advisory note must not disable recall.
             return valid()
-        # An unreadable history is not an empty file. Do not overwrite earlier receipts.
+        # Keep the same usable entries as question_notes. A broken cache
+        # must not keep repeating a question. Never replace a file when
+        # an I/O error prevented us from reading the existing receipts.
         try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            previous = {}
-        except (OSError, ValueError):
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            raw = {}
+        except OSError:
             return valid()
-        if not isinstance(previous, dict) or not all(isinstance(v, str) for v in previous.values()):
-            return valid()
+        previous = {k: v for k, v in raw.items() if isinstance(v, str)} if isinstance(raw, dict) else {}
         if session in previous or mark in previous:
             valid()
             return False

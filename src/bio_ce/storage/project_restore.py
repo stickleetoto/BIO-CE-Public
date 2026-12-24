@@ -228,6 +228,14 @@ def verify_restore(store: SQLiteMemoryStore, source: Path, pair: Path | None, *,
     """Check the selected pair and the actual staging copy before replacing the live file."""
     with _guard():
         backup.validate_database(source, standalone=True)
+        if staged is None and not installed(store):
+            # The selected legacy snapshot can have a WAL-mode header even
+            # when it is self-contained. A normal mode=ro connection would
+            # create sidecars beside it. Check the schema without touching
+            # its folder, then validate the actual staging copy before swap.
+            with closing(backup._open_read_only(source, immutable=True)) as selected:
+                _require(not project_schema._installed(selected))
+            return
         with SQLiteMemoryStore(staged or source, read_only=True) as candidate:
             if not installed(candidate):
                 _require(not installed(store))

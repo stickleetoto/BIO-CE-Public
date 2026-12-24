@@ -276,6 +276,32 @@ class ForbiddenQuestionTests(_Data):
 
 
 class AllowedQuestionTests(_Data):
+    def test_damaged_question_receipts_do_not_repeat_the_same_mark(self):
+        for raw in (b'{"truncated":', b'\xff', b'[]', b'{"kept":"earlier","broken":null}'):
+            with self.subTest(raw=raw):
+                database = self.copy("beta")
+                path = database.parent / "runtime" / "hooks" / "questions.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw)
+                answers = [self.hook(database, "full", SESSION_START, session)
+                           for session in ("start", "start", "other")]
+                self.assertEqual([MEMORIES["beta"][0] in text for text in answers], [True, False, False])
+                notes = self.asked_sessions(database)
+                self.assertEqual(sum(k.startswith("mark-") for k in notes), 1)
+                if b"kept" in raw:
+                    self.assertEqual(notes["kept"], "earlier")
+                self.assertEqual(self.flag_row(database, "beta")["status"], "open")
+
+    def test_inaccessible_question_receipts_are_never_overwritten(self):
+        from bio_ce.host_hooks import _record_question
+
+        notes = self.copy("beta").parent / "runtime" / "hooks" / "questions.json"
+        notes.parent.mkdir(parents=True, exist_ok=True)
+        notes.write_bytes(b'{"kept":"earlier"}')
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError):
+            _record_question(notes, "next", "mark-next", valid=lambda: True)
+        self.assertEqual(notes.read_bytes(), b'{"kept":"earlier"}')
+
     # (connection, where the marked memory is): the connection may read it, so the question still comes.
     ALLOWED = [("full", "beta"), ("full", "personal"), ("lim_row", "alpha"), ("lim_off", "general"),
                ("lim_nogen", "beta"), ("bound", "alpha"), ("ro_row", "general"), ("other", "general")]

@@ -36,6 +36,32 @@ def live(tmp_path):
                               b=Evidence("general", second.memory_id, second.revision_id))
 
 
+def test_closed_wal_mode_copy_restores_without_writing_beside_source(live, tmp_path):
+    folder = tmp_path / "selected"
+    folder.mkdir()
+    source = folder / "copy.sqlite3"
+    original = tmp_path / "original.sqlite3"
+    with closing(DesktopMemoryService(original)) as other:
+        made = other.add(title="Saved", content="Ready", source_ref="test")
+    source.write_bytes(original.read_bytes())
+    assert source.read_bytes()[18:20] == b"\x02\x02"
+    before = {p.name: file_sha256(p) for p in folder.iterdir() if p.is_file()}
+    assert set(before) == {source.name}
+    live.app.restore_backup(source, control=live.control)
+    assert live.app.read(made.memory_id).revision_id == made.revision_id
+    assert {p.name: file_sha256(p) for p in folder.iterdir() if p.is_file()} == before
+
+
+def test_copy_with_pending_wal_is_still_rejected(live, tmp_path):
+    source = tmp_path / "pending.sqlite3"
+    with closing(DesktopMemoryService(source)) as other:
+        other.add(title="Unsaved", content="Still open", source_ref="test")
+        assert Path(str(source) + "-wal").stat().st_size > 0
+        with pytest.raises(BackupError):
+            live.app.restore_backup(source, control=live.control)
+    assert live.app.read(live.a.memory_id).revision_id == live.a.revision_id
+
+
 def relationships(live):
     refs = frozenset((live.a, live.b))
     return ReplacementStore(live.app._store, lambda: Rights(1, refs, refs), scope_of={"general": live.app.scope}.__getitem__)
