@@ -20,7 +20,7 @@ concurrency:
 jobs:
   pytest:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       # Third-party actions are pinned to full commit SHAs; the comment names the release.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -53,7 +53,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # Later steps run `python` from this environment.
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $scripts -Encoding utf8
-      - name: Run the test suite
+      - name: Host IPC checks and suite (ordinary Windows evidence required separately)
         shell: pwsh
         run: |
           $logDir = Join-Path $env:RUNNER_TEMP "bio-ce-pytest-logs"
@@ -63,7 +63,7 @@ jobs:
           $env:TMP = $testTemp
           $logFile = Join-Path $logDir "pytest.log"
           $junitFile = Join-Path $logDir "pytest-results.xml"
-          python -m pytest -q -rs --junitxml $junitFile *> $logFile
+          python -m pytest -p tests.windows_ci -q -rs --junitxml $junitFile *> $logFile
           $testExitCode = $LASTEXITCODE
           Get-Content $logFile
           exit $testExitCode

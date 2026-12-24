@@ -67,12 +67,34 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("dist/", installer["path"])
         self.assertEqual(rq, {}, "no other artifact")
 
+    def test_windows_job_limits_and_failure_propagation(self):
+        for text, limit, command in (
+            (self.ci, "60", "exit $testExitCode"),
+            (self.rq, "90", "exit $code"),
+        ):
+            self.assertEqual(re.findall(r"^    timeout-minutes: (\d+)$", text, re.M), [limit])
+            self.assertIn(command, text)
+            self.assertIn("contents: read", text)
+            self.assertNotIn("continue-on-error:", text)
+
+    def test_hosted_ipc_checks_are_explicit_and_keep_the_whole_suite(self):
+        for text in (self.ci, self.rq):
+            self.assertEqual(text.count("-m pytest -p tests.windows_ci -q -rs --junitxml"), 1)
+            self.assertIn("ordinary Windows evidence required separately", text)
+            self.assertNotIn("BIO_IPC_RECEIPT", text)
+            self.assertNotIn("--deselect", text)
+            self.assertNotIn("--ignore", text)
+            self.assertNotIn("--continue-on-collection-errors", text)
+
     def test_a_candidate_upgrades_from_and_rolls_back_to_the_v110_and_v100_release_installers(self):
         # Owner 2026-12-06: real install checks run here (a clean runner), from the published v1.0.0 installer,
         # pinned to the SHA-256 the v1.0.0 release qualification built (run 47490295081). Owner 2026-12-08, after the
         # v1.1.0 release: also from v1.1.0 (run 47759444230), each release its own upgrade/rollback run. Owner
         # 2026-12-17, v1.1.1 release (run 49973529965): also from v1.1.1 in v1.2.
-        self.assertRegex(self.rq, r'default: "v1\.1\.2,v1\.1\.1,v1\.1\.0,v1\.0\.0"')
+        self.assertEqual(re.findall(r'^        default: "([^"]+)"$', self.rq, re.M),
+                         ["v1.2.0,v1.1.2,v1.1.1,v1.1.0,v1.0.0"])
+        self.assertEqual(re.findall(r"^\s*'v1\.2\.0' = '([a-f0-9]{64})'$", self.upgrade_step(), re.M),
+                         ["24eb98f89baa88260734cb885ae4a968349ced800da45e5d67425a6dbb143d16"])
         self.assertIn("'v1.0.0' = '4c5d207418ca8f036b551e56ffc4b03160cd0ced2888ecbf47c0f93f45117635'", self.rq)
         self.assertIn("'v1.1.0' = 'e6827658d873fd6645d40a623faab5d108c575b8bc556628a1f481974eaca378'", self.rq)
         self.assertIn("'v1.1.1' = '63dbe35efa868267603404b295587809746c40acc38768ebc6d8da787bbaaef4'", self.rq)
