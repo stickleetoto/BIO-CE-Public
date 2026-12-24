@@ -21,9 +21,10 @@ OLD = Evidence("blue", "mem_87654321", "rev_" + "b" * 64)
 def sources():
     from bio_ce.storage.project_session import ReviewedSource
 
-    return (ReviewedSource(ref=OLD, title="Old policy", body="Old source text", author="user_app", ai_written=False),
+    return (ReviewedSource(ref=OLD, title="Old policy", body="Old source text", author="user_app",
+                           ai_written=False, revision_number=1),
             ReviewedSource(ref=REF, title="Current policy", body="한글 source text\nSecond line\u3164",
-                           author="claude", ai_written=True))
+                           author="claude", ai_written=True, revision_number=2))
 
 
 def comparison():

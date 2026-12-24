@@ -176,8 +176,14 @@ def open_data(context: Context) -> None:
         finally:
             service.close()
         context.state = "failed"
-        context.problem = {"detail": "Could not verify project data. Keep the original database pair. / "
-                                     "프로젝트 데이터 확인에 실패했습니다. 원래 데이터베이스 두 파일을 보존하세요."}
+        context.problem = {"detail": (
+            "Could not verify project data. Close BIO CE and all connected AI tools. "
+            "Keep the entire original data folder intact, including both databases and any -wal and -shm files. "
+            "Do not reopen it in an older version or delete or replace individual files.\n"
+            "프로젝트 데이터를 확인할 수 없습니다. BIO CE와 연결된 AI 도구를 모두 종료하세요. "
+            "두 데이터베이스가 들어 있는 원래 데이터 폴더 전체를 그대로 보존하세요. "
+            "-wal, -shm 파일이 있으면 함께 보존하세요. 구판으로 다시 열지 마세요. "
+            "파일을 개별적으로 삭제하거나 교체하지 마세요.")}
         return
     context.service, context.connections, context.control = service, manager, manager.control
     context.state = "ready"

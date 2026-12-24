@@ -19,7 +19,7 @@ def reviewed_sources():
     from bio_ce.storage.project_session import ReviewedSource
 
     return (ReviewedSource(ref=REF, title="Sample policy", body="A synthetic source.", author="user_app",
-                           ai_written=False),)
+                           ai_written=False, revision_number=1),)
 
 
 class Controls:

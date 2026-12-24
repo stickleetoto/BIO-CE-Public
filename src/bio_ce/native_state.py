@@ -22,6 +22,7 @@ from bio_ce.storage.project_schema import ensure_schema
 from bio_ce.storage.project_session import _continuity, repository_id, require_evidence
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from bio_ce.storage.state_ledger import StateLedger, StateUnavailable
+from bio_ce.supersession import Refused
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -36,6 +37,7 @@ class Entry:
     current: bool
     action: str
     document: str | None
+    read_only: bool = False
 
 
 _ACTIONS = {
@@ -183,6 +185,10 @@ def _entry(ledger, control, space, chain, revision):
         if row.state is not None:
             rows = require_evidence(ledger.store, control, space, row.state)
             evidence = _source_text(rows, None, row.state)
+    except Refused:
+        # A relationship that cannot be checked (for example, after a clock
+        # rollback) is not proof of stale evidence or permission to erase it.
+        return Entry(revision, current, "unavailable", None, read_only=True)
     except (StateUnavailable, Unavailable):
         # Never replace the head with an empty state or show a partial historical value.
         return Entry(revision, current, "unavailable", None)
@@ -202,6 +208,7 @@ def _entry(ledger, control, space, chain, revision):
 
 
 def _review_document(space, head, selected, action):
+    _require(not head.read_only and not selected.read_only)
     lines = [_ACTIONS[action], _visible(json.dumps(space.display_name, ensure_ascii=False)), space.space_id,
              "Current revision / 현재 개정", head.revision]
     if action == "erase":
@@ -403,6 +410,8 @@ class _Forms:
 
         def buttons(i):
             head, item = entries[0], entries[i]
+            if head.read_only or item.read_only:
+                return []
             if i == 0:
                 return (["withdraw"] if head.action in ("approve", "restore", "stale") else []) + ["erase"]
             return ["restore"] if head.action == "withdraw" and item.action in ("approve", "restore") else []

@@ -49,7 +49,8 @@ def _source_text(rows, before, after):
     expected = _refs(before, after)
     if (type(rows) is not tuple or len(rows) != len(expected)
             or any(type(row) is not ReviewedSource or type(row.ref) is not Evidence
-                   or type(row.ai_written) is not bool for row in rows)
+                   or type(row.ai_written) is not bool or type(row.revision_number) is not int
+                   or row.revision_number <= 0 for row in rows)
             or {row.ref for row in rows} != set(expected)):
         raise Unavailable()
     parts = []
@@ -63,6 +64,7 @@ def _source_text(rows, before, after):
             where.append("After / 제안")
         block = [
             "Evidence / 근거 — " + " + ".join(where),
+            f"Version {row.revision_number} / 버전 {row.revision_number}",
             f"{ref.space} / {ref.memory_id} / {ref.revision_id}",
             "Author / 작성자 " + _quoted(row.author),
             "AI-written, not verified by you / AI가 적음(사용자 미확인)" if row.ai_written

@@ -59,6 +59,7 @@ class ReviewedSource:
     body: str
     author: str
     ai_written: bool
+    revision_number: int
     # Part of the volatile receipt, never included in the AI response or rendered as text.
     continuity: tuple = ()
 
@@ -97,6 +98,7 @@ def require_evidence(store: SQLiteMemoryStore, control: ControlStore, space: Spa
             _require(ref.space == space.space_id and ref.memory_id not in flags and ref.memory_id not in pending)
             revision = store.read(space.curated, ref.memory_id)
             _require(revision.revision_id == ref.revision_id)
+            _require(type(revision.revision_number) is int and revision.revision_number > 0)
             source = revision.source
             meta = source.metadata or {}
             _require(not meta.get("guess"))
@@ -106,7 +108,8 @@ def require_evidence(store: SQLiteMemoryStore, control: ControlStore, space: Spa
             author = author_of(source)
             if source.source_type == "user-entered":
                 _require(author["kind"] in (USER_APP, "unknown"))
-                rows.append(ReviewedSource(ref, revision.title, revision.content, USER_APP, False))
+                rows.append(ReviewedSource(ref, revision.title, revision.content, USER_APP, False,
+                                           revision.revision_number))
             else:
                 _require(source.source_type == "ai-auto-memory"
                          and meta.get("evidence") in ("user_confirmed", "user_stated"))
@@ -116,7 +119,8 @@ def require_evidence(store: SQLiteMemoryStore, control: ControlStore, space: Spa
                 host = author.get("host") if author["kind"] == AI else meta.get("host")
                 if host not in ("codex", "claude", "claude_desktop", "other"):
                     host = "unknown"
-                rows.append(ReviewedSource(ref, revision.title, revision.content, host, True))
+                rows.append(ReviewedSource(ref, revision.title, revision.content, host, True,
+                                           revision.revision_number))
         return tuple(rows)
     except Exception:
         raise Unavailable() from None
