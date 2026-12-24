@@ -76,6 +76,7 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("Repeated application role.", "svc.project.local_repeated"),
     ("Setup files changed.", "svc.project.local_setup"),
     ("The project backup cannot be verified safely.", "svc.project.local_unsafe"),
+    ("Backup stopped because move history could not be verified. Close the app and connected AI tools. Keep a separate local copy of the entire data folder, including any WAL and SHM files. Do not replace individual files.", "svc.project.move_unresolved"),
     ("Unsupported installation file.", "svc.project.local_unsupported"),
     ("Untrusted application payload.", "svc.project.local_untrusted"),
     ("Restore could not be confirmed. Keep both database pairs and check them before retrying.", "svc.project.local_uncertain"),

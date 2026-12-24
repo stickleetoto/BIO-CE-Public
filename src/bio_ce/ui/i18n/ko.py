@@ -1689,6 +1689,7 @@ STRINGS: dict[str, object] = {
     "svc.project.local_repeated": "앱 역할이 중복되었습니다.",
     "svc.project.local_setup": "설치에 사용한 파일이 변경되었습니다.",
     "svc.project.local_unsafe": "프로젝트 백업의 안전성을 확인할 수 없습니다.",
+    "svc.project.move_unresolved": "이동 기록을 확인할 수 없어 백업을 중단했습니다. 앱과 연결된 AI 도구를 종료하세요. 남아 있는 WAL·SHM 파일을 포함해 데이터 폴더 전체를 로컬의 별도 위치에 복사하세요. 개별 파일을 교체하지 마세요.",
     "svc.project.local_unsupported": "지원하지 않는 설치 파일입니다.",
     "svc.project.local_untrusted": "앱 구성 파일을 신뢰할 수 없습니다.",
     "svc.project.local_uncertain": "복원 완료를 확인할 수 없습니다. 두 데이터베이스 쌍을 모두 보존하고 상태를 확인한 뒤 다시 시도하세요.",

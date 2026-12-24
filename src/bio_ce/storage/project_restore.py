@@ -10,7 +10,7 @@ import sqlite3
 from bio_ce.control_store import ControlStore, control_database_for
 from bio_ce.core.models import normalize_timestamp, utc_now
 from bio_ce.spaces import CURATED_NAMESPACE
-from bio_ce.storage import backup, project_schema
+from bio_ce.storage import backup, move_receipts, project_schema
 from bio_ce.storage.project_migration import _ExistingControl, _identity
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
 from bio_ce.storage.state_ledger import StateLedger
@@ -129,6 +129,11 @@ def _validate(store, projects, *, restoring=False):
     db = store._connection
     # A paired snapshot cannot carry unfinished move history across file identities.
     _require(not db.execute("SELECT 1 FROM main.move_receipt LIMIT 1").fetchone())
+    _validate_contents(store, projects, restoring=restoring)
+
+
+def _validate_contents(store, projects, *, restoring=False):
+    db = store._connection
     _require(not db.execute("PRAGMA foreign_key_check").fetchone())
     _require(not db.execute("SELECT 1 FROM memories m LEFT JOIN revisions r "
                             "ON m.memory_id=r.memory_id AND m.current_revision_id=r.revision_id "
@@ -137,18 +142,35 @@ def _validate(store, projects, *, restoring=False):
     _relations(db, projects)
 
 
+def _check_repair(control, store):
+    # Called only under both writer guards. A snapshot must still pass _validate afterwards.
+    _require(control._connection.execute("PRAGMA user_version").fetchone()[0] == 2)
+    control.require_flag_cutover()
+    _validate_contents(store, _spaces(control._connection))
+
+
 def create_project_backup(store: SQLiteMemoryStore, destination: str | Path, version: str) -> Path:
     """Freeze both writers through validation and snapshot. The backup API uses separate readers."""
     authority = control_database_for(store.path)
     with _guard():
         _require(authority.is_file())
-        with _ExistingControl(authority) as control, control.held_write(), store.together():
-            _require(control._connection.execute("PRAGMA user_version").fetchone()[0] == 2)
-            control.require_flag_cutover()
-            _validate(store, _spaces(control._connection))
-            saved = backup.create_backup(store.path, destination, control=authority, app_version=version)
-            _require(backup.check_pair(saved) == (backup.PAIR_MATCHED, backup.pair_path(saved)))
-            return saved
+        with _ExistingControl(authority) as control:
+            # History must commit before its receipt can be cleared. Never enclose
+            # these two transactions in the snapshot's transaction.
+            try:
+                move_receipts.recover_moves(control, store, before_repair=_check_repair)
+            except move_receipts.MoveRecoveryError:
+                raise backup.BackupValidationError(
+                    "Backup stopped because move history could not be verified. Close the app and connected AI tools. "
+                    "Keep a separate local copy of the entire data folder, including any WAL and SHM files. "
+                    "Do not replace individual files.") from None
+            with control.held_write(), store.together():
+                _require(control._connection.execute("PRAGMA user_version").fetchone()[0] == 2)
+                control.require_flag_cutover()
+                _validate(store, _spaces(control._connection))
+                saved = backup.create_backup(store.path, destination, control=authority, app_version=version)
+                _require(backup.check_pair(saved) == (backup.PAIR_MATCHED, backup.pair_path(saved)))
+                return saved
 
 
 def _same_rows(source, live, table, order):

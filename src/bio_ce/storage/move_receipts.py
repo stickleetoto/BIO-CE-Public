@@ -226,7 +226,7 @@ def acknowledge(control, store, batch):
             _require(removed.rowcount == 1)
 
 
-def recover_moves(control, store) -> int:
+def recover_moves(control, store, *, before_repair=None) -> int:
     """Reconcile an opted-in pair. Return inserted history count, not cleanup count."""
     try:
         with store._read_transaction():
@@ -237,6 +237,8 @@ def recover_moves(control, store) -> int:
             rows = store._connection.execute("SELECT * FROM move_receipt ORDER BY moved_at,move_id").fetchall()
             if not rows:
                 return 0
+            if before_repair is not None:
+                before_repair(control, store)
             ordered, recorded = _check(control, store, rows)
             batch = rows[0]["batch_id"]
             if not recorded:
