@@ -14,6 +14,7 @@ from uuid import uuid4
 from bio_ce import flag_cutover
 from bio_ce.control_store import ControlStoreError
 from bio_ce.storage import backup, project_schema
+from bio_ce.storage.activation_appends import checked_appends
 from bio_ce.storage.move_receipts import _pair
 from bio_ce.storage.project_schema import ProjectSchemaError
 
@@ -84,7 +85,7 @@ def verified_backup(saved):
     return identities, hashes
 
 
-def _contents(digest, db, *, memory, active=False):
+def _contents(digest, db, *, memory, active=False, appends=None):
     """Stream original rows. Backup files alone omit capture data and cannot attest to live authority."""
     _require(db.execute("PRAGMA main.user_version").fetchone()[0] == (1 if memory else 2))
     _require(db.execute("PRAGMA main.journal_mode").fetchone()[0] == "wal")
@@ -114,18 +115,21 @@ def _contents(digest, db, *, memory, active=False):
         order = {"memory_fts_config": "k", "memory_fts_idx": "segid,term"}.get(name, "rowid")
         where = " WHERE key IS NOT ?" if not memory and name == "app_settings" else ""
         selected = f'SELECT * FROM main."{name}"{where} ORDER BY {order}'
-        for item in db.execute(selected, (flag_cutover.KEY,) if where else ()):
+        rows = db.execute(selected, (flag_cutover.KEY,) if where else ())
+        if appends is not None:
+            rows = appends.original_rows(rows, name, selected, memory=memory)
+        for item in rows:
             digest.update((repr(tuple(item)) + "\n").encode())
 
 
-def _receipt(control, store, saved, operation, active, verified):
+def _receipt(control, store, saved, operation, active, verified, *, appends=None):
     db = control._connection
     pair = _pair(control, store)
     boundary = _boundary(db)
     stamp = _record(db)[1]
     digest = sha256(repr((operation, pair, boundary, stamp, verified)).encode())
-    _contents(digest, db, memory=False)
-    _contents(digest, store._connection, memory=True, active=active)
+    _contents(digest, db, memory=False, appends=appends)
+    _contents(digest, store._connection, memory=True, active=active, appends=appends)
     _require(pair == _pair(control, store))
     _require(verified[0] == (_file(saved), _file(backup.pair_path(saved))))
     return json.dumps({"preparing": operation, "cutover": boundary, "proof": digest.hexdigest()},
@@ -163,7 +167,12 @@ def finish(control, store, *, expected=None, saved=None):
             active = project_schema._installed(store._connection)
             _require(active or expected is None)
             verified = verified_backup(saved)
-            _require(initial[0] == _receipt(control, store, saved, operation, active, verified))
+            if initial[0] != _receipt(control, store, saved, operation, active, verified):
+                # A waiting writer can commit after preparation. Keep both
+                # locks and require the exact same proof for the original rows.
+                with checked_appends(control, store, saved) as appends:
+                    _require(initial[0] == _receipt(control, store, saved, operation, active, verified,
+                                                   appends=appends))
             if active:
                 final = _boundary(db)
                 db.execute("UPDATE main.app_settings SET value=? WHERE key=?", (final, flag_cutover.KEY))
@@ -175,6 +184,7 @@ def finish(control, store, *, expected=None, saved=None):
                 _require(removed.rowcount == 1)
                 db.execute("DROP TRIGGER main.remember_flag_erase")
                 _require(flag_cutover.read(db) is None)
-    except (OSError, RuntimeError, sqlite3.Error, ValueError, TypeError, LookupError, StopIteration, OverflowError):
+    except (OSError, RuntimeError, sqlite3.Error, ValueError, TypeError, LookupError, StopIteration,
+            OverflowError, MemoryError):
         # In particular, a bad pair is never the nonfatal 'pending move' case.
         raise ProjectSchemaError(_ERROR) from None

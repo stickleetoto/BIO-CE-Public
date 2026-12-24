@@ -1766,6 +1766,8 @@ STRINGS: dict[str, object] = {
     "svc.project.temporary": "A temporary object hides the project store.",
     "svc.project.partial": "Incomplete project schema.",
     "svc.project.unverified": "Project schema could not be verified.",
+    "svc.project.activation_append": "The activation append could not be verified.",
+    "svc.project.activation_verify": "Project activation could not be verified. Keep the original database pair and backup.",
     "svc.project.incompatible": "Incompatible project schema.",
     "svc.project.local_owner": "A live native UI owner is required.",
     "svc.project.local_drive": "A local fixed drive is required.",

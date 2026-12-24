@@ -1665,6 +1665,8 @@ STRINGS: dict[str, object] = {
     "svc.project.temporary": "임시 개체 때문에 프로젝트 저장소에 접근할 수 없습니다.",
     "svc.project.partial": "프로젝트 저장소의 필수 구성 요소가 누락됐습니다.",
     "svc.project.unverified": "프로젝트 저장소의 구조를 확인하지 못했습니다.",
+    "svc.project.activation_append": "프로젝트 기능을 켜는 동안 추가된 기록을 확인하지 못했습니다.",
+    "svc.project.activation_verify": "프로젝트 기능이 켜졌는지 확인하지 못했습니다. 두 원본 데이터베이스와 백업을 그대로 보관하세요.",
     "svc.project.incompatible": "프로젝트 저장소의 구조가 이 버전과 호환되지 않습니다.",
     "svc.project.local_owner": "활성 상태인 앱 창에서만 이 작업을 진행할 수 있습니다.",
     "svc.project.local_drive": "PC에 내장된 드라이브를 선택하세요.",

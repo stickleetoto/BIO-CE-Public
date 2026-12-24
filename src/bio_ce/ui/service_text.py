@@ -52,6 +52,8 @@ TEMPLATES: tuple[tuple[str, str], ...] = (
     ("A temporary object hides the project store.", "svc.project.temporary"),
     ("Incomplete project schema.", "svc.project.partial"),
     ("Project schema could not be verified.", "svc.project.unverified"),
+    ("The activation append could not be verified.", "svc.project.activation_append"),
+    ("Project activation could not be verified. Keep the original database pair and backup.", "svc.project.activation_verify"),
     ("Incompatible project schema.", "svc.project.incompatible"),
     ("A live native UI owner is required.", "svc.project.local_owner"),
     ("A local fixed drive is required.", "svc.project.local_drive"),
