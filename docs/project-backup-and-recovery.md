@@ -1,9 +1,11 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # Project backups and recovery
 
-**Project handoff and memory replacements are off by default.** This guide describes
-a development feature. It does not authorize migration of a working data folder.
-Wait for a release approved for your installation before using it with personal data.
+[한국어](project-backup-and-recovery.ko.md)
+
+**Project handoff and memory replacements are off by default.** Leave them off
+for real data until the checks on installed PCs are complete. Updating the program
+does not enable them. This guide covers the optional transition in version 1.3.
 Recovery after a forced shutdown on an installed Windows PC remains unverified.
 
 ## Before you enable projects
@@ -98,6 +100,12 @@ exit between commits there can still leave a move without history.
 ## Returning from version 1.2
 
 **Do not open a migrated data folder with version 1.2 or any older release.**
+
+Even if you have never started activation, finish any interrupted **Forget
+completely** operation in version 1.3 before considering an earlier installer.
+Version 1.2 can mark a deletion complete while retaining original inbox text
+from version 0.4. Reinstalling version 1.3 may leave that text in place.
+
 A running older server can keep writing. If you already used an older version, stop all
 connected tools before opening the folder with the matching new desktop app.
 
@@ -143,6 +151,15 @@ reconfirm incoming links. On returning to a project-aware build, check the
 current memory, its space and the approved state. Review any reactivation and
 each affected link separately. If history is incomplete, leave the affected
 project unused until its records can be verified.
+
+If a deletion marker and missing evidence occur together, BIO CE cannot
+distinguish permanent deletion from damage with the same symptoms.
+The revision stays unavailable. After the remaining records, permissions
+and current revision are verified, the owner can explicitly withdraw the
+approval without displaying its text. This preserves the audit trail.
+It does not restore data, share the state with AI tools or grant access.
+In an archived space you can only withdraw the current approval. To erase
+the entire state history, do so before archiving the space.
 
 ## When the result is uncertain
 

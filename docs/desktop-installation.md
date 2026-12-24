@@ -21,14 +21,14 @@ Windows Server do not establish compatibility with every Windows 11 PC or AI cli
 2. Open PowerShell in the download folder and run this command.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0-dev0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
    ```
 
 3. Compare all of the **Hash** value with the line for that installer in `SHA256SUMS.txt`. Uppercase and
    lowercase letters are equivalent. **If they differ or you are unsure of the source, do not run the file.**
 
-The installer is **unsigned**. Windows SmartScreen may warn about an unknown publisher. Keep SmartScreen,
-Microsoft Defender and other Windows protections enabled. A checksum alone cannot verify a publisher’s identity.
+Check the release page for the signing status. If the installer is unsigned, Windows SmartScreen may
+warn about an unknown publisher. Keep Windows protections enabled. A checksum alone cannot prove who published a file.
 
 ## Install
 
@@ -157,7 +157,7 @@ results. See [known limitations](https://github.com/stickleetoto/BIO-CE-Public/b
 | Automatic backups | `%LOCALAPPDATA%\BIO-CE\data\backups` |
 | Pre-activation pair for project handoff (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
 | AI tool configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
-| Manual backups | The folder you choose in **Settings → Backups** |
+| Manual backups | The folder you choose in **Settings → Backup and restore** |
 
 Memories, backups and exports are unencrypted. Connection tokens are plain text in each tool’s settings.
 Other programs running under your Windows account can read these files. Retraction keeps earlier revisions
@@ -166,11 +166,13 @@ still contain copies. BIO CE cannot recall information a tool has already receiv
 
 ### Back up and restore safely
 
-Use **Settings → Backups** to create or restore a backup. Keep `X.sqlite3` and `X.control.sqlite3` together.
+Use **Settings → Backup and restore** to create or restore a backup. Keep `X.sqlite3` and `X.control.sqlite3` together.
 Choose a durable folder outside `%TEMP%`, where Windows cleanup tools can delete files.
 
 Keep the pair created before project activation separate. It is outside the normal automatic backup
-rotation. The app cannot use it to undo activation or restore it over a migrated database.
+rotation. No backup made before activation can be restored over an enabled store. Keep both files
+for recovery assistance. See [project handoff](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/project-handoff.md)
+and [project backups and recovery](https://github.com/stickleetoto/BIO-CE-Public/blob/main/docs/project-backup-and-recovery.md).
 
 **Keep the live data folder out of cloud sync and avoid copying individual database files by hand.**
 A leftover `memories.sqlite3-wal` can apply changes from another copy to your database.
@@ -186,15 +188,20 @@ originals. Seek recovery help before resuming.
 
 ## Update
 
-1. Make a backup in **Settings → Backups** and [verify the new installer](#download-and-verify).
-2. Close BIO CE and the AI tools using it. Run the installer over the existing version. Using the same folder
-   keeps the MCP server path unchanged. Your memories, spaces, connections and marks stay in place.
+**Leave project handoff and memory replacements off for real data.** Updating the program leaves
+these features off unless you already enabled them. Starting activation changes both databases.
+The app cannot undo it.
+
+1. Make a backup in **Settings → Backup and restore** and [verify the new installer](#download-and-verify).
+2. Close every BIO CE app and server, including any running from another folder, and all connected AI tools.
+   Older servers can continue writing even after you update. Run the installer over the existing version.
+   Using the same folder keeps the MCP server path unchanged.
 3. Reopen BIO CE and **start new conversations in Codex and Claude Code**. If you changed the installation
    folder, update each manually configured client using [Reissue token](#replace-a-token-or-disconnect).
 
-Setup offers to close BIO CE and running BIO CE MCP servers. A silent installation closes them and logs
-the action. Codex does not restart a stopped MCP server in an existing conversation. If memory calls fail
-after an update, open a new conversation.
+Setup can offer to close programs that use files it needs to replace. Check other installations
+yourself. Codex does not restart a stopped MCP server in an existing conversation. If memory calls
+fail after an update, open a new conversation.
 
 An in-place update keeps manual connection tokens active. [Uninstalling](#uninstall) blocks
 them. An update cannot take back information a tool already received. If you are concerned about
@@ -210,7 +217,16 @@ restore a backup made before project activation.
 tools. Follow the [file preservation steps](#back-up-and-restore-safely) before seeking recovery help.
 Do not repeat activation or swap individual files.
 
+If an older app stopped during a permanent deletion, preserve the entire folder first.
+In a verified installation, BIO CE may offer to keep a single remaining memory and mark its
+current revision wrong. Choose **No** if you are unsure. Confirming the choice cancels any
+pending deletion of that memory. It cannot restore material already erased. Restart BIO CE
+after confirmation. A new deletion requires a separate decision in the app.
+
 Consider an earlier installer **only if project activation has never started** on this data folder.
+Even with projects off, finish any interrupted **Forget completely** operation in version 1.3
+before considering a downgrade. Version 1.2 can report completion while leaving original text
+from the old inbox in the database. Reinstalling version 1.3 may leave that text in place.
 Back up both files and close BIO CE and connected tools first. Older versions can lack security fixes,
 use a different search order or lack settings for manually configured tools. Read the
 [release history](https://github.com/stickleetoto/BIO-CE-Public/releases) before downgrading.

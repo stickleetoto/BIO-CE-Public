@@ -74,7 +74,9 @@ For builds with a handoff manifest, setup verifies the installed manifest agains
 It writes `InstallRoot`, `Version` and `ManifestSHA256` under `HKCU\Software\BIO-CE\Handoff` and reads them
 back. Setup clears the previous values before installing. The uninstaller clears them when the recorded
 folder matches the installation being removed. These values identify the installation and contain no
-memory text. A process controlling the same account could change both the files and these values.
+memory text. Installing version 1.2 over this version leaves these values in place.
+Installing version 1.3 again replaces them. A process controlling the same account
+could change both the files and these values.
 Keep handoff off if you cannot verify the installation. Never edit the values to make a check pass.
 
 Memory data remains under `%LOCALAPPDATA%\BIO-CE`. Uninstall keeps memories, settings, and configuration

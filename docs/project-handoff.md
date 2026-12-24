@@ -3,9 +3,9 @@
 
 [한국어](project-handoff.ko.md)
 
-**Development preview, off by default.** This guide describes the Windows desktop workflow under
-development. It does not establish that a released installer supports it. Source runs do not offer
-the native Projects menu. If the installed app cannot verify its components, leave handoff off.
+**Optional and off by default. Leave project handoff and memory replacements off for real data.**
+Checks on installed Windows PCs are not complete. The Projects menu can appear before you enable
+handoff. Source runs do not offer that menu. If the app cannot verify its components, leave handoff off.
 
 An approved project state records tasks, recent results, failed attempts and next steps in one
 space. The other tool needs its own permission to read that space. BIO CE keeps the approved state

@@ -24,11 +24,12 @@
   <img src="docs/brand/mcp.svg" height="24" alt="MCP over stdio">
 </p>
 
-**[What’s new in v1.2.0](RELEASE_NOTES_v1.2.0.md)** · [Connect another AI tool](#other-ai-tools) ·
+**[Current release · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [Connect another AI tool](#other-ai-tools) ·
 [Search across spaces](#search-across-spaces) · [Update](docs/desktop-installation.md#update)
 
-You can now connect other tools that start a local stdio MCP server. Searches can rank matches across
-readable spaces or stay in one named space. This release includes the [v1.1.2 security fixes](RELEASE_NOTES_v1.1.2.md).
+**[1.3.0 (unreleased)](RELEASE_NOTES_v1.3.0.md)** · A wrong mark follows a memory through edits and moves.
+Project handoff and memory replacements are off by default. Keep them off for real data until final verification.
+The download and installation instructions below are for **1.2.0**, the current supported release.
 
 ## Try a handoff
 
@@ -54,7 +55,7 @@ check the tool’s connection mode and space access in **Connections**.
   a personal topic.
 - <img src="docs/brand/history.svg" width="16" alt=""> **Revision history.** See who wrote each version, restore
   one, bring back a retracted memory or undo one tool’s changes over a period. **Mark wrong** keeps a memory
-  out of recall until you resolve it. A tool with access may ask you about it in a later conversation.
+  out of ordinary recall. In 1.3.0, a tool with read permission can still read it by ID or ask you about it.
 - <img src="docs/brand/save.svg" width="16" alt=""> **Backups and exports.** BIO CE checks backups before restoring
   them and makes automatic backups before risky changes. You can undo an import, export memories or use
   **Copy my context** for a web chat.
@@ -74,6 +75,8 @@ check the tool’s connection mode and space access in **Connections**.
 <a name="set-up-on-windows-11-x64"></a>
 
 ## Install and start (Windows 11 x64)
+
+The current public installer is for **1.2.0**. There is no public 1.3.0 installer.
 
 1. Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the
    [v1.2.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
@@ -125,18 +128,24 @@ See [manual setup and token replacement](docs/desktop-installation.md#connect-an
 
 ### Update and uninstall
 
-Make a backup in **Settings → Backups**. Close your AI tools and BIO CE, run the verified installer over the
+Make a backup in **Settings → Backup and restore**. Close BIO CE, its servers and your AI tools. Run the verified installer over the
 existing version, then start new conversations. Installing over an existing version keeps the tokens active.
 Keeping the same folder preserves the MCP server path.
 
+**If you have tried 1.3.0 (unreleased)**
+
 **Do not open a migrated data folder with version 1.2 or any older release.**
-Updating alone does not enable project handoff. Enabling it changes both databases. Keep the two
-pre-activation backup files together. They cannot undo activation.
+Updating alone leaves project handoff off. Activation changes both databases. Keep the two
+pre-activation backup files together. They cannot undo activation. An older server running from
+another folder can keep writing and can return a replaced memory as current. Close those servers too.
+
+Even with projects off, finish any interrupted **Forget completely** operation in 1.3 before considering
+a return to 1.2. Version 1.2 can mark deletion complete while leaving original inbox text from 0.4 in place.
 
 After an interrupted move, BIO CE checks the history at startup, before the next managed move and
 before a backup. It completes only verified history. An unresolved move blocks backups and restores.
 If activation was interrupted or a move cannot be verified, close all BIO CE apps, servers and connected
-tools. Copy the entire original data folder with any remaining WAL and SHM files to a separate local folder.
+tools. Copy the entire original data folder with any remaining WAL, SHM and journal files to a separate local folder.
 Preserve each existing backup pair in its own local folder by date and time. Do not swap individual files. See
 [Project backups and recovery](docs/project-backup-and-recovery.md).
 
@@ -180,11 +189,11 @@ Use synthetic examples and leave out real memories, settings and tokens.
 | Connections, spaces and AI activity | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
 | Settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
 | Automatic backups | `%LOCALAPPDATA%\BIO-CE\data\backups` |
-| Development build’s pre-activation backup pair (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
+| 1.3.0 pre-activation backup pair (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
 | AI tool configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
 | Program files | `%LOCALAPPDATA%\Programs\BIO-CE` |
 
-Keep the data folder out of cloud sync. Use **Settings → Backups** to back up and restore your data.
+Keep the data folder out of cloud sync. Use **Settings → Backup and restore** to back up and restore your data.
 Copying individual database files by hand can mix them with the wrong SQLite log.
 
 ## Release history and verification
@@ -193,6 +202,11 @@ Copying individual database files by hand can mix them with the wrong SQLite log
 
 [v1.2.0](RELEASE_NOTES_v1.2.0.md) · [v1.1.2](RELEASE_NOTES_v1.1.2.md) · [v1.1.1](RELEASE_NOTES_v1.1.1.md) ·
 [v1.1.0](RELEASE_NOTES_v1.1.0.md) · [v1.0.0](RELEASE_NOTES_v1.0.0.md) · [Public release gates](docs/audit/public-release-gates.md)
+
+[1.3.0 (unreleased)](RELEASE_NOTES_v1.3.0.md) · [Known limitations](docs/known-limitations.md#v13-130)
+
+Installation, upgrades, rollback, the installed approval window and hosted checks remain unverified for 1.3.0.
+The results below apply only to the public 1.2.0 release.
 
 | Area | Status (v1.2.0) |
 |---|---|
@@ -227,10 +241,17 @@ session hooks share the local data files. See the [temporal and revision model](
 
 ## Developer setup
 
-**Development preview** · [Project handoff](docs/project-handoff.md) is off by default.
-The [Windows trust checks](docs/project-install-trust.md) and a user-confirmed
-[backup and migration](docs/project-backup-and-recovery.md) are required before use.
-The v1.2.0 downloads above do not include this workflow.
+**1.3.0 (unreleased)** · [Project handoff](docs/project-handoff.md) requires the
+[Windows trust checks](docs/project-install-trust.md) and a user-confirmed
+[backup and migration](docs/project-backup-and-recovery.md). The public 1.2.0 installer does not include it.
+Keep handoff and memory replacements off for real data until final verification.
+
+For an archived space, the owner can only withdraw the current project approval. The space stays archived.
+The app offers no history view, restore or full history deletion there. If cited evidence is missing,
+a deletion marker and a matching loss of entries can also result from simultaneous corruption.
+The app cannot tell the two causes apart. It cannot treat that state as valid, restore it or send it to an AI.
+Only the owner can explicitly withdraw the current approval without viewing its contents, and only if the
+[remaining checks pass](docs/known-limitations.md#v13-130). This grants no new permissions.
 
 Use the official python.org CPython 3.12 x64 build. Builds and tests use 3.12.10. Start a fresh PowerShell session
 at the repository root.

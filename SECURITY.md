@@ -3,16 +3,24 @@
 
 ## Supported versions
 
-Security fixes go to the latest release. Please update to it.
+Security fixes go to the latest public release. **1.2.0 is the current supported version.**
+If you have already migrated a data folder with the 1.3.0 candidate, do not open it with 1.2.0 or earlier.
+Follow the [recovery guide](docs/project-backup-and-recovery.md).
 
 | Version | Supported |
 |---|---|
+| 1.3.0 (unreleased) | No. Installation and hosted checks remain unverified. |
 | 1.2.0 (current) | Yes |
 | 1.1.2, 1.1.1, 1.1.0, 1.0.0 | No. Please update to 1.2.0. |
 | 0.x previews and release candidates | No. Please update. |
 
 The [1.2.0 release notes](RELEASE_NOTES_v1.2.0.md) explain how to verify the installer and what was tested.
 See [Known limitations](docs/known-limitations.md#v12-120) for the limits of space isolation.
+
+Support moves to 1.3.0 only after it is published as the latest stable release and its installer and checksums
+are verified. At that point, 1.2.0 support ends. A candidate build or tag alone does not change support.
+See the [1.3.0 preview notes](RELEASE_NOTES_v1.3.0.md) and [candidate limitations](docs/known-limitations.md#v13-130).
+Keep project handoff and memory replacements off for real data until final verification.
 
 ## Reporting a vulnerability
 

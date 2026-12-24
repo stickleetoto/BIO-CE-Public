@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # Known Limitations
 
-- BIO CE targets Windows 11 x64. Unattended installation checks used Windows Server 2025. Windows 10 is outside the support target. Setup does not block it.
+- BIO CE targets Windows 11 x64. The public 1.2.0 installer was checked on Windows Server 2025. Windows 10 is outside the support target. Setup does not block it.
 - The release build and test runtime is the official python.org CPython 3.12.10 x64 build (the last 3.12 release with Windows binaries). Package metadata requires Python >=3.12; Python 3.11 compatibility is not claimed.
 - CPU-first; no neural retrieval, embedding, model manager, or model API call. BIO CE never extracts memories from conversations itself; Auto memory writes come only from tool calls of a host in Auto memory (new connections start in it since v0.4.5; the user can switch a host to Read only or Paused).
 - Search uses SQLite FTS5 lexical ranking. Recall/MRR data measures exact synthetic targets, not semantic evaluation.
@@ -12,7 +12,7 @@
 - recorded_at may be caller-supplied and is not a trusted audit timestamp.
 - Conflicts are surfaced as lexical results; the store does not choose authoritative sources or resolve truth.
 - Memories are stored locally without application-level encryption. BIO CE can make and validate local backups. It does not manage encryption keys or provide cloud backup. Protect the data folder, exports and backups.
-- Windows may display a SmartScreen warning for the unsigned installer. Installation on a clean Windows 10 or 11 PC without development tools remains unverified. Keep Windows protections enabled.
+- Windows may display a SmartScreen warning for the unsigned 1.2.0 installer. Installation on a clean Windows 10 or 11 PC without development tools remains unverified. Keep Windows protections enabled.
 - Display scaling of 125% and 150% is covered only by simulated-scale UI tests, not by changing the Windows display setting. BIO CE is system-DPI aware, not per-monitor aware.
 - Launching BIO CE from a process inside an MSIX app container (for example a terminal started by a packaged app) lets Windows redirect new `%LOCALAPPDATA%` folders into that package's private storage. BIO CE then stores its data in, and registers host connections with, the redirected path. Start BIO CE from the Start menu.
 - Disconnect AI tools before uninstalling. If you pasted settings into another MCP client yourself, remove those entries in the client. Uninstalling blocks its BIO CE token but cannot edit those settings.
@@ -20,7 +20,53 @@
 - The Python dependency pins do not include artifact hashes or a package-index URL. See [License](../README.md#license) for license information.
 - The installer is not byte-for-byte reproducible across machines; `build-manifest.json` records per-file hashes so two builds can be compared.
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
-- Earlier Windows and runner checks are historical. See [1.2.0 installer checks](../RELEASE_NOTES_v1.2.0.md#installer-checks) for this release.
+- The [1.2.0 installer checks](../RELEASE_NOTES_v1.2.0.md#installer-checks) cover the current public release. They do not establish results for later versions.
+
+## v1.3 (1.3.0)
+
+**[1.3.0 (unreleased)](../RELEASE_NOTES_v1.3.0.md)** · [한국어](../RELEASE_NOTES_v1.3.0.ko.md)
+
+Installation, upgrades, rollback, the approval window on an installed clean PC and hosted checks remain
+unverified for this candidate. Windows 11 x64 is the target. Keep project handoff and memory replacements
+off for real data until final verification.
+
+### Project approval and missing evidence
+
+- **Archived spaces.** In project review, only the owner can explicitly withdraw an existing current approval.
+  The space stays archived. You cannot browse or restore its project history or delete the entire history there.
+- **Missing evidence.** A deletion marker and fewer evidence entries than the revision records can indicate
+  permanent deletion. Simultaneous corruption can produce the same combination. BIO CE cannot distinguish
+  the two causes. It does not accept the affected state as valid, open or restore the affected revisions,
+  or send that state to an AI.
+- **Withdrawal only.** Both the marker and missing entries must be present. The remaining records and
+  tasks must pass their checks. If just one signal is present or a check fails, withdrawal is blocked.
+  The only exception for an affected current approval is the owner's explicit withdrawal without viewing
+  the contents. It recovers no text, grants no extra permissions and does not approve a replacement.
+- Disable desktop automation before reviewing a proposal. The approval window cannot distinguish every
+  simulated click from a real one.
+
+### Updates and recovery
+
+- An update leaves project features off by default. Activation changes both databases and cannot be undone
+  in the app. Do not open a migrated data folder with version 1.2 or any older release. A pre-activation
+  backup cannot be restored over an enabled store. Restoring an enabled backup cannot add projects to an empty store.
+- Close every older BIO CE app, server and AI tool. An older server running from another folder can still
+  write and can return replaced memories as current. Recovery checks both databases and their backup pair.
+  It may need additional memory. It can recognize older server writes when history, permissions and audit
+  records agree. Unexplained changes, missing records and direct edits in an older desktop can block access.
+- Finish an interrupted **Forget completely** operation started in 1.3 in that version, even with projects off.
+  Version 1.2 can record a completed deletion while leaving original inbox text from 0.4 in place.
+- If an older app interrupted deletion on an enabled folder, access may remain blocked. Close all tools and
+  keep a separate copy of the entire original folder. A verified installation may offer to keep one remaining
+  memory and mark its current revision wrong. Confirming cancels its pending deletion and cannot recover
+  erased material. Choose **No** if unsure. See [project recovery](project-backup-and-recovery.md).
+
+### Reading memories
+
+- A concurrent change can interrupt a read or leave a session hook without context. Retry the read once
+  activity settles. Check history before repeating a write that may have succeeded.
+- A wrong mark survives edits and moves. Ordinary recall excludes the memory. A tool with read permission
+  can still read it by ID. A backup may still contain its text.
 
 ## v1.2 (1.2.0)
 

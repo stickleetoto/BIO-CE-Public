@@ -1,9 +1,12 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # MCP Integration
 
-BIO CE uses the official Python MCP SDK and stdio transport. At startup, the server opens one existing SQLite database in read-only URI mode and is bound to exactly one project and namespace. A server started by a desktop-app connection takes that scope from the connection's grant (v0.3); a server without a connection (v0.2 entries, the synthetic demo) takes it from `--project` and `--namespace`.
+BIO CE uses the official Python MCP SDK and stdio transport. The server opens an existing SQLite
+database for reading. A desktop connection's grant determines its scope and whether it can use
+spaces. A server without a connection (v0.2 entries and the synthetic demo) takes its fixed
+scope from `--project` and `--namespace`.
 
-**The desktop app does not need to be running.** Codex and Claude Code start BIO CE's MCP server
+**Ordinary memory requests work with the desktop app closed.** Codex and Claude Code start BIO CE's MCP server
 (`BIO-CE-MCP.exe mcp-stdio`) themselves; it opens the database directly. You can close the BIO CE app: connected AI
 tools keep using your memories.
 
@@ -21,15 +24,31 @@ upgrade; the next request opens them again. A request in progress always finishe
 | bio_memory_search | lexical query, limit 1–50, optional project/namespace | scoped current hits with memory ID, revision ID, rank, score, preview, source metadata, and time fields |
 | bio_memory_read | memory ID, optional revision ID, optional project/namespace | one active current or selected historical revision with ID, revision number, content, provenance, and time fields |
 | bio_memory_history | memory ID, optional project/namespace | every revision of a current memory |
-| bio_memory_create / _update / _retract (v0.3) | see [Auto memory](auto-memory.md); optional project/namespace | policy-checked writes, allowed only for connections in Auto memory mode; retraction only queues a request |
+| bio_memory_create / _update / _retract (v0.3) | see [Auto memory](auto-memory.md), optional project/namespace | Policy-checked writes require Auto memory mode. An accepted retraction hides the memory immediately and keeps its history. |
+| `bio_memory_project_state` | `space` | Reads the approved state of the specified space with read access. A writer may receive only a filtered or withdrawn revision ID. |
+| `bio_memory_propose_state` | `space`, complete JSON string `payload`, `base_revision` (null for the first proposal) | Requests desktop review with read and write access. A `pending` response means the request is awaiting review. |
 
-`project` and `namespace` are optional on every tool. Omitted, they mean the server's bound scope. When a client passes them, they must match the bound scope exactly; anything else is refused with a message that names the bound scope. v0.2 clients that always send both values keep working.
+The two project tools require an installed build with [project handoff](project-handoff.md) enabled.
+Handoff is off by default. Leave it off for real data in 1.3.0. Specify an exact shared space.
+Keep the desktop app open for review. A proposal cannot save a state on its own. Only your
+approval in the desktop app can do that. After withdrawal, use the exact withdrawal revision ID
+as the base for a new complete proposal.
 
-Without a v0.3 connection the server registers the same tools but refuses every write. Tool errors fail closed on scope mismatch, invalid identifiers, missing/retracted memories, and stale reads. Storage failures return generic tool errors; logs do not include query text, memory contents, or credential values.
+For a fixed-scope server, `project` and `namespace` are optional on the memory tools that accept them.
+When a client passes them, they must match the bound scope exactly. A mismatch is refused with a
+message that names the bound scope. v0.2 clients that always send both values keep working.
+
+Without a desktop connection the server refuses every write and does not expose the project tools. Tool errors fail closed on scope mismatch, invalid identifiers, missing/retracted memories, and stale reads. Storage failures return generic tool errors. Logs do not include query text, memory contents, or credential values.
 
 ## Scope trust boundary
 
-A scope string never grants access by itself. Each desktop-app connection is bound to one scope when it is created and stored with its grant in `control.sqlite3`; the server authenticates the token and then uses the grant's scope. If the host configuration asks for a different `--project`/`--namespace`, the server refuses to start; the session hooks likewise return nothing. Memories in other scopes of the same database cannot be found, read, changed, or retracted through that server (`tests/integration/test_mcp_scope_binding.py`). Control databases created before scope binding (schema v1) are upgraded in place and bound to the personal scope, the only scope the desktop app ever granted.
+A scope string never grants access by itself. The server authenticates the token and uses the
+connection's grant in `control.sqlite3`. If the host configuration asks for a different
+`--project`/`--namespace`, the server refuses to start and the session hooks return nothing.
+Connections that support spaces also need permission for the requested space. A fixed-scope
+server cannot find, read, change or retract memories outside its scope
+(`tests/integration/test_mcp_scope_binding.py`). Control databases created before scope binding
+(schema v1) are upgraded in place with the original default scope.
 
 For servers without a connection, the scope is trusted only as local startup configuration. None of this is a defense against another program running as the same Windows user, which can open the SQLite files directly.
 

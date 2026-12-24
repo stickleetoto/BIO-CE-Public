@@ -1,7 +1,9 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # 새 PC 설치 확인 순서
 
-1. 릴리스 페이지에서 `BIO-CE-Setup-v1.0.0.exe`를 받아 PowerShell에서 `Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.0.0.exe` 값이 페이지의 값과 같은지 봅니다.
+1. 설치할 버전의 릴리스 페이지에서 설치 파일을 받습니다. 파일을 받은 폴더에서 PowerShell을 열고 실제 파일 이름으로 SHA-256을 확인합니다.
+   예를 들어 1.3.0의 파일 이름이 `BIO-CE-Setup-v1.3.0.exe`라면 `Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe`를 실행합니다.
+   해당 릴리스에 공개된 값과 일치할 때만 설치를 진행합니다. 비교할 값이 없거나 다르면 중단하세요.
 2. 설치 파일을 실행합니다(관리자 권한 필요 없음, SmartScreen 경고가 나오면 "추가 정보 → 실행").
 3. 시작 메뉴에서 **BIO CE**를 열고 첫 안내에 동의합니다(이때 데이터 폴더가 생깁니다).
 4. Claude 앱을 설치했다면 **한 번 열었다가 완전히 끕니다**(트레이 아이콘에서 종료).
