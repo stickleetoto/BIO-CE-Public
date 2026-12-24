@@ -141,14 +141,21 @@ that did not install the project tables, or confirm an installation that
 already finished. Clearing a preparation leaves the feature off. Enabling
 it later requires a new confirmation.
 
-Keep older apps and AI tools closed until activation finishes. If another
-process logs a search while activation is running, the desktop can verify
-the new activity separately from the original records. For an overlapping
-save by an older AI connection it also checks the connection, source,
-revision and search index against a temporary in-memory copy of the backup.
-This can require extra memory. The check never writes that copy back.
-Unexplained changes, including a change to permissions or existing text,
-can still prevent reopening. Keep the original pair and backups together.
+Keep older apps and AI tools closed until activation finishes. A server that
+was already running can finish work between the two commits or before the
+desktop confirms activation. On restart the desktop checks the original
+records and both backup files. It can recognize an older server's saves,
+edits, withdrawals, moves, new spaces, client notes and write limits when
+the corresponding history, permissions and audit records agree. A question
+about a wrong mark or an older AI's answer does not clear a mark that was
+open when installation began.
+
+The desktop may need extra memory to check revisions and the search index
+using temporary in-memory copies. It never restores those copies over live
+data. A permission change, an unexplained edit, an incomplete move without
+history or a missing record can still block access. Keep the original pair
+and backups together. An older desktop's direct edits cannot be verified
+as writes from an authorized AI connection.
 
 The app never installs tables on restart. A missing backup, a changed file
 or an older interruption without a verifiable preparation can still block

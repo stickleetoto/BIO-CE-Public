@@ -126,6 +126,10 @@ def _receipt(control, store, saved, operation, active, verified, *, appends=None
     db = control._connection
     pair = _pair(control, store)
     boundary = _boundary(db)
+    if appends is not None:
+        # The current guard and sequence must still be valid. A legacy AI
+        # closing a mark cannot change which marks the owner protected.
+        boundary = appends.boundary
     stamp = _record(db)[1]
     digest = sha256(repr((operation, pair, boundary, stamp, verified)).encode())
     _contents(digest, db, memory=False, appends=appends)
@@ -174,7 +178,7 @@ def finish(control, store, *, expected=None, saved=None):
                     _require(initial[0] == _receipt(control, store, saved, operation, active, verified,
                                                    appends=appends))
             if active:
-                final = _boundary(db)
+                final = json.loads(initial[0])["cutover"]
                 db.execute("UPDATE main.app_settings SET value=? WHERE key=?", (final, flag_cutover.KEY))
                 _require(flag_cutover.read(db, required=True).encode() == final)
             else:
@@ -185,6 +189,6 @@ def finish(control, store, *, expected=None, saved=None):
                 db.execute("DROP TRIGGER main.remember_flag_erase")
                 _require(flag_cutover.read(db) is None)
     except (OSError, RuntimeError, sqlite3.Error, ValueError, TypeError, LookupError, StopIteration,
-            OverflowError, MemoryError):
+            OverflowError, MemoryError, AttributeError):
         # In particular, a bad pair is never the nonfatal 'pending move' case.
         raise ProjectSchemaError(_ERROR) from None
