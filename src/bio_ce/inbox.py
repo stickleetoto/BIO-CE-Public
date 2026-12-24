@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from dataclasses import dataclass
+import json
 
 from bio_ce.control_store import (
     CURATION_CLEANUP_PENDING,
@@ -221,16 +222,29 @@ class _StillPresent(RuntimeError):
 
 
 def _remove_pending(store: SQLiteMemoryStore, control: ControlStore, ids: list[str], *,
-                    curated: bool = False) -> tuple[int, int, int]:
+                    curated: bool = False, item_id: int | None = None) -> tuple[int, int, int]:
     """Apply a durable cleanup by ID, including dependencies of an interrupted forget.
 
     Acquire control first. Redact dependencies before losing their revision metadata.
     Keep each target's safety marks until its erase commits. The pending item contains
     its ID, so final redaction is idempotent even after a crash between those steps.
     """
+    from bio_ce import flag_cutover
+    from bio_ce.storage.project_schema import _installed
+
     deleted = kept = reviews = 0
     with ExitStack() as memory, control.held_write():
         memory.enter_context(store.together())
+        # An older desktop may have removed the flags since this app opened.
+        # Refuse before erasing anything. Final redaction runs after memory COMMIT.
+        flag_cutover.read(control._connection, required=_installed(store._connection))
+        if item_id is not None:
+            # The owner may have kept this item after maintenance listed it.
+            pending = control._connection.execute(
+                "SELECT memory_ids_json FROM curation_items WHERE item_id=? AND action='discard' AND status=?",
+                (item_id, CURATION_CLEANUP_PENDING)).fetchone()
+            if not pending or json.loads(pending[0]) != ids:
+                raise _StillPresent
         inbox: dict[MemoryScope, list[str]] = {}
         for key in ids:
             location = store.location(key)
@@ -311,7 +325,7 @@ def finish_pending_cleanups(store: SQLiteMemoryStore, control: ControlStore) -> 
     ready = []
     for item in control.curation_items(statuses=(CURATION_CLEANUP_PENDING,)):
         try:
-            _remove_pending(store, control, item["memory_ids"])
+            _remove_pending(store, control, item["memory_ids"], item_id=item["item_id"])
         except _StillPresent:
             continue
         ready.append(int(item["item_id"]))

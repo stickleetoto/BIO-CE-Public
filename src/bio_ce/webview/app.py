@@ -337,6 +337,28 @@ def _project_pump(window, context, active, exiting):
         stop()
 
 
+def _offer_legacy_keep(context: Context) -> bool:
+    """One installed startup only. No bridge method, automatic reopen or data in the page."""
+    if context.state != "failed" or not getattr(sys, "frozen", False):
+        return False
+    try:
+        from bio_ce.legacy_erase import offer_keep
+        from bio_ce.webview.texts import texts
+
+        words = texts(Bridge(context)._language())
+
+        def confirm(step):
+            return context.dialogs.confirm_native(words["legacy_keep.title"], words["legacy_keep." + step])
+
+        if offer_keep(context.paths.user_database, confirm=confirm):
+            _message_box(words["legacy_keep.title"], words["legacy_keep.saved"], 0x40)
+            return True
+    except Exception:
+        # Retain open_data's static preservation notice. Never show an exception or database value.
+        pass
+    return False
+
+
 def run(argv: list[str] | None = None) -> int:
     from bio_ce.desktop import AppDataPaths, claim_single_instance, privacy_acknowledged
 
@@ -364,6 +386,8 @@ def run(argv: list[str] | None = None) -> int:
     context.open_data = lambda: open_data(context)
     if acknowledged:
         open_data(context)
+        if _offer_legacy_keep(context):
+            return 0
     else:
         context.state = "privacy"
     from bio_ce.project_entry import current_mode

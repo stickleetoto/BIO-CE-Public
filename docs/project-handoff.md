@@ -169,6 +169,12 @@ A protected wrong mark that an older AI connection closes still applies when
 you return. Check the current text and space before clearing a mark in the app.
 Deleting a marked memory in an older desktop can leave its identifiers pending.
 Only the new desktop can check that deletion and clear the pending record.
+If the deletion stopped early, close all connected apps and preserve the
+whole data folder first. When the trusted desktop can verify a single
+unchanged memory against its original backup, it can offer to keep it.
+Confirm twice to cancel any pending deletion and add a new wrong mark.
+Restart the app. Previously erased originals and reviews stay erased.
+If unsure, choose **No** and seek recovery help.
 See [Project backups and recovery](project-backup-and-recovery.md).
 
 ## Manage memory replacements

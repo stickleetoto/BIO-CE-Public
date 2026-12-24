@@ -116,12 +116,26 @@ recovery assistance. Keep the original pair together.
 When an older desktop permanently deletes a marked memory, the control
 database temporarily records the mark number and memory ID. The new desktop
 removes these identifiers only after checking the deletion record and the
-absence of the memory and its revisions. A tool or hook cannot perform that
+absence of the memory, all revisions and search entries. A tool or hook cannot perform that
 cleanup. Until the new desktop verifies a completed deletion, a read of an
 unrelated memory can fail and a session hook can return no context.
 If deletion stopped early, even the new desktop may be unable to open the
 folder. Keep both files and seek recovery help.
 A failure to record the identifiers can also stop an older app's deletion.
+
+**Keeping a memory after an interrupted deletion.** Close every connected
+tool and app, including older copies of BIO CE. Preserve the entire original
+data folder separately, including any journal files. Only a trusted desktop
+installation can offer this choice at startup. It requires one unresolved
+mark, one matching pre-activation backup pair and a surviving, unchanged
+memory in its original active shared space. If the app cannot verify these
+conditions, leave the folder intact and seek recovery help.
+
+Both prompts default to **No**. Confirm only if you intend to keep the
+remaining memory. The app cancels its pending deletion, if any, and adds a
+new wrong mark to the current revision. It does not recover previously
+erased originals or reviews. Restart the app and inspect the mark before
+making any further changes. Do not reopen this folder in an older version.
 
 Older edits and moves can invalidate evidence or suspend a link, even after a
 move back. Restoring a withdrawn memory does not automatically reactivate it or

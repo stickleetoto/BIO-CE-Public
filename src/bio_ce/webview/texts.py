@@ -10,6 +10,13 @@ from __future__ import annotations
 import re
 
 KO: dict[str, str] = {
+    "legacy_keep.title": "BIO CE — 중단된 삭제 확인",
+    "legacy_keep.closed": ("구판 BIO CE와 연결된 AI 도구 등 이 데이터를 사용하는 다른 앱을 모두 종료하고 "
+                           "원래 데이터 폴더 전체를 따로 보존했습니까? 확실하지 않으면 아니요를 누르세요."),
+    "legacy_keep.confirm": ("구판에서 삭제가 중단된 기억 한 개를 유지하고 현재 개정에 새 ‘틀림’ 표시를 붙일까요? "
+                            "이 기억의 삭제가 대기 중이면 취소합니다. 이미 지워진 검토 내용과 원본은 복구되지 않습니다. "
+                            "아니요를 누르면 데이터는 그대로 보존됩니다."),
+    "legacy_keep.saved": "기억을 유지하고 새 ‘틀림’ 표시를 남겼습니다. BIO CE를 다시 시작하세요. 구판으로 열지 마세요.",
     "app.title": "BIO CE",
     "app.edition": "내 기억, 이 PC에만",
     "nav.memories": "기억",
@@ -452,6 +459,15 @@ KO: dict[str, str] = {
 }
 
 EN: dict[str, str] = {
+    "legacy_keep.title": "BIO CE — Interrupted deletion",
+    "legacy_keep.closed": ("Have you closed older versions of BIO CE, all connected AI tools and other apps using "
+                           "this data, and kept a separate copy of the entire original data folder? "
+                           "If unsure, choose No."),
+    "legacy_keep.confirm": ("Keep the one memory whose deletion was interrupted and mark its current revision wrong? "
+                            "This cancels any pending deletion of that memory. Previously erased reviews and originals "
+                            "cannot be restored. Choose No to leave the data unchanged."),
+    "legacy_keep.saved": ("The memory was kept and marked wrong. Restart BIO CE. "
+                          "Do not open this folder in an older version."),
     "app.title": "BIO CE",
     "app.edition": "Your memories, on this PC only",
     "nav.memories": "Memories",

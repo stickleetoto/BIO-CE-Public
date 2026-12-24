@@ -184,7 +184,8 @@ def resume_erasure(control, store):
                 if (not row or row[0] not in (CURATION_CLEANUP_PENDING, CURATION_DISCARDED)
                         or db.execute("SELECT 1 FROM memory_flags WHERE memory_id=?", (key,)).fetchone()
                         or memories.execute("SELECT 1 FROM memories WHERE memory_id=?", (key,)).fetchone()
-                        or memories.execute("SELECT 1 FROM revisions WHERE memory_id=?", (key,)).fetchone()):
+                        or memories.execute("SELECT 1 FROM revisions WHERE memory_id=?", (key,)).fetchone()
+                        or memories.execute("SELECT 1 FROM memory_fts WHERE memory_id=? LIMIT 1", (key,)).fetchone()):
                     raise ControlStoreError(_ERROR)
             _acknowledge(db, pending, _now())
     except (OSError, RuntimeError, sqlite3.Error, ValueError, StopIteration):
