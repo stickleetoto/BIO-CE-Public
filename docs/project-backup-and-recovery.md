@@ -28,6 +28,12 @@ cannot tell you whether a file is original or has lost previously approved data.
 
 ## Keep the two backup files together
 
+The default folders serve different purposes.
+
+- Ordinary automatic backups (`auto-…`) rotate in `%LOCALAPPDATA%\BIO-CE\data\backups`.
+- The pair made before project activation (`before-projects-…`) stays in `%LOCALAPPDATA%\BIO-CE\backups`.
+  It is outside that rotation. Keep it separate. It cannot undo activation or restore an enabled store.
+
 For a backup named `April.sqlite3`, keep `April.control.sqlite3` beside it.
 The first file holds memories, approved project history and replacement records.
 The companion holds a snapshot of control records and a fingerprint of the memory
@@ -35,7 +41,7 @@ file. Keep both private. BIO CE does not encrypt these files. A backup made befo
 a deletion may still contain the deleted material.
 
 Use the desktop backup command and a new name. Keep a separate known-good pair
-that reflects any permanent deletions. Automatic backups rotate. Copying an open
+that reflects any permanent deletions. Copying an open
 database file by itself can miss changes in its write-ahead log.
 
 ## Restore a project backup
@@ -45,7 +51,7 @@ trusted pair. Keep enough free space for the automatic safety backup and a stage
 copy. Leave both selected files in place until the operation finishes.
 
 - A restore can replace work done since the snapshot. BIO CE makes an
-  `auto-before-restore-…` safety backup in the local `backups` folder before
+  `auto-before-restore-…` safety backup in the ordinary automatic backups folder before
   replacement. Preserve it if anything goes wrong.
 - A matching fingerprint establishes which memory file the companion describes.
   It cannot establish that the pair is recent, trusted or safe to restore.
@@ -73,25 +79,26 @@ for recovery assistance. A backup alone cannot guarantee recovery.
 On an enabled database, BIO CE saves a pending history record with the move.
 It includes identifiers, the revision, the two spaces, a time and a check of
 the original pair. It contains no title, memory text or connection token.
-The desktop app checks pending history when it opens the original pair.
-BIO CE also checks before the next move on the managed path. It can
-fill in missing history once or finish clearing a confirmed record. It never
+BIO CE checks pending history when the desktop app opens the original pair,
+before the next managed move and before a manual or automatic backup.
+This check can write to the original files before a backup starts. BIO CE
+can add a verified entry to the live history once or clear a confirmed
+pending record. A failed backup does not undo those repairs. BIO CE never
 repeats the move or replays a space archive.
 
-An unresolved move can block further moves, manual and automatic backups,
-and restores even when the app can still show other memories. Keep the last
-verified backup separate. Do not delete the pending record.
+If BIO CE cannot verify the files, current revision, access or history,
+further moves, manual and automatic backups and restores are blocked.
+Other memories can still be visible. Do not retry the move, delete the
+pending record or switch versions to clear the warning. Follow the
+[file preservation steps](#when-the-result-is-uncertain) below.
 
-If the files, current revision, access or history cannot be verified, stop
-moving memories and preserve both files. Do not switch versions, retry the move
-or replace the pair with a backup to clear the warning. The legacy path has no
-durable handoff between the two files. A process exit between commits there
-can still leave a move without history.
+The legacy path has no durable handoff between the two files. A process
+exit between commits there can still leave a move without history.
 
 ## Returning from version 1.2
 
-**Do not open an enabled data folder with version 1.2.** A running older
-server can keep writing. If you already used an older version, stop all
+**Do not open a migrated data folder with version 1.2 or any older release.**
+A running older server can keep writing. If you already used an older version, stop all
 connected tools before opening the folder with the matching new desktop app.
 
 **Version 1.2 can show a replaced decision as current.** It cannot display the
@@ -125,23 +132,33 @@ project unused until its records can be verified.
 
 ## When the result is uncertain
 
-During first activation, the two databases commit separately. If activation
-stops after the memory file changes but before the control file commits,
-the desktop and connected tools may be unable to open the folder. A backup
-pair alone cannot distinguish this interruption from loss of one file after
-a successful activation. Do not repeat setup or exchange individual files.
+The two databases commit separately during first activation. The desktop
+records a temporary preparation step in the control database before the
+memory database commits. Preserve both original files and both backups.
+On startup, the desktop compares the pending operation with the original
+pair and its backup. When all checks match, it can clear a preparation
+that did not install the project tables, or confirm an installation that
+already finished. Clearing a preparation leaves the feature off. Enabling
+it later requires a new confirmation.
+
+The app never installs tables on restart. A missing backup, a changed file
+or an older interruption without a verifiable preparation can still block
+access. A backup pair alone cannot prove which operation finished.
+Do not repeat setup or exchange individual files to get past a refusal.
 
 A failed or interrupted operation can leave changes on disk. In particular,
 memory replacement and the final control update are separate steps. An approval
 can also be saved before its audit entry or reply arrives. An error or missing
 reply does not prove that nothing changed.
 
-1. Stop activity in BIO CE and connected tools. Do not repeat an approval,
-   enablement or restore. Do not switch to an older version to bypass a refusal.
-2. Preserve the complete data folder, including `memories.sqlite3`,
-   `control.sqlite3` and any adjacent `-wal`, `-shm` or journal files. Keep the
-   selected pair, safety backup and any earlier known-good pair separate. Do
-   not remove side files, edit database tables or overwrite the originals.
+1. Close all BIO CE apps, servers and connected tools. Do not repeat an
+   approval, activation or restore. Do not switch to an older version.
+2. Copy the entire original data folder (normally `%LOCALAPPDATA%\BIO-CE`)
+   to a separate local folder. Include `memories.sqlite3`, `control.sqlite3`
+   and any remaining WAL (`-wal`), SHM (`-shm`) or journal files. Preserve
+   every existing backup pair in a separate local folder by date and time,
+   including the selected pair and the safety backup. Do not exchange
+   individual files, remove side files, edit tables or overwrite originals.
 3. Record the operation, approximate time, version and error text without
    sharing private memory content, credentials or database files publicly.
 4. Have the current files and backup pair checked before resuming. Reconcile

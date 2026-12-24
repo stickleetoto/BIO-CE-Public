@@ -126,8 +126,19 @@ See [manual setup and token replacement](docs/desktop-installation.md#connect-an
 ### Update and uninstall
 
 Make a backup in **Settings → Backups**. Close your AI tools and BIO CE, run the verified installer over the
-existing version, then start new conversations. The database format is unchanged. Installing over an existing
-version keeps the tokens active. Keeping the same folder preserves the MCP server path.
+existing version, then start new conversations. Installing over an existing version keeps the tokens active.
+Keeping the same folder preserves the MCP server path.
+
+**Do not open a migrated data folder with version 1.2 or any older release.**
+Updating alone does not enable project handoff. Enabling it changes both databases. Keep the two
+pre-activation backup files together. They cannot undo activation.
+
+After an interrupted move, BIO CE checks the history at startup, before the next managed move and
+before a backup. It completes only verified history. An unresolved move blocks backups and restores.
+If activation was interrupted or a move cannot be verified, close all BIO CE apps, servers and connected
+tools. Copy the entire original data folder with any remaining WAL and SHM files to a separate local folder.
+Preserve each existing backup pair in its own local folder by date and time. Do not swap individual files. See
+[Project backups and recovery](docs/project-backup-and-recovery.md).
 
 Open **Settings → Apps → Installed apps → BIO Community Edition → Uninstall** in Windows to remove the app.
 The uninstaller disconnects the built-in integrations and blocks **Other AI tool** tokens. Remove each manual
@@ -169,6 +180,7 @@ Use synthetic examples and leave out real memories, settings and tokens.
 | Connections, spaces and AI activity | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
 | Settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
 | Automatic backups | `%LOCALAPPDATA%\BIO-CE\data\backups` |
+| Development build’s pre-activation backup pair (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
 | AI tool configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
 | Program files | `%LOCALAPPDATA%\Programs\BIO-CE` |
 

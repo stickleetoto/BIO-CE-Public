@@ -12,9 +12,10 @@ Keep handoff off until the installed build and its native review window have pas
 2. Verify the exact installer against the SHA-256 published for that build through a trusted release channel.
    Stop if the source or digest is uncertain. A checksum alone cannot authenticate an unsigned publisher.
    See [Desktop installation](desktop-installation.md#download-and-verify).
-3. Close the desktop app and connected AI tools, including their MCP processes. Preserve a verified,
-   matching backup of the memory and control databases before an upgrade or rollback. Protect the backup
-   as sensitive data. Never combine one database with a different backup generation.
+3. Close the desktop app and connected AI tools, including their MCP processes. Keep a verified
+   backup of the memory and control databases together. Protect both files as sensitive data.
+   Consider rollback only if project activation has never started on this pair. Never combine files
+   from different backup generations.
 4. Use one local fixed-drive program folder outside the data directory. Avoid redirected folders,
    junctions, symbolic links and hard links. Install the desktop app and MCP server from the same build.
    Keep the original program folder on upgrade. Verify manual client paths if the location changes.
@@ -62,9 +63,12 @@ their providers. See [Desktop security](desktop-security.md).
   installer before repairing a known installation. Never edit registry values,
   regenerate the manifest or loosen pipe permissions to make the check pass. If verification still fails,
   leave handoff off and report the build version and failure stage without tokens, paths or proposal text.
-- **Rollback.** Version 1.2 cannot display project state or hide replaced memories. Its edits may suspend
-  links. Keep the matching backup and close both processes before changing versions. After returning to a
-  supporting version, verify the database pair and current relationships before restarting the AI tools.
+- **Rollback.** Do not open a migrated data folder with version 1.2 or any older release.
+  Older tools can keep writing and may present a replaced memory as current. If activation was
+  interrupted or you are unsure, close all BIO CE apps, servers and connected tools. Preserve
+  the entire original data folder, including any remaining WAL and SHM files. Keep each backup
+  pair in its own local folder by date and time. Do not swap individual files. Follow the
+  [recovery steps](project-backup-and-recovery.md#when-the-result-is-uncertain).
 
 ## Release review checklist
 
@@ -80,6 +84,7 @@ synthetic data and separate processes. Keep test evidence outside the shipped pr
   alone cannot establish the origin of a pre-existing uninstaller or prove which modules were loaded.
 - Exercise a missing or changed registration, interrupted and same-version reinstall, changed directories,
   mismatched roles, additional executable files, downgrade and removal from an older location.
+  Use a separate, never-migrated synthetic pair for downgrade tests.
 - Confirm rejection of a competing listener, another login, elevated processes, changed permissions,
   process exit and PID reuse. Check cancellation during final transmission and ambiguous results after save.
 - Compare the native display, edited bytes and saved state. Exercise lock, switch, shutdown and expiry.

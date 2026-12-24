@@ -1,6 +1,6 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
-"""Owner check ② P-1, ④ B-1 and ⑤ A2-B1. Synthetic project data only."""
+"""Check project approval and evidence changes during review and recall with synthetic data."""
 
 from dataclasses import replace
 from io import StringIO

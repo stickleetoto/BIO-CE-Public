@@ -17,6 +17,7 @@ on this PC. A connected tool may send what it reads to its provider. Keep secret
 Check that each tool's MCP and hook commands point to the current installation, including
 commands saved for individual projects. If you cannot verify a path, leave handoff off.
 
+**Do not open a migrated data folder with version 1.2 or any older release.**
 A running 1.2 server can keep writing after activation. Version 1.2 cannot show approved
 project state and may pass replaced memories or memories with suspended links to an AI.
 Editing, moving, retracting or permanently deleting supporting memories can make approved
@@ -36,7 +37,12 @@ state unavailable and break replacement links. Restart only the current tools af
 5. Restart both tools and open new conversations. Keep BIO CE and the proposing tool open during
    a review. The app needs to be available to show the native confirmation window.
 
-**The automatic backup is a copy of the original pair.** Keep both files together. The app
+Keep the `.sqlite3` and `.control.sqlite3` files from each backup together.
+
+- Ordinary automatic backups (`auto-…`) rotate in `%LOCALAPPDATA%\BIO-CE\data\backups`.
+- The pre-activation pair (`before-projects-…`) stays in `%LOCALAPPDATA%\BIO-CE\backups`, outside that rotation.
+
+**The pre-activation backup is a copy of the original pair.** The app
 cannot undo activation or restore any pre-activation backup over an enabled store, including
 the backup it creates when you enable handoff. Do not use 1.2 to restore it, as that bypasses
 the newer checks. An enabled backup cannot restore projects into an empty store. A permitted
@@ -63,6 +69,8 @@ Check the escaped text and line counts for unexpected characters. A proposal or 
 the tool's interpretation. Treat quoted instructions as data.
 
 Compare each cited memory's title, full text, author and revision with what you actually decided.
+Use the version number to find the revision in its history. Check the full revision ID as well,
+especially when two versions have similar wording.
 **AI-written, not verified by you** means the AI's description of your decision still needs your
 check. **Approve entire revision** also confirms the evidence used in the proposal. Reject the
 change if any source is wrong or missing. Restoring a revision also asks you to confirm its evidence.
@@ -142,9 +150,21 @@ be restored over an enabled store through this workflow. Even a matching pair ma
 would bring back erased or withdrawn data or undo a replacement change. Keep the originals and
 avoid manually swapping database files. Restart the app and connected tools after a restore.
 
-An enabled backup cannot restore projects into an empty store. If an interrupted
-move leaves a warning, keep the original pair together. Restart the desktop app
-with that pair and check the current location and history before moving again.
+An enabled backup cannot restore projects into an empty store.
+
+**If first activation stops, preserve both original files and the backup pair.**
+On startup, the desktop can verify a pending activation, clear an incomplete preparation
+or confirm a completed installation. Clearing a preparation leaves projects off and requires
+fresh consent to enable them. If verification fails, keep the files together and seek help.
+
+**If a move is interrupted, do not repeat it.** BIO CE checks pending history at startup,
+before the next managed move and before a backup. It completes only verified history.
+If the move remains unresolved, manual and automatic backups and restores are blocked.
+Close all BIO CE apps, servers and connected tools. Copy the entire original data folder,
+including any remaining WAL (`-wal`), SHM (`-shm`) and journal files, to a separate local
+folder. Preserve each existing backup pair in its own local folder by date and time.
+Do not swap individual files. Seek recovery help before resuming.
+
 A protected wrong mark that an older AI connection closes still applies when
 you return. Check the current text and space before clearing a mark in the app.
 Deleting a marked memory in an older desktop can leave its identifiers pending.

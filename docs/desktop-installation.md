@@ -155,6 +155,7 @@ results. See [known limitations](https://github.com/stickleetoto/BIO-CE-Public/b
 | Connection grants, spaces and AI activity | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
 | Settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
 | Automatic backups | `%LOCALAPPDATA%\BIO-CE\data\backups` |
+| Pre-activation pair for project handoff (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
 | AI tool configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
 | Manual backups | The folder you choose in **Settings → Backups** |
 
@@ -168,10 +169,20 @@ still contain copies. BIO CE cannot recall information a tool has already receiv
 Use **Settings → Backups** to create or restore a backup. Keep `X.sqlite3` and `X.control.sqlite3` together.
 Choose a durable folder outside `%TEMP%`, where Windows cleanup tools can delete files.
 
+Keep the pair created before project activation separate. It is outside the normal automatic backup
+rotation. The app cannot use it to undo activation or restore it over a migrated database.
+
 **Keep the live data folder out of cloud sync and avoid copying individual database files by hand.**
-A leftover `memories.sqlite3-wal` can apply changes from another copy to your database. If BIO CE refuses to
-open a database because it cannot match the log to that file, close BIO CE and the AI tools. Preserve a copy
-of the entire data folder in a separate location before following the app’s recovery instructions.
+A leftover `memories.sqlite3-wal` can apply changes from another copy to your database.
+After an interrupted project move, BIO CE checks the history at startup, before the next managed move
+and before a backup. It can complete only a verified history entry. If verification fails, manual and
+automatic backups and restores are blocked.
+
+If a move remains unresolved or the app cannot match a database to its log, close all BIO CE apps,
+servers and connected tools. Copy the entire original `%LOCALAPPDATA%\BIO-CE` folder, including any
+remaining WAL (`-wal`), SHM (`-shm`) and journal files, to a separate local folder. Preserve each existing
+backup pair in its own local folder by date and time. Do not swap individual files or overwrite the
+originals. Seek recovery help before resuming.
 
 ## Update
 
@@ -185,14 +196,23 @@ Setup offers to close BIO CE and running BIO CE MCP servers. A silent installati
 the action. Codex does not restart a stopped MCP server in an existing conversation. If memory calls fail
 after an update, open a new conversation.
 
-An in-place upgrade or downgrade keeps manual connection tokens active. [Uninstalling](#uninstall) blocks
+An in-place update keeps manual connection tokens active. [Uninstalling](#uninstall) blocks
 them. An update cannot take back information a tool already received. If you are concerned about
 previous access to a restricted space, check the connected tool’s conversation history and its provider’s data settings.
 
 ### Going back to an earlier version, and up again
 
-Keep a backup and run the earlier installer over the existing installation. Older versions can lack
-security fixes, use a different search order or lack settings for manually configured tools. Read the
+**Do not open a migrated data folder with version 1.2 or any older release.**
+Older servers can keep writing and return replaced memories as current. Do not use an older app to
+restore a backup made before project activation.
+
+**If activation was interrupted or you are unsure, stop.** Close all BIO CE apps, servers and connected
+tools. Follow the [file preservation steps](#back-up-and-restore-safely) before seeking recovery help.
+Do not repeat activation or swap individual files.
+
+Consider an earlier installer **only if project activation has never started** on this data folder.
+Back up both files and close BIO CE and connected tools first. Older versions can lack security fixes,
+use a different search order or lack settings for manually configured tools. Read the
 [release history](https://github.com/stickleetoto/BIO-CE-Public/releases) before downgrading.
 
 **Before updating again, close the older version normally.** Quit BIO CE and end sessions that use its MCP

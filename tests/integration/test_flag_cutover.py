@@ -1,6 +1,6 @@
 # Copyright 2026 stickleetoto
 # SPDX-License-Identifier: Apache-2.0
-"""O-B6. Synthetic control files, including the exact writes made by old clients."""
+"""Check wrong-mark protection with synthetic control files and writes made by older clients."""
 
 from contextlib import closing
 import json
