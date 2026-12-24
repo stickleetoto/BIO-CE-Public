@@ -202,6 +202,10 @@ _logger = logging.getLogger("bio_ce.mcp")
 _T = TypeVar("_T")
 
 
+class _UnverifiedWAL(ToolError):
+    """Keep a known refusal distinct from an inconclusive startup probe."""
+
+
 class _Connections:
     """The server's long-lived SQLite connections: opened on demand and closed while the server is idle.
 
@@ -230,7 +234,7 @@ class _Connections:
                 try:
                     self._store = SQLiteMemoryStore(self.database, read_only=True)
                 except sidecars.LeftoverSidecarsError as exc:  # D-127: a tool error, nothing opened or changed
-                    raise ToolError(str(exc)) from None
+                    raise _UnverifiedWAL(str(exc)) from None
             return self._store
 
     def control(self) -> ControlStore | None:
@@ -879,6 +883,11 @@ def create_mcp_server(
 
                     try:
                         selected = confirm_filtering(connections.store(), access.control)
+                    except _UnverifiedWAL:
+                        # The caller is authenticated, but storage is still unverified.
+                        # Do not forward a database file name or instructions to edit files.
+                        raise ToolError("BIO CE could not verify the -wal file. Keep the entire data folder "
+                                        "intact and ask the user to open BIO CE for guidance.") from None
                     except Exception:
                         raise ToolError("Memory storage is unavailable.") from None
                     if access.check() != grant:
@@ -931,7 +940,10 @@ def create_mcp_server(
                     source = connections.store()
                     control = access.control
                     if replacements:
-                        reader = ManagedRecall(source, control, connection_id, access.check)
+                        try:
+                            reader = ManagedRecall(source, control, connection_id, access.check)
+                        except (ControlStoreError, sqlite3.Error):
+                            raise ToolError("Memory storage is unavailable.") from None
                     else:
                         reader = ReadFence(source, control, connection_id)
                         # A peer may rotate a token while the optional client note is running.
@@ -1250,7 +1262,8 @@ def create_mcp_server(
         target = _curated(resolution, scope)
         # LLM-only stage 1: a memory the person marked wrong is recalled by no connection until it is fixed. v1.2 (owner
         # 2026-12-18): left out before the limit, so any number of them never takes a place.
-        flagged = flagged_ids(access.control, store) if reader is None else set()
+        flagged = (guarded_read("bio_memory_search", lambda: flagged_ids(access.control, store))
+                   if reader is None else set())
         if not named and resolution.space.space_id != "bound":
             # v1.2 (owner 2026-12-18; replaces v0.5 V2's order of spaces): without space, General and every other
             # space this connection may read (never Personal) are ranked together, by the same score as always
