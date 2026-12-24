@@ -898,6 +898,13 @@ def create_mcp_server(
                         access.control.require_flag_cutover()
                     except (ControlStoreError, sqlite3.Error):
                         raise ToolError("Memory storage is unavailable.") from None
+                elif getattr(sys, "frozen", False) and access.control is not None:
+                    from bio_ce.storage.activation_recovery import require_original_control
+
+                    try:
+                        require_original_control(access.control)
+                    except (ControlStoreError, sqlite3.Error):
+                        raise ToolError("Memory storage is unavailable.") from None
                 return grant
         def read_stamp():
             try:
@@ -953,6 +960,10 @@ def create_mcp_server(
                             reader.validate()
                         if getattr(sys, "frozen", False):
                             # A running legacy process must stop disclosing after migration.
+                            if control is not None:
+                                from bio_ce.storage.activation_recovery import require_original_control
+
+                                require_original_control(control)
                             with source._read_transaction():
                                 if _installed(source._connection):
                                     raise SnapshotChangedError()

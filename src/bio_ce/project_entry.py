@@ -33,22 +33,21 @@ def current_mode(context):
     """Check each time. Opt-in may happen while the original window stays open."""
     if not getattr(sys, "frozen", False) or context.state != "ready" or context.service is None:
         return False
-    store = context.service._store
-    with store._read_transaction():
-        active = _installed(store._connection)
-    if active:
-        context.control.require_flag_cutover()
-    return active
+    return confirm_filtering(context.service._store, context.control)
 
 
 def resume_moves(control, store) -> int:
     """Desktop startup only. Never initialize the schema or recreate missing consent."""
     from bio_ce.flag_cutover import resume_erasure
+    from bio_ce.storage.activation_recovery import finish, require_original_control
     from bio_ce.storage.move_receipts import recover_moves
 
+    finish(control, store)
     with store._read_transaction():
-        if not _installed(store._connection):
-            return 0
+        active = _installed(store._connection)
+    if not active:
+        require_original_control(control)
+        return 0
     resume_erasure(control, store)
     control.require_flag_cutover()
     return recover_moves(control, store)
@@ -59,8 +58,9 @@ def filtering_required(database) -> bool | None:
     if not getattr(sys, "frozen", False):
         return False
     try:
-        with SQLiteMemoryStore(database, read_only=True) as store, store._read_transaction():
-            return _installed(store._connection)
+        with SQLiteMemoryStore(database, read_only=True) as store:
+            with ControlStore(control_database_for(database), read_only=True) as control:
+                return confirm_filtering(store, control)
     except Exception:
         return None
 

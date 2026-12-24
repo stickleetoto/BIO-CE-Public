@@ -34,10 +34,27 @@ class TestLegacyMarks(_Fixture):
         self.check_batch(self.mark(self.control))
 
     def test_effective_mark_after_old_ai_closure(self):
+        from bio_ce.storage.project_migration import migrate_projects
+
+        # A completed transition has both the control boundary and the
+        # matching memory schema. Exercise the real transition before the
+        # old client writes, including the backup made by the batch.
+        flag = self.mark(self.control)
+        migrate_projects(self.database, self.root / "before-projects.sqlite3")
+        legacy_close(self.control, mid=self.base.memory_id)
+        self.check_batch(flag)
+
+    def test_control_only_boundary_preserves_mark_and_blocks_the_batch(self):
+        from bio_ce.storage.backup import BackupError
+
         flag = self.mark(self.control)
         install(self.control)
         legacy_close(self.control, mid=self.base.memory_id)
-        self.check_batch(flag)
+        with self.assertRaises(BackupError):
+            migration.to_memories(self.service, self.control, self.export_folder)
+        self.unchanged(flag)
+        for key in (self.create_id, self.update_id, self.retract_id):
+            self.assertEqual(self.control.review(key).status, "pending")
 
     def test_marked_by_another_writer_after_the_item_was_loaded(self):
         old = migration.ReviewService._pending

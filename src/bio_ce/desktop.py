@@ -695,6 +695,17 @@ class DesktopMemoryService:
         self._store.checkpoint(wait=False)  # D-127 a: the -wal folded in first (a busy file is left as it is)
         if project_restore.installed(self._store):
             return project_restore.create_project_backup(self._store, destination, __version__)
+        # A control-only preparation is neither a legacy backup nor a valid
+        # restore target. Restore also takes its safety backup through here.
+        from bio_ce.storage.activation_recovery import require_original_control
+
+        authority = control_database_for(self.database)
+        if authority.is_file():
+            try:
+                with ControlStore(authority, read_only=True) as current:
+                    require_original_control(current)
+            except Exception:
+                raise BackupError("The project backup cannot be verified safely.") from None
         return create_backup(self.database, destination, control=control_database_for(self.database),
                              app_version=__version__)
 

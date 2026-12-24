@@ -12,7 +12,7 @@ import sqlite3
 from threading import RLock
 
 from bio_ce.control_store import ControlStore, control_database_for
-from bio_ce.storage import backup as snapshots
+from bio_ce.storage import activation_recovery, backup as snapshots
 from bio_ce.storage import project_schema, sidecars
 from bio_ce.storage.project_schema import ProjectSchemaError
 from bio_ce.storage.sqlite_store import SQLiteMemoryStore
@@ -114,8 +114,8 @@ def migrate_projects(database: str | Path, backup: str | Path) -> Path:
         with ControlStore(authority, read_only=True) as control, SQLiteMemoryStore(source, read_only=True) as store:
             _require_original(control, store)
             _check_capacity(control, store, destination)
-        with _ExistingControl(authority) as control, control.held_write():
-            with _ExistingMemories(source) as store, store.together():
+        with _ExistingControl(authority) as control, _ExistingMemories(source) as store:
+            with activation_recovery.writers(control, store):
                 _require_original(control, store)
                 if tuple(map(_identity, live)) != identity:
                     raise ProjectSchemaError("Live database changed before migration.")
@@ -123,9 +123,7 @@ def migrate_projects(database: str | Path, backup: str | Path) -> Path:
                 saved = snapshots.create_backup(source, destination, control=authority)
                 if saved != destination:
                     raise ProjectSchemaError("Unexpected migration backup path.")
-                snapshots.validate_database(saved, standalone=True)
-                if snapshots.check_pair(saved) != (snapshots.PAIR_MATCHED, pair):
-                    raise ProjectSchemaError("The migration backup pair did not verify.")
+                verified = activation_recovery.verified_backup(saved)
                 if tuple(map(_identity, live)) != identity:
                     raise ProjectSchemaError("Live database changed during backup.")
                 # Both writers are still held. No setting is written before the original pair verifies.
@@ -134,12 +132,15 @@ def migrate_projects(database: str | Path, backup: str | Path) -> Path:
                     raise ProjectSchemaError("Insufficient space for project installation.")
                 control.install_flag_cutover()
                 control.require_flag_cutover()
+                evidence = activation_recovery.prepare(control, store, saved, verified)
                 project_schema.ensure_schema(store, initialize=True)
                 project_schema.ensure_schema(store)
                 if tuple(map(_identity, live)) != identity:
                     raise ProjectSchemaError("Live database changed during migration.")
-        # The two independent commits cannot prove each other. A failed close or a
-        # missing boundary after reopening must never result in automatic activation.
+        # Never interpret a failed commit as a completed activation. Reopen both
+        # files and acknowledge only the exact operation just approved.
+        with _ExistingControl(authority) as control, _ExistingMemories(source) as store:
+            activation_recovery.finish(control, store, expected=evidence, saved=saved)
         with ControlStore(authority, read_only=True) as control, SQLiteMemoryStore(source, read_only=True) as store:
             if tuple(map(_identity, live)) != identity:
                 raise ProjectSchemaError("Live database changed after migration.")

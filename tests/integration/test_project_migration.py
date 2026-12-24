@@ -80,6 +80,8 @@ def test_explicit_migration_freezes_both_files_before_snapshot_and_checks_pair_b
         with held(control):
             events.append("control")
             yield
+        # Both commits of control evidence occur under the memory writer.
+        locked(files.path)
         events.append("control released")
 
     @contextmanager
@@ -126,7 +128,10 @@ def test_explicit_migration_freezes_both_files_before_snapshot_and_checks_pair_b
         patch.setattr(backup, "check_pair", check_pair)
         patch.setattr(project_schema, "ensure_schema", initialize)
         assert project_migration.migrate_projects(files.path, files.target) == files.target
-    assert events == ["control", "memories", "backup", "matched", "install", "memories released", "control released"]
+    assert events == [
+        "control", "memories", "backup", "matched", "install", "control released", "memories released",
+        "control", "memories", "matched", "control released", "memories released",
+    ]
     verify_backup(files)
     with SQLiteMemoryStore(files.path, read_only=True) as store:
         assert originals(store._connection) == files.before
