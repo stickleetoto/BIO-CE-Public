@@ -568,12 +568,11 @@ def _read_context(request, payload, handoff, replacements, control):
             version = store.data_version()
             active = False
             if replacements:
-                from bio_ce.storage.project_schema import _installed
+                # A surviving control boundary with missing memory DDL must
+                # never expose superseded rows through ordinary recall.
+                from bio_ce.project_entry import confirm_filtering
 
-                with store._read_transaction():
-                    active = _installed(store._connection)
-                if active:
-                    control.require_flag_cutover()
+                active = confirm_filtering(store, control)
 
             def changed():
                 # Do not turn a revoked connection into a diagnostic channel.
@@ -667,12 +666,24 @@ def _read_context(request, payload, handoff, replacements, control):
             if reader is not None:
                 questions = reader.questions(questions)
                 reader.validate()
-            # No retry beyond this point. A question may consume a session receipt.
-            result = _with_question(context, request, payload, questions, valid=require_current,
+
+            def validate_delivery():
+                if reader is not None:
+                    try:
+                        reader.validate()
+                    except SnapshotChangedError:
+                        # A lost grant stays silent even if a peer commit was noticed first.
+                        require_current()
+                        raise
+                return require_current()
+
+            # No retries after choosing a question. Prepare its receipt without spending it.
+            receipt = []
+            result = _with_question(context, request, payload, questions, receipt=receipt,
                                     limit=SESSION_CONTEXT_LIMIT if state_line else None)
-            if reader is not None:
-                reader.validate()
-            require_current()
+            validate_delivery()
+            if receipt and not _record_question(*receipt[0], valid=validate_delivery):
+                return context
             return result
     return ""
 
@@ -681,7 +692,7 @@ QUESTIONS_KEPT = 500
 
 
 def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any],
-                   flagged: Mapping[str, Mapping[str, Any]], *, valid: Callable[[], bool],
+                   flagged: Mapping[str, Mapping[str, Any]], *, receipt: list[tuple[Path, str, str]],
                    limit: int | None = None) -> str:
     """At most one BIO CE question per conversation (owner 2026-11-22): at session start the most related flagged
     memory; on a message, one that shares words with it, only if this session had none yet."""
@@ -714,19 +725,54 @@ def _with_question(context: str, request: HookRequest, payload: Mapping[str, Any
     lines.append(question["question"])
     if limit is not None and len("\n".join(lines)) > limit:
         return context  # An omitted question must not consume the session's one opportunity.
-    if not valid():
-        return ""
-    asked[session] = asked[mark_key(chosen)] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+    receipt.append((path, session, mark_key(chosen)))
+    return "\n".join(lines)
+
+
+def _record_question(path: Path, session: str, mark: str, *, valid: Callable[[], bool]) -> bool:
+    """Serialize receipt updates with the existing hook lock and recheck after disk I/O."""
+    from bio_ce.recalls import LOCK_WAIT
+
+    with ExitStack() as lock:
+        try:
+            lock.enter_context(_extract_lock(path.parent, LOCK_WAIT))
+        except OSError:
+            # A missing advisory note must not disable recall.
+            return valid()
+        # An unreadable history is not an empty file. Do not overwrite earlier receipts.
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            previous = {}
+        except (OSError, ValueError):
+            return valid()
+        if not isinstance(previous, dict) or not all(isinstance(v, str) for v in previous.values()):
+            return valid()
+        if session in previous or mark in previous:
+            valid()
+            return False
+        asked = previous.copy()
+        asked[session] = asked[mark] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         recent = sorted(asked.items(), key=lambda pair: pair[1])
         # Preserve the session allowance independently of the per-mark receipts.
         notes = {k: v for is_mark in (False, True)
                  for k, v in [(k, v) for k, v in recent if k.startswith("mark-") == is_mark][-QUESTIONS_KEPT:]}
-        _write_runtime_json(path, notes)
-    except Exception:  # noqa: BLE001 - the question goes out; only the note of it is missing
-        pass
-    return "\n".join(lines)
+        valid()
+        try:
+            _write_runtime_json(path, notes)
+        except Exception:  # noqa: BLE001 - a failed receipt remains advisory
+            return valid()
+        try:
+            return valid()
+        except Exception:
+            # Restore even entries displaced by the size cap, but never overwrite
+            # a newer receipt written outside this lock by an older client.
+            try:
+                if question_notes(path) == notes:
+                    _write_runtime_json(path, previous)
+            except OSError:
+                pass  # Keep the original refusal even when storage has failed.
+            raise
 
 
 def _shares_words(flag: Mapping[str, Any], text: str) -> bool:
