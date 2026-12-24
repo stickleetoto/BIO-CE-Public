@@ -38,6 +38,7 @@ class Entry:
     action: str
     document: str | None
     read_only: bool = False
+    impaired: bool = False
 
 
 _ACTIONS = {
@@ -46,9 +47,25 @@ _ACTIONS = {
     "erase": "Permanently erase all state history / 모든 상태 이력 완전 삭제",
 }
 _BUSY = local()
+# The owner's answer in place of a space ID. Archived spaces are listed only after it.
+ARCHIVED = object()
 _EVIDENCE_CHANGED = ("Evidence changed / 근거 변경\r\n"
                      "Withdraw this revision without displaying its contents. History will be kept.\r\n"
                      "본문을 표시하지 않고 이 개정을 철회합니다. 이력은 유지됩니다.")
+_LOSS_WARNING = ("Even with a deletion marker, BIO CE cannot tell if deletion or damage caused this loss. "
+                 "This revision remains unavailable. Withdrawal preserves the audit trail.\r\n"
+                 "근거 완전 삭제 표식과 항목 누락만으로는 실제 삭제와 손상을 구별할 수 없습니다. "
+                 "이 개정은 계속 사용할 수 없으며 철회해도 감사 기록은 남습니다.")
+_EVIDENCE_ERASED = ("Missing evidence / 근거 누락\r\n"
+                    "Withdraw without displaying or restoring the text.\r\n"
+                    "본문을 표시하거나 복구하지 않고 이 개정을 철회합니다.\r\n" + _LOSS_WARNING)
+_SPACE_ARCHIVED = ("Archived space / 보관한 공간\r\n"
+                   "Withdraw this revision without displaying its contents. "
+                   "The space stays archived and history will be kept. "
+                   "A revision whose evidence was permanently deleted cannot be restored.\r\n"
+                   "본문을 표시하지 않고 이 개정을 철회합니다. 공간은 보관 상태로 두고 이력은 유지됩니다. "
+                   "근거를 완전히 삭제한 개정은 복구할 수 없습니다.")
+_NOTICES = {"stale": _EVIDENCE_CHANGED, "erased": _EVIDENCE_ERASED, "archived": _SPACE_ARCHIVED}
 
 
 def _require(value):
@@ -132,11 +149,13 @@ def _retired_source(ledger, control, space, parts):
                     _relations(view.db, _spaces(control._connection))
                     checked_graph = True
                 if edge["event_seq"] is None:
-                    # Only an explicit, intact cancellation proves why the source is stopped.
+                    # An intact cancellation proves why the source is stopped. Permanently deleting its
+                    # replacement removes every shared event, leaving no event or an earlier reactivation.
                     last = view.db.execute(
                         "SELECT action,space,src_rev FROM replacement_event WHERE src=? ORDER BY seq DESC LIMIT 1",
                         (ref.memory_id,)).fetchone()
-                    _require(last is not None and tuple(last) == ("cancel", space.space_id, ref.revision_id))
+                    _require(last is None or last["action"] == "reactivate"
+                             or tuple(last) == ("cancel", space.space_id, ref.revision_id))
                 else:
                     _require(edge["space"] == space.space_id and edge["src_rev"] == ref.revision_id)
                     ledger._check_reference(edge["dst"], edge["dst_rev"], stale=not edge["usable"])
@@ -144,13 +163,20 @@ def _retired_source(ledger, control, space, parts):
     return retired
 
 
+def _erased(ledger, revision):
+    """A marker is only a hint. The ledger must also verify item loss and every surviving record."""
+    return ledger.store._connection.execute(
+        "SELECT impaired FROM state_revision WHERE rev=? AND space=?", (revision, ledger.space)).fetchone()[0] == 1
+
+
 def _stale_head(ledger, control, space, revision):
     """Recognize positive evidence of invalidation, never a failed read or failed policy check."""
     db = ledger.store._connection
+    erased = _erased(ledger, revision)
     parts = db.execute("SELECT memory,evidence_rev,invalid FROM state_part WHERE rev=? AND memory IS NOT NULL",
                        (revision,)).fetchall()
-    if not parts:
-        return False
+    if not parts and not erased:
+        return None
     _require(ledger.space == space.space_id and not space.is_personal and space.archived_at is None
              and control.space(space.space_id) == space)
     # Always read the live flags, even if a trigger has already invalidated a part.
@@ -163,21 +189,48 @@ def _stale_head(ledger, control, space, revision):
                                 (flag["memory_id"], flag["revision_id"])).fetchone() is not None)
             marked = True
     retired = _retired_source(ledger, control, space, parts)
-    if not retired and not marked and not any(part["invalid"] == 1 for part in parts):
-        return False
+    if not erased and not retired and not marked and not any(part["invalid"] == 1 for part in parts):
+        return None
     # The ledger independently checks chain, encoding, actor and evidence links.
     # Stale evidence never licenses us to display the old payload.
-    head = ledger.withdrawable_head()
+    head = ledger.withdrawable_head(erased=erased)
     _require(head.revision == revision and head.action in ("approve", "restore"))
-    return True
+    return "erased" if erased else "stale"
+
+
+def _archived_entry(ledger, control, space, chain, revision):
+    """An archived space offers its owner one action, withdrawal. Never show, restore or erase its history."""
+    current = revision == chain[0]
+    lines = ["Current / 현재" if current else "History only / 과거 이력", revision]
+    if not current:
+        return Entry(revision, False, "archived", "\r\n".join((*lines, "Archived space / 보관한 공간")), read_only=True)
+    try:
+        _require(ledger.space == space.space_id and not space.is_personal and control.space(space.space_id) == space)
+        action, = ledger.store._connection.execute(
+            "SELECT action FROM state_revision WHERE rev=? AND space=?", (revision, space.space_id)).fetchone()
+        if action == "withdraw":
+            _require(ledger._load(chain, revision).state is None)
+            return Entry(revision, True, action, "\r\n".join((*lines, "Withdrawn / 철회됨")), read_only=True)
+        impaired = _erased(ledger, revision)
+        head = ledger.withdrawable_head(erased=impaired)
+        _require(head.revision == revision and head.action in ("approve", "restore"))
+    except (StateUnavailable, Unavailable):
+        return Entry(revision, True, "unavailable", None, read_only=True)
+    lines.append(_SPACE_ARCHIVED)
+    if impaired:
+        lines.append(_LOSS_WARNING)
+    return Entry(revision, True, "archived", "\r\n".join(lines), impaired=impaired)
 
 
 def _entry(ledger, control, space, chain, revision):
     _require(type(revision) is str and re.fullmatch(r"s[0-9a-f]{32}-[0-8]-(?:[0-9]|[1-3][0-9]|4[0-8])", revision))
+    if space.archived_at is not None:
+        return _archived_entry(ledger, control, space, chain, revision)
     current = revision == chain[0]
     try:
-        if current and _stale_head(ledger, control, space, revision):
-            return Entry(revision, True, "stale", "Current / 현재\r\n" + revision + "\r\n" + _EVIDENCE_CHANGED)
+        reason = _stale_head(ledger, control, space, revision) if current else None
+        if reason is not None:
+            return Entry(revision, True, reason, "Current / 현재\r\n" + revision + "\r\n" + _NOTICES[reason])
         row = ledger._load(chain, revision)
         # Owner history is structural. Policy is reapplied only on a request
         # to publish an earlier revision as a newly confirmed state.
@@ -212,7 +265,7 @@ def _review_document(space, head, selected, action):
     lines = [_ACTIONS[action], _visible(json.dumps(space.display_name, ensure_ascii=False)), space.space_id,
              "Current revision / 현재 개정", head.revision]
     if action == "erase":
-        _require(selected == head)
+        _require(selected == head and space.archived_at is None)
         lines.extend(("This removes every state revision in this space. Existing backups remain.",
                       "이 공간의 상태와 과거 이력을 모두 삭제합니다. 기존 백업은 남습니다."))
     elif action == "restore":
@@ -223,9 +276,11 @@ def _review_document(space, head, selected, action):
     else:
         # Identify the exact target without copying old text into the withdrawal prompt.
         _require(action == "withdraw" and selected == head and head.current and head.document
-                 and head.action in ("approve", "restore", "stale"))
-        if head.action == "stale":
-            lines.append(_EVIDENCE_CHANGED)
+                 and head.action in ("approve", "restore", *_NOTICES))
+        if head.action in _NOTICES:
+            lines.append(_NOTICES[head.action])
+            if head.action == "archived" and head.impaired:
+                lines.append(_LOSS_WARNING)
     return _bounded("\r\n".join(lines))
 
 
@@ -260,6 +315,10 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
         ledger = None
         snapshot = None
 
+        def named():
+            _require(all(control.space(key) == value and _space_epoch(control, key) == epochs[key]
+                         for key, value in choices.items()))
+
         def check():
             nonlocal stamp
             live()
@@ -270,8 +329,7 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
             ensure_schema(store)
             if ledger is None:
                 # Only names are visible until the owner selects a space.
-                _require(all(control.space(key) == value and _space_epoch(control, key) == epochs[key]
-                             for key, value in choices.items()))
+                named()
             else:
                 _require(_history_snapshot(ledger, control) == snapshot)
             _require(_stamp(store, control) == observed)
@@ -279,11 +337,27 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
 
         ensure_schema(store)
         choices = {s.space_id: s for s in control.spaces() if not s.is_personal and s.archived_at is None}
-        epochs = {key: _space_epoch(control, key) for key in choices}
+        # An archived space matters here only while an approval in it is still in force.
+        approved = {row[0] for row in store._connection.execute(
+            "SELECT h.space FROM state_head h LEFT JOIN state_revision r ON r.rev=h.rev "
+            "WHERE r.action IS NOT 'withdraw'")}
+        archived = {s.space_id: s for s in control.spaces(include_archived=True)
+                    if not s.is_personal and s.archived_at is not None and s.space_id in approved}
+        epochs = {key: _space_epoch(control, key) for key in (*choices, *archived)}
         _require(_stamp(store, control) == stamp)
         screen = factory(owner) if factory is not None else _Forms(owner, check)
+        screen.offer_archived = bool(archived)
         check()
         sid = screen.select_space(tuple((key, s.display_name) for key, s in choices.items()))
+        if sid is ARCHIVED:
+            check()
+            # Until now a change to an archived space was no concern of this review.
+            choices = archived
+            named()
+            _require(choices and _stamp(store, control) == stamp)
+            screen.offer_archived = False
+            screen.space_title = "Archived spaces / 보관한 공간"
+            sid = screen.select_space(tuple((key, s.display_name) for key, s in choices.items()))
         if sid is None:
             return "CLOSED"
         check()
@@ -342,7 +416,7 @@ def run_state_review(owner, store: SQLiteMemoryStore, control: ControlStore, *, 
                 _require(store._connection.execute("PRAGMA secure_delete").fetchone()[0] == 1)
                 ledger.erase(head.revision)
             elif action == "withdraw":
-                ledger.withdraw(head.revision)
+                ledger.withdraw(head.revision, erased=_erased(ledger, head.revision))
             else:
                 ledger.restore(head.revision, target.revision)
             live()
@@ -376,6 +450,8 @@ class _Forms:
         self.forms = self.guard.forms
         self.dialog = None
         self.readback = None
+        self.offer_archived = False
+        self.space_title = "Project / 프로젝트"
         self.guard.start(self.interrupt)
 
     def interrupt(self):
@@ -397,7 +473,10 @@ class _Forms:
 
     def select_space(self, spaces):
         labels = [f"{_visible(json.dumps(name, ensure_ascii=False))}  [{key}]" for key, name in spaces]
-        return self._dialog("Project / 프로젝트", labels, lambda i: "", [("Open / 열기", lambda i: spaces[i][0])])
+        actions = [("Open / 열기", lambda i: spaces[i][0])]
+        if self.offer_archived:
+            actions.append(("Archived spaces / 보관한 공간", lambda i: ARCHIVED))
+        return self._dialog(self.space_title, labels, lambda i: "", actions)
 
     def choose(self, entries):
         if not entries:
@@ -413,7 +492,8 @@ class _Forms:
             if head.read_only or item.read_only:
                 return []
             if i == 0:
-                return (["withdraw"] if head.action in ("approve", "restore", "stale") else []) + ["erase"]
+                return ((["withdraw"] if head.action in ("approve", "restore", *_NOTICES) else [])
+                        + (["erase"] if head.action != "archived" else []))
             return ["restore"] if head.action == "withdraw" and item.action in ("approve", "restore") else []
 
         actions = [(_ACTIONS[key], lambda i, key=key: Selection(key, entries[i].revision)) for key in _ACTIONS]

@@ -32,6 +32,12 @@
 - The installed desktop can show **Projects** before you enable handoff. Handoff and memory replacements
   are off by default. Leave them off for live data. A [project proposal](docs/project-handoff.md) requires
   a separate review in the desktop app.
+- You can withdraw an approved state after its evidence was permanently deleted. BIO CE shows a notice
+  instead of the text and restores nothing.
+  A deletion marker and missing items can also mean data damage. The affected revision stays unavailable.
+  Only an explicit owner withdrawal can use this exception. It preserves the audit trail and grants no access.
+- You can withdraw an approval in an archived space under **Projects → Project states… → Archived spaces**.
+  The space stays archived.
 - On startup, the desktop checks an interrupted activation against the original files and backup pair.
   It can clear a verified preparation or acknowledge a completed installation. It never installs
   project tables on restart. An unresolved move can block backups and restores.

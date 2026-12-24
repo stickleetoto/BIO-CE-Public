@@ -112,14 +112,15 @@ class StateLedger:
         if _revision_id(values) != revision:
             raise StateUnavailable()
 
-    def _load(self, chain: list[str], revision: str, *, withdrawal_only: bool = False) -> StoredState:
+    def _load(self, chain: list[str], revision: str, *, withdrawal_only: bool = False,
+              erased: bool = False) -> StoredState:
         if revision not in chain:
             raise StateUnavailable()
         conn = self.store._connection
         row = conn.execute(
             "SELECT * FROM state_revision WHERE rev=? AND space=?", (revision, self.space)
         ).fetchone()
-        if row is None or row["impaired"] != 0:
+        if row is None or row["impaired"] != int(erased) or (erased and not withdrawal_only):
             raise StateUnavailable()
         try:
             _validate_actor(row["author"], row["editor"], row["confirmed_by"])
@@ -131,13 +132,23 @@ class StateLedger:
             if (action not in ("approve", "restore", "withdraw") or (action == "restore") != (restored is not None)
                     or (restored is not None and restored not in chain[chain.index(revision) + 1:])):
                 raise StateUnavailable()
+            # The two counts in the opaque ID also catch loss of a final part.
+            counts = re.fullmatch(r"s[0-9a-f]{32}-(0|[1-9][0-9]*)-(0|[1-9][0-9]*)", revision)
+            if counts is None:
+                raise StateUnavailable()
+            total = {"tasks": int(counts[1]), "items": int(counts[2])}
             sections = {"items": [], "tasks": []}
+            following = {"items": 0, "tasks": 0}
             size = 0
             for part in conn.execute("SELECT * FROM state_part WHERE rev=? ORDER BY section,pos", (revision,)):
                 fragment, name = part["fragment"], part["section"]
                 if (part["invalid"] not in (0, 1) or (part["invalid"] and not withdrawal_only)
-                        or name not in sections or part["pos"] != len(sections[name]) or type(fragment) is not bytes):
+                        or name not in sections or type(fragment) is not bytes or type(part["pos"]) is not int
+                        or not following[name] <= part["pos"] < total[name]
+                        # Permanent deletion removes only the items that cite the memory.
+                        or (part["pos"] != following[name] and not (erased and name == "items"))):
                     raise StateUnavailable()
+                following[name] = part["pos"] + 1
                 size += len(fragment)
                 if size > 32 * 1024:
                     raise StateUnavailable()
@@ -153,9 +164,10 @@ class StateLedger:
                 if withdrawal_only and source is not None:
                     self._check_reference(*expected, stale=bool(part["invalid"]))
                 sections[name].append(value)
-            # The two counts in the opaque ID also catch loss of a final part.
-            counts = f"-{len(sections['tasks'])}-{len(sections['items'])}"
-            if not re.fullmatch(r"s[0-9a-f]{32}" + counts, revision):
+            # An erased revision must have lost an item. The marker alone, or a
+            # loss without the marker, is damage and never a withdrawal reason.
+            if (len(sections["tasks"]) != total["tasks"]
+                    or (len(sections["items"]) < total["items"]) != erased):
                 raise StateUnavailable()
             if action == "withdraw":
                 if size or row["parent"] is None or withdrawal_only:
@@ -170,13 +182,18 @@ class StateLedger:
         except (KeyError, ValueError, TypeError, RecursionError, OverflowError):
             raise StateUnavailable() from None
 
-    def withdrawable_head(self) -> StoredState:
-        """Owner-only comparison target. No payload, policy fallback or implicit restoration."""
+    def withdrawable_head(self, *, erased: bool = False) -> StoredState:
+        """Owner-only comparison target. No payload, policy fallback or implicit restoration.
+
+        With a deletion marker and missing items, the cause of the loss is unknown.
+        Verify all surviving records and allow only a content-free withdrawal.
+        This never certifies the revision as healthy or reconstructs missing data.
+        """
         with self.store._read_transaction():
             chain = self._chain()
             if not chain:
                 raise StateUnavailable()
-            return self._load(chain, chain[0], withdrawal_only=True)
+            return self._load(chain, chain[0], withdrawal_only=True, erased=erased)
 
     def head(self) -> StoredState | None:
         current = self._internal_head()
@@ -196,10 +213,10 @@ class StateLedger:
             raise StateUnavailable()
 
     def _write(self, expected: str | None, state: ProjectState | None, action: str, restored: str | None,
-               author: str, editor: str, confirmed_by: str, *, restart: bool = False) -> str:
+               author: str, editor: str, confirmed_by: str, *, restart: bool = False, erased: bool = False) -> str:
         self._require_transaction()
         _validate_actor(author, editor, confirmed_by)
-        head = self.withdrawable_head() if action == "withdraw" else self._internal_head()
+        head = self.withdrawable_head(erased=erased) if action == "withdraw" else self._internal_head()
         if (None if head is None else head.revision) != expected:
             raise StateUnavailable()
         # A withdrawal is never an empty ledger. Only an explicit restore or
@@ -256,9 +273,10 @@ class StateLedger:
                 raise StateUnavailable()
             return self._write(expected, state, "approve", None, author, editor, confirmed_by, restart=True)
 
-    def withdraw(self, expected: str) -> str:
+    def withdraw(self, expected: str, *, erased: bool = False) -> str:
+        """Only the owner's review passes ``erased``, after showing that cited evidence is gone."""
         with self.store._lock:
-            return self._write(expected, None, "withdraw", None, "user_app", "user_app", "user_app")
+            return self._write(expected, None, "withdraw", None, "user_app", "user_app", "user_app", erased=erased)
 
     def restore(self, expected: str, revision: str) -> str:
         with self.store._lock:

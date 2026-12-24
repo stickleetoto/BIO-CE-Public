@@ -115,8 +115,22 @@ Check the current state and sources before reviewing a fresh proposal.
 ## Withdraw, restore or erase a state
 
 Permanently deleting a source memory prevents you from opening or restoring any current or past
-revision that cites it. Withdraw or erase states before archiving a space. Archived spaces disappear
-from state management. There is no separate unarchive button. Restoring a deleted memory to its
+revision that cites it. You can still withdraw the current approval. BIO CE shows a notice instead
+of the text, and the deleted memory does not come back.
+
+**Missing evidence.** Older records do not identify the deleted source. A deletion marker
+and missing items together can also be a sign of damage. The revision stays unavailable.
+Once BIO CE verifies the remaining records, your authority and the current revision,
+you can explicitly withdraw the approval without seeing its contents. This preserves
+the audit trail and cannot restore the revision, share it with an AI or grant access.
+If you suspect damage, preserve both databases and their backups and seek recovery help.
+
+AI tools cannot read the state of an archived space. The approval stays in force until you withdraw
+it, so it becomes readable again if the space becomes active. To withdraw it, choose
+**Projects → Project states…**, then **Archived spaces**. This button appears only when an archived
+space still has an approval in force. You can only withdraw there. The space stays archived, and its
+history cannot be viewed, restored or erased. If you want to erase the history, do it before you
+archive the space. There is no separate unarchive button. Restoring a deleted memory to its
 space makes that space active again.
 
 Choose **Projects → Project states…**, select the space and click **Open**. Check the revision and
@@ -124,11 +138,11 @@ author in **Approved history**. **Withdraw current state** takes the current sta
 After withdrawal, select an eligible earlier revision and use **Restore this revision as a new
 state** to review it again. Missing or changed evidence can make a revision unavailable.
 
-If the evidence was edited, moved, withdrawn, marked wrong, replaced or expired, BIO CE may hide
-the current state. Check the space and revision number in the app. You can
+If the evidence was edited, moved, withdrawn, marked wrong, replaced, permanently deleted or
+expired, BIO CE may hide the current state. Check the space and revision number in the app. You can
 withdraw that revision without displaying the invalid text. This does not
-repair the source or approve a new state. A damaged record or unverified access
-can still prevent this action.
+repair the source or approve a new state. If the remaining records or your
+access cannot be verified, withdrawal is blocked.
 
 After withdrawal, ask a tool with write access to read the project explicitly.
 It can receive `withdrawn` and the withdrawal revision ID without text. Propose
