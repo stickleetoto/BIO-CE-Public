@@ -156,7 +156,7 @@ const
   Error_File_Not_Found = 2;
   HandoffKeyAccess = $0103;  { KEY_WOW64_64KEY, KEY_QUERY_VALUE and KEY_SET_VALUE }
 
-function OpenHandoffKey(Root: HKEY; SubKey: String; Options, Access: DWORD;
+function OpenHandoffKey(Root: LongInt; SubKey: String; Options, Access: DWORD;
   var Opened: THandle): Integer;
   external 'RegOpenKeyExW@{sys}\advapi32.dll stdcall';
 function CloseHandoffKey(Opened: THandle): Integer;
