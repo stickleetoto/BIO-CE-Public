@@ -169,12 +169,17 @@ def _erased(ledger, revision):
         "SELECT impaired FROM state_revision WHERE rev=? AND space=?", (revision, ledger.space)).fetchone()[0] == 1
 
 
+def _cited_parts(ledger, revision):
+    return ledger.store._connection.execute(
+        "SELECT memory,evidence_rev,invalid FROM state_part WHERE rev=? AND memory IS NOT NULL",
+        (revision,)).fetchall()
+
+
 def _stale_head(ledger, control, space, revision):
     """Recognize positive evidence of invalidation, never a failed read or failed policy check."""
     db = ledger.store._connection
     erased = _erased(ledger, revision)
-    parts = db.execute("SELECT memory,evidence_rev,invalid FROM state_part WHERE rev=? AND memory IS NOT NULL",
-                       (revision,)).fetchall()
+    parts = _cited_parts(ledger, revision)
     if not parts and not erased:
         return None
     _require(ledger.space == space.space_id and not space.is_personal and space.archived_at is None
@@ -212,6 +217,9 @@ def _archived_entry(ledger, control, space, chain, revision):
             _require(ledger._load(chain, revision).state is None)
             return Entry(revision, True, action, "\r\n".join((*lines, "Withdrawn / 철회됨")), read_only=True)
         impaired = _erased(ledger, revision)
+        # Archiving already permits a blind withdrawal. Surviving references
+        # must still pass the same relationship checks as in an active space.
+        _retired_source(ledger, control, space, _cited_parts(ledger, revision))
         head = ledger.withdrawable_head(erased=impaired)
         _require(head.revision == revision and head.action in ("approve", "restore"))
     except (StateUnavailable, Unavailable):

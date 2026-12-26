@@ -132,6 +132,14 @@ class StateLedger:
             if (action not in ("approve", "restore", "withdraw") or (action == "restore") != (restored is not None)
                     or (restored is not None and restored not in chain[chain.index(revision) + 1:])):
                 raise StateUnavailable()
+            if restored is not None:
+                # A withdrawal has no state to restore. Check only provenance
+                # here: permanent erasure can remove items from both revisions.
+                origin = conn.execute(
+                    "SELECT action FROM state_revision WHERE rev=? AND space=?", (restored, self.space)
+                ).fetchone()
+                if origin is None or origin[0] not in ("approve", "restore"):
+                    raise StateUnavailable()
             # The two counts in the opaque ID also catch loss of a final part.
             counts = re.fullmatch(r"s[0-9a-f]{32}-(0|[1-9][0-9]*)-(0|[1-9][0-9]*)", revision)
             if counts is None:
