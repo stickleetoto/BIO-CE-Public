@@ -3,8 +3,7 @@
 
 [English](RELEASE_NOTES_v1.3.0.md) · [설치와 업데이트](docs/desktop-installation.md) · [알려진 한계](docs/known-limitations.md)
 
-**검토용 초안입니다.** 현재 공개·지원 버전은 [1.2.0](RELEASE_NOTES_v1.2.0.md)입니다.
-아래 내용은 1.3.0 후보의 변경안입니다. 배포 자격을 확인한 1.3.0 설치기는 아직 없습니다.
+기억에 붙인 틀림 표시를 사용자가 직접 관리할 수 있습니다. 프로젝트 인수인계와 기억 대체는 별도 전환이 필요합니다.
 
 ## 업데이트하기 전에
 
@@ -65,13 +64,28 @@
   현재 개정에 새 틀림 표시를 붙일지 물을 수 있습니다. 확실하지 않으면 **아니요**를 선택하세요.
   유지에 동의하면 해당 기억의 대기 중인 삭제가 취소됩니다. 이미 지워진 원본과 검토 내용은 복구되지 않습니다.
   확인 뒤 앱을 다시 시작하세요. 삭제하려면 별도로 결정해야 합니다. 선택지가 없으면 파일을 그대로 보존하고
-  [복구 안내](docs/project-backup-and-recovery.md)를 참고해 도움을 요청하세요.
+  [복구 안내](docs/project-backup-and-recovery.ko.md)를 참고해 도움을 요청하세요.
 
 ## 확인 범위
 
-이 초안에 대한 호스팅 검사, 출시 자격 확인, 설치·업데이트·구판 복귀와 설치본 승인 창 확인은
-모두 **미실행(NOT RUN)**입니다. 최종 커밋 SHA와 실행 번호, 설치기 크기·서명 상태·SHA-256은
-아직 확정되지 않았습니다. 이전 판의 시험 결과는 해당 버전에만 적용됩니다.
+[Windows CI #45](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51912945007) · [Release Qualification #15](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448)
 
-공개된 뒤에는 같은 릴리스에서 받은 `BIO-CE-Setup-v1.3.0.exe`와 `SHA256SUMS.txt`를 대조하세요.
-해시 전체가 다르거나 출처가 확실하지 않으면 실행하지 마세요.
+Windows Server 2025에서 자동 설치 233단계가 통과했습니다. 새 설치와 1.2.0, 1.1.2, 1.1.1, 1.1.0, 1.0.0에서의 업데이트, 구판 복귀, 백업·복원, 제거와 재설치를 확인했습니다. 구판 복귀 시험은 프로젝트 전환을 시작하기 전 조건에만 적용됩니다.
+
+오프라인 Windows 11 Home x64 가상 머신에서 앱과 도구를 닫고 1.2.0을 1.3.0으로 업데이트했습니다. 앱을 다시 열어 세 공간의 합성 기억 5건과 두 CLI의 연결 설정이 유지된 것을 확인했습니다. 기존 안내 파일에는 업데이트 표시가 나타났습니다.
+
+자료를 남기는 방식으로 제거하고 다시 설치한 뒤에도 기억 5건이 원래 공간에 남았습니다. Claude Code와 Codex CLI를 다시 등록하고 앱의 로컬 MCP 도구 목록·검색·조회 검사를 통과했습니다. WinGet 실행 별칭이 작동하지 않아 `codex.exe` 하드 링크를 사용했습니다. 실제 모델 대화는 시험하지 않았습니다. 프로젝트 전환을 거절한 뒤에도 기억 5건이 유지됐고 전환 백업이 생성되지 않았습니다.
+
+러너에는 Claude Code와 Codex CLI가 없어 등록 22단계를 실행하지 못했습니다. Windows 11의 수동 23건은 일부만 확인했고 설치본 승인 창은 미검증입니다. 승인·복구 검증이 끝날 때까지 실제 자료에서는 프로젝트 기능을 꺼 두세요.
+
+## 설치 파일 확인
+
+설치기에는 코드 서명이 없습니다. 같은 릴리스에서 설치기와 `SHA256SUMS.txt`를 받고 PowerShell에서 아래 명령을 실행하세요. 전체 해시가 일치하지 않거나 출처를 확인할 수 없으면 실행하지 마세요.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
+```
+
+- [GitHub Release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.3.0) · `BIO-CE-Setup-v1.3.0.exe` · 39,547,744 바이트
+- SHA-256 `dd6c702ea20de318ebf97971981f9bb3fb9daae4c104748c494517ce2ddf61d9`
+- [Git](https://github.com/stickleetoto/BIO-CE-Public/commit/f1a35cc0bbfba8dbeb9cd4d65341c73fda8cf9a5) `f1a35cc0bbfba8dbeb9cd4d65341c73fda8cf9a5`

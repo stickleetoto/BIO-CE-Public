@@ -3,7 +3,7 @@
 
 [Download BIO CE](https://github.com/stickleetoto/BIO-CE-Public/releases/latest) · [Install and update](docs/desktop-installation.md) · [Security policy](SECURITY.md)
 
-## [1.3.0](RELEASE_NOTES_v1.3.0.md) (unreleased)
+## [1.3.0](RELEASE_NOTES_v1.3.0.md)
 
 See the [Korean release notes](RELEASE_NOTES_v1.3.0.ko.md) and the
 [upgrade and recovery limits](docs/known-limitations.md#v13-130) before updating.

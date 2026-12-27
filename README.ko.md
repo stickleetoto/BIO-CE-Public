@@ -24,12 +24,11 @@
   <img src="docs/brand/mcp.svg" height="24" alt="표준 입출력 방식의 MCP 연결">
 </p>
 
-**[현재 공개판 · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [다른 AI 도구 연결](#other-ai-tools) ·
+**[현재 공개판 · 1.3.0](RELEASE_NOTES_v1.3.0.ko.md)** · [다른 AI 도구 연결](#other-ai-tools) ·
 [공간별 검색](#search-across-spaces) · [업데이트](docs/desktop-installation.md#update)
 
-**[1.3.0 (unreleased)](RELEASE_NOTES_v1.3.0.ko.md)** · 미출시 후보에서는 기억을 수정하거나 이동해도 틀림 표시가 남습니다.
+기억을 수정하거나 옮겨도 틀림 표시가 남습니다. 사용자만 해제할 수 있습니다.
 프로젝트 인수인계와 기억 대체는 기본으로 꺼져 있습니다. 최종 검증까지 실제 자료에서는 두 기능을 켜지 마세요.
-아래 다운로드와 설치 안내는 현재 공개·지원판인 **1.2.0** 기준입니다.
 
 ## 다른 AI로 작업 이어가기
 
@@ -73,15 +72,15 @@ Claude Code에는 이 공간에 기억을 저장할 권한을, Codex에는 같�
 
 ## Windows 11 x64에 설치하기
 
-현재 공개 설치기는 **1.2.0**입니다. 1.3.0 설치기는 아직 공개되지 않았습니다.
+Windows 11 x64용 **1.3.0** 설치 파일을 확인하세요.
 
-1. [v1.2.0 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0)에서
-   `BIO-CE-Setup-v1.2.0.exe`와 `SHA256SUMS.txt`를 함께 받으세요.
+1. [v1.3.0 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.3.0)에서
+   `BIO-CE-Setup-v1.3.0.exe`와 `SHA256SUMS.txt`를 함께 받으세요.
    [최신 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/latest)가 더 새 버전이면 그 버전의 파일명과 해시 목록을 사용하세요.
 2. 다운로드 폴더에서 PowerShell을 열고 아래 명령으로 설치 파일을 확인하세요.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
    ```
 
    출력된 해시 전체를 `SHA256SUMS.txt`의 해당 설치 파일 값과 비교하세요. **일치하지 않으면 실행하지 마세요.**
@@ -133,7 +132,7 @@ Claude 데스크톱 앱은 완전히 종료한 상태에서 연결 설정을 바
 **설정 → 백업과 복원**에서 먼저 백업하세요. AI 도구와 서버, BIO CE를 모두 종료하고 해시를 확인한 설치 파일을 기존 폴더에 설치한 뒤 새 대화를 시작하세요.
 덮어 설치하면 기존 토큰이 유지되며 같은 폴더에 설치하면 MCP 서버 경로도 바뀌지 않습니다.
 
-**미출시 후보 1.3.0을 사용했다면**
+**1.3.0에서 구판으로 돌아가기 전에**
 
 **이관한 데이터 폴더를 1.2 등 구판으로 열지 마세요.**
 업데이트만으로 프로젝트 인수인계가 켜지지는 않습니다. 기능을 켜면 두 데이터베이스가 모두 바뀝니다.
@@ -197,17 +196,18 @@ BIO CE 자체는 대화를 읽거나 모델을 호출하지 않으며, 기억을
 [v1.2.0](RELEASE_NOTES_v1.2.0.md) · [v1.1.2](RELEASE_NOTES_v1.1.2.md) · [v1.1.1](RELEASE_NOTES_v1.1.1.md) ·
 [v1.1.0](RELEASE_NOTES_v1.1.0.md) · [v1.0.0](RELEASE_NOTES_v1.0.0.md) · [공개 릴리스 기준](docs/audit/public-release-gates.md)
 
-[1.3.0 (unreleased)](RELEASE_NOTES_v1.3.0.ko.md) · [알려진 한계](docs/known-limitations.md#v13-130)
+[1.3.0](RELEASE_NOTES_v1.3.0.ko.md) · [알려진 한계](docs/known-limitations.md#v13-130)
 
-1.3.0의 설치·업데이트·구판 복귀, 설치본 승인 창과 호스팅 검사는 아직 검증되지 않았습니다.
-아래 결과는 현재 공개판인 1.2.0에만 해당합니다.
+[Windows CI #45](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51912945007) · [Release Qualification #15](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448)
 
-| 항목 | v1.2.0 확인 범위 |
+설치 자동 검증 233단계가 통과했습니다. 러너에 실제 CLI가 없어 등록 22단계는 미실행입니다. Windows 11 수동 검증 23건은 별도입니다.
+
+| 항목 | v1.3.0 확인 범위 |
 |---|---|
-| Windows 11 x64 | 지원 대상입니다. 자동 설치 시험은 Windows Server 2025에서 진행했습니다. |
-| 업데이트와 구버전 복귀 | 1.1.2, 1.1.1, 1.1.0, 1.0.0에서 확인했습니다. 백업 복원과 재설치도 포함합니다. |
-| 실제 Codex와 Claude Code 등록 | 설치 시험에서 18단계를 **실행하지 않았습니다(NOT RUN)**. |
-| Python과 Git이 없는 PC, 설치본 화면과 내보내기, 배율 125%와 150% | **미검증** |
+| Windows 11 x64 | Home 가상 머신에서 1.2.0 업데이트 후 두 CLI 연결 설정이 유지됐습니다. 재실행과 자료 보존 재설치 후에도 세 공간의 합성 기억 5건이 그대로 남았습니다. |
+| 업데이트와 구판 복귀 | 전환 전 1.2.0, 1.1.2, 1.1.1, 1.1.0, 1.0.0에서 확인했습니다. 백업 복원과 재설치도 포함합니다. |
+| Codex CLI와 Claude Code | 재설치 후 두 도구 모두 재등록하고 앱의 로컬 MCP 검사를 통과했습니다. 가상 머신에서 `codex.exe` 하드 링크를 사용했습니다. 실제 모델 대화는 시험하지 않았습니다. |
+| 별도 계정의 새 설치, 승인 창·내보내기, 실제 화면 배율 125%·150% | **미검증** |
 | Windows 10 | 지원 대상에서 제외되며 설치 여부는 확인하지 않았습니다. |
 | 코드 서명 | 서명이 없습니다. 실행 전에 설치기 해시를 확인하세요. |
 
@@ -216,9 +216,9 @@ BIO CE 자체는 대화를 읽거나 모델을 호출하지 않으며, 기억을
 
 ## 개발 및 기여
 
-**1.3.0 (unreleased)** · [프로젝트 인수인계](docs/project-handoff.ko.md)에는
+[프로젝트 인수인계](docs/project-handoff.ko.md)에는
 [Windows 설치 구성 확인](docs/project-install-trust.md)과 [백업 및 이관 승인](docs/project-backup-and-recovery.ko.md)이 필요합니다.
-현재 공개된 1.2.0 설치본에는 이 기능이 없습니다. 최종 검증까지 실제 자료에서는 인수인계와 기억 대체를 켜지 마세요.
+최종 검증까지 실제 자료에서는 인수인계와 기억 대체를 켜지 마세요.
 
 보관한 공간에서는 소유자가 현재 프로젝트 승인을 철회하는 것만 가능합니다. 공간은 보관된 채로 남습니다.
 이력을 열람하거나 복원하거나 전체 삭제할 수 없습니다. 인용한 근거의 삭제 표시와 항목 손실이 함께 있어도

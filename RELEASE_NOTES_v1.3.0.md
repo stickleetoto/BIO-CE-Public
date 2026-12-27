@@ -3,8 +3,7 @@
 
 [한국어](RELEASE_NOTES_v1.3.0.ko.md) · [Installation and updates](docs/desktop-installation.md) · [Known limitations](docs/known-limitations.md)
 
-**Draft for review.** The published and supported version is [1.2.0](RELEASE_NOTES_v1.2.0.md).
-The changes below describe the proposed 1.3.0 build. No 1.3.0 installer has been qualified for distribution.
+You control when a wrong mark is cleared. Project handoff and memory replacements require a separate migration.
 
 ## Before you update
 
@@ -69,9 +68,24 @@ restore or erase its history there. A new state needs fresh approval. See [proje
 
 ## Verification
 
-Hosted checks, release qualification, installation, upgrades, rollback and the installed approval window
-are **NOT RUN** for this draft. No final checkout SHA, run ID, installer size, signature status or SHA-256
-is available. Earlier results apply only to the versions they cover.
+[Windows CI #45](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51912945007) · [Release Qualification #15](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448)
 
-When the release is published, verify `BIO-CE-Setup-v1.3.0.exe` against `SHA256SUMS.txt` from that same release.
-Do not run the file if the full hash differs or the source is uncertain.
+On Windows Server 2025, 233 automated installer steps passed. Tests covered a fresh installation, upgrades from 1.2.0, 1.1.2, 1.1.1, 1.1.0 and 1.0.0, rollback, backup and restore, removal and reinstallation. Rollback coverage applies only before project migration starts.
+
+In an offline Windows 11 Home x64 VM, we closed the app and tools before upgrading 1.2.0 to 1.3.0. When we reopened the app, five synthetic memories in three spaces and both CLI connection settings were intact. The app flagged the older guidance files for updating.
+
+We uninstalled the app and chose to keep the data. After reinstalling, we found all five memories in the same spaces. Claude Code and Codex CLI registered again and passed the app’s local MCP tool list, search and read checks. We used a hard link for `codex.exe` because the WinGet alias failed. We did not test live model conversations. Declining project activation left the five memories intact and created no migration backup.
+
+The runner lacked the Codex and Claude Code CLIs, so 22 registration steps did not run. The 23 manual Windows 11 checks are only partly complete. The installed approval window remains unverified. Leave project features off for real data until approval and recovery checks are complete.
+
+## Verify the installer
+
+The installer is unsigned. Download the installer and `SHA256SUMS.txt` from the same release. Run this in PowerShell and compare the complete hash. Stop if the values differ or you cannot verify the source.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
+```
+
+- [GitHub Release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.3.0) · `BIO-CE-Setup-v1.3.0.exe` · 39,547,744 bytes
+- SHA-256 `dd6c702ea20de318ebf97971981f9bb3fb9daae4c104748c494517ce2ddf61d9`
+- [Git](https://github.com/stickleetoto/BIO-CE-Public/commit/f1a35cc0bbfba8dbeb9cd4d65341c73fda8cf9a5) `f1a35cc0bbfba8dbeb9cd4d65341c73fda8cf9a5`

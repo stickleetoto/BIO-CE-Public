@@ -1,7 +1,7 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # Known Limitations
 
-- BIO CE targets Windows 11 x64. The public 1.2.0 installer was checked on Windows Server 2025. Windows 10 is outside the support target. Setup does not block it.
+- BIO CE targets Windows 11 x64. The public 1.3.0 installer was checked on Windows Server 2025. Windows 10 is outside the support target. Setup does not block it.
 - The release build and test runtime is the official python.org CPython 3.12.10 x64 build (the last 3.12 release with Windows binaries). Package metadata requires Python >=3.12; Python 3.11 compatibility is not claimed.
 - CPU-first; no neural retrieval, embedding, model manager, or model API call. BIO CE never extracts memories from conversations itself; Auto memory writes come only from tool calls of a host in Auto memory (new connections start in it since v0.4.5; the user can switch a host to Read only or Paused).
 - Search uses SQLite FTS5 lexical ranking. Recall/MRR data measures exact synthetic targets, not semantic evaluation.
@@ -12,7 +12,7 @@
 - recorded_at may be caller-supplied and is not a trusted audit timestamp.
 - Conflicts are surfaced as lexical results; the store does not choose authoritative sources or resolve truth.
 - Memories are stored locally without application-level encryption. BIO CE can make and validate local backups. It does not manage encryption keys or provide cloud backup. Protect the data folder, exports and backups.
-- Windows may display a SmartScreen warning for the unsigned 1.2.0 installer. Installation on a clean Windows 10 or 11 PC without development tools remains unverified. Keep Windows protections enabled.
+- Windows may display a SmartScreen warning for the unsigned 1.3.0 installer. Installation on a clean Windows 10 or 11 PC without development tools remains unverified. Keep Windows protections enabled.
 - Display scaling of 125% and 150% is covered only by simulated-scale UI tests, not by changing the Windows display setting. BIO CE is system-DPI aware, not per-monitor aware.
 - Launching BIO CE from a process inside an MSIX app container (for example a terminal started by a packaged app) lets Windows redirect new `%LOCALAPPDATA%` folders into that package's private storage. BIO CE then stores its data in, and registers host connections with, the redirected path. Start BIO CE from the Start menu.
 - Disconnect AI tools before uninstalling. If you pasted settings into another MCP client yourself, remove those entries in the client. Uninstalling blocks its BIO CE token but cannot edit those settings.
@@ -20,15 +20,17 @@
 - The Python dependency pins do not include artifact hashes or a package-index URL. See [License](../README.md#license) for license information.
 - The installer is not byte-for-byte reproducible across machines; `build-manifest.json` records per-file hashes so two builds can be compared.
 - Source provenance: the full local BIO Core source, history, and its private remote were compared with BIO CE on 2026-10-25 and no BIO Core code was found. The owner decisions and residual risks (for example, AI-assisted code was not checked against public code databases) are listed in the [provenance audit](audit/source-provenance.md).
-- The [1.2.0 installer checks](../RELEASE_NOTES_v1.2.0.md#installer-checks) cover the current public release. They do not establish results for later versions.
+- The [1.3.0 installer checks](../RELEASE_NOTES_v1.3.0.md#verification) apply to the release build and the Windows Server 2025 runner.
 
 ## v1.3 (1.3.0)
 
-**[1.3.0 (unreleased)](../RELEASE_NOTES_v1.3.0.md)** · [한국어](../RELEASE_NOTES_v1.3.0.ko.md)
+**[1.3.0](../RELEASE_NOTES_v1.3.0.md)** · [한국어](../RELEASE_NOTES_v1.3.0.ko.md)
 
-Installation, upgrades, rollback, the approval window on an installed clean PC and hosted checks remain
-unverified for this candidate. Windows 11 x64 is the target. Keep project handoff and memory replacements
-off for real data until final verification.
+[Hosted qualification](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448) passed 233 automated installation steps, including upgrades and rollback before project migration.
+The runner lacked the two CLIs, so 22 registration steps did not run. In an offline Windows 11 Home x64 VM, five synthetic memories and both CLI connection settings survived an upgrade from 1.2.0 and an app restart. The 23 manual checks are only partly complete. The installed approval window remains unverified.
+
+Uninstalling with data retained and reinstalling preserved all five memories. Both Claude Code and Codex CLI registered again and passed the app’s local MCP checks. The test machine used a hard link for `codex.exe` because the WinGet alias did not work. This check did not exercise live model conversations or the full CLI registration matrix.
+Keep project handoff and memory replacements off for real data until final verification.
 
 ### Project approval and missing evidence
 

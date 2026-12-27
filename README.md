@@ -24,12 +24,11 @@
   <img src="docs/brand/mcp.svg" height="24" alt="MCP over stdio">
 </p>
 
-**[Current release · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [Connect another AI tool](#other-ai-tools) ·
+**[Current release · 1.3.0](RELEASE_NOTES_v1.3.0.md)** · [Connect another AI tool](#other-ai-tools) ·
 [Search across spaces](#search-across-spaces) · [Update](docs/desktop-installation.md#update)
 
-**[1.3.0 (unreleased)](RELEASE_NOTES_v1.3.0.md)** · A wrong mark follows a memory through edits and moves.
+A wrong mark follows a memory through edits and moves. Only you can clear it.
 Project handoff and memory replacements are off by default. Keep them off for real data until final verification.
-The download and installation instructions below are for **1.2.0**, the current supported release.
 
 ## Try a handoff
 
@@ -76,15 +75,15 @@ check the tool’s connection mode and space access in **Connections**.
 
 ## Install and start (Windows 11 x64)
 
-The current public installer is for **1.2.0**. There is no public 1.3.0 installer.
+Use the **1.3.0** Windows 11 x64 installer.
 
-1. Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the
-   [v1.2.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
+1. Download `BIO-CE-Setup-v1.3.0.exe` and `SHA256SUMS.txt` from the
+   [v1.3.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.3.0).
    For a [newer release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest), use its own filename and checksum list.
 2. Open PowerShell in the download folder and check the installer.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
    ```
 
    Compare the entire hash with the installer’s entry in `SHA256SUMS.txt`. **Stop if they differ.**
@@ -132,7 +131,7 @@ Make a backup in **Settings → Backup and restore**. Close BIO CE, its servers 
 existing version, then start new conversations. Installing over an existing version keeps the tokens active.
 Keeping the same folder preserves the MCP server path.
 
-**If you have tried 1.3.0 (unreleased)**
+**Before going back to an earlier version**
 
 **Do not open a migrated data folder with version 1.2 or any older release.**
 Updating alone leaves project handoff off. Activation changes both databases. Keep the two
@@ -203,17 +202,18 @@ Copying individual database files by hand can mix them with the wrong SQLite log
 [v1.2.0](RELEASE_NOTES_v1.2.0.md) · [v1.1.2](RELEASE_NOTES_v1.1.2.md) · [v1.1.1](RELEASE_NOTES_v1.1.1.md) ·
 [v1.1.0](RELEASE_NOTES_v1.1.0.md) · [v1.0.0](RELEASE_NOTES_v1.0.0.md) · [Public release gates](docs/audit/public-release-gates.md)
 
-[1.3.0 (unreleased)](RELEASE_NOTES_v1.3.0.md) · [Known limitations](docs/known-limitations.md#v13-130)
+[1.3.0](RELEASE_NOTES_v1.3.0.md) · [Known limitations](docs/known-limitations.md#v13-130)
 
-Installation, upgrades, rollback, the installed approval window and hosted checks remain unverified for 1.3.0.
-The results below apply only to the public 1.2.0 release.
+[Windows CI #45](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51912945007) · [Release Qualification #15](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448)
 
-| Area | Status (v1.2.0) |
+233 automated installer steps passed. The runner lacked both CLIs, so 22 registration checks did not run. The 23 manual Windows 11 checks are separate.
+
+| Area | Status (v1.3.0) |
 |---|---|
-| Windows 11 x64 | Target platform. Automated installation used Windows Server 2025. |
-| Upgrades and rollback | Checked with 1.1.2, 1.1.1, 1.1.0 and 1.0.0, including backup recovery and reinstall. |
-| Registration in real Codex and Claude Code clients | **NOT RUN** in installer checks (18 steps). |
-| Clean PC without Python or Git, installed screens and exports, 125% and 150% scaling | **Not verified** |
+| Windows 11 x64 | In a Home VM, five synthetic memories in three spaces survived an upgrade from 1.2.0, restart and reinstall with data retained. The upgrade preserved both CLI connection settings. |
+| Upgrades and rollback | Checked before project migration with 1.2.0, 1.1.2, 1.1.1, 1.1.0 and 1.0.0, including backup recovery and reinstall. |
+| Codex CLI and Claude Code | Both registered again after reinstall and passed the app’s local MCP checks. The VM used a hard link for `codex.exe`. Live model conversations were not tested. |
+| A fresh install in a separate account, the approval window, exports and actual 125% and 150% display scaling | **Not verified** |
 | Windows 10 | Outside the support target. Installation unverified. |
 | Code signing | **Unsigned**. Check the installer against the release checksum before running it. |
 
@@ -241,9 +241,9 @@ session hooks share the local data files. See the [temporal and revision model](
 
 ## Developer setup
 
-**1.3.0 (unreleased)** · [Project handoff](docs/project-handoff.md) requires the
+[Project handoff](docs/project-handoff.md) requires the
 [Windows trust checks](docs/project-install-trust.md) and a user-confirmed
-[backup and migration](docs/project-backup-and-recovery.md). The public 1.2.0 installer does not include it.
+[backup and migration](docs/project-backup-and-recovery.md).
 Keep handoff and memory replacements off for real data until final verification.
 
 For an archived space, the owner can only withdraw the current project approval. The space stays archived.
