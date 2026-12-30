@@ -24,8 +24,12 @@
   <img src="docs/brand/mcp.svg" height="24" alt="표준 입출력 방식의 MCP 연결">
 </p>
 
-**[현재 공개판 · 1.3.0](RELEASE_NOTES_v1.3.0.ko.md)** · [다른 AI 도구 연결](#other-ai-tools) ·
+**[현재 다운로드 가능한 공개판 · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [다른 AI 도구 연결](#other-ai-tools) ·
 [공간별 검색](#search-across-spaces) · [업데이트](docs/desktop-installation.md#update)
+
+**배포 상태:** 1.3.0 설치 파일은 배포를 중단했습니다. main 브랜치의 이 문서에는 1.3.0 소스의 기능도 포함되어 있습니다.
+현재 다운로드 가능한 1.2.0의 기능과 설치 방법은 [해당 버전의 README](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/README.md)를 참고하세요.
+이미 1.3.0을 설치했다면 [구판 복귀 주의사항](#업데이트와-제거)을 먼저 확인하세요.
 
 기억을 수정하거나 옮겨도 틀림 표시가 남습니다. 사용자만 해제할 수 있습니다.
 프로젝트 인수인계와 기억 대체는 기본으로 꺼져 있습니다. 최종 검증까지 실제 자료에서는 두 기능을 켜지 마세요.
@@ -72,15 +76,16 @@ Claude Code에는 이 공간에 기억을 저장할 권한을, Codex에는 같�
 
 ## Windows 11 x64에 설치하기
 
-Windows 11 x64용 **1.3.0** 설치 파일을 확인하세요.
+현재 다운로드 가능한 Windows 11 x64용 설치 파일은 **1.2.0**입니다.
+아래 절차는 새로 설치하거나 이전 버전에서 업데이트할 때 사용하며, 1.3.0에서 구판으로 돌아가는 절차가 아닙니다.
 
-1. [v1.3.0 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.3.0)에서
-   `BIO-CE-Setup-v1.3.0.exe`와 `SHA256SUMS.txt`를 함께 받으세요.
-   [최신 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/latest)가 더 새 버전이면 그 버전의 파일명과 해시 목록을 사용하세요.
+1. [현재 다운로드 가능한 최신 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/latest)에서
+   `BIO-CE-Setup-v1.2.0.exe`와 `SHA256SUMS.txt`를 함께 받으세요.
+   공개판이 변경되면 해당 릴리스의 파일명과 해시 목록을 사용하세요.
 2. 다운로드 폴더에서 PowerShell을 열고 아래 명령으로 설치 파일을 확인하세요.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
    ```
 
    출력된 해시 전체를 `SHA256SUMS.txt`의 해당 설치 파일 값과 비교하세요. **일치하지 않으면 실행하지 마세요.**
@@ -128,6 +133,8 @@ Claude 데스크톱 앱은 완전히 종료한 상태에서 연결 설정을 바
 [수동 설정과 토큰 교체 방법](docs/desktop-installation.md#connect-another-ai-tool)을 참고하세요.
 
 ### 업데이트와 제거
+
+이미 1.3.0을 설치했다면 현재 공개된 1.2.0 설치 파일을 업데이트로 사용하지 마세요. 아래 구판 복귀 주의사항을 먼저 확인하세요.
 
 **설정 → 백업과 복원**에서 먼저 백업하세요. AI 도구와 서버, BIO CE를 모두 종료하고 해시를 확인한 설치 파일을 기존 폴더에 설치한 뒤 새 대화를 시작하세요.
 덮어 설치하면 기존 토큰이 유지되며 같은 폴더에 설치하면 MCP 서버 경로도 바뀌지 않습니다.

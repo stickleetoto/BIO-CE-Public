@@ -13,6 +13,11 @@ or configure another client that supports local stdio MCP servers. See the
 for the published version, verified upgrade paths and remaining gaps. Automated installer checks on
 Windows Server do not establish compatibility with every Windows 11 PC or AI client.
 
+The currently available public installer is **1.2.0**; the 1.3.0 installer has been withdrawn.
+This main-branch guide also describes 1.3.0 source features. For 1.2.0, see its
+[version-specific installation guide](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md).
+If you already installed 1.3.0, read the [downgrade precautions](#going-back-to-an-earlier-version-and-up-again) first.
+
 ### Download and verify
 
 1. Download the Windows installer and `SHA256SUMS.txt` from the **same**
@@ -21,7 +26,7 @@ Windows Server do not establish compatibility with every Windows 11 PC or AI cli
 2. Open PowerShell in the download folder and run this command.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
    ```
 
 3. Compare all of the **Hash** value with the line for that installer in `SHA256SUMS.txt`. Uppercase and
@@ -187,6 +192,9 @@ backup pair in its own local folder by date and time. Do not swap individual fil
 originals. Seek recovery help before resuming.
 
 ## Update
+
+If you already installed 1.3.0, do not treat the currently available 1.2.0 installer as an update.
+Read the [downgrade precautions](#going-back-to-an-earlier-version-and-up-again) first.
 
 **Leave project handoff and memory replacements off for real data.** Updating the program leaves
 these features off unless you already enabled them. Starting activation changes both databases.

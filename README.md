@@ -24,8 +24,12 @@
   <img src="docs/brand/mcp.svg" height="24" alt="MCP over stdio">
 </p>
 
-**[Current release · 1.3.0](RELEASE_NOTES_v1.3.0.md)** · [Connect another AI tool](#other-ai-tools) ·
+**[Latest available release · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [Connect another AI tool](#other-ai-tools) ·
 [Search across spaces](#search-across-spaces) · [Update](docs/desktop-installation.md#update)
+
+**Release status:** The 1.3.0 installer has been withdrawn. This main-branch README also describes 1.3.0 source features;
+for the available 1.2.0 installer, use the [version-specific README](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/README.md).
+If you already installed 1.3.0, read the [downgrade precautions](#update-and-uninstall) first.
 
 A wrong mark follows a memory through edits and moves. Only you can clear it.
 Project handoff and memory replacements are off by default. Keep them off for real data until final verification.
@@ -75,15 +79,16 @@ check the tool’s connection mode and space access in **Connections**.
 
 ## Install and start (Windows 11 x64)
 
-Use the **1.3.0** Windows 11 x64 installer.
+The currently available Windows 11 x64 installer is **1.2.0**. These steps are for fresh installations or
+updates from older versions, not a downgrade from 1.3.0.
 
-1. Download `BIO-CE-Setup-v1.3.0.exe` and `SHA256SUMS.txt` from the
-   [v1.3.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.3.0).
-   For a [newer release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest), use its own filename and checksum list.
+1. Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the same
+   [latest available release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
+   If the available release changes, use its own filename and checksum list.
 2. Open PowerShell in the download folder and check the installer.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.3.0.exe
+   Get-FileHash -Algorithm SHA256 .\BIO-CE-Setup-v1.2.0.exe
    ```
 
    Compare the entire hash with the installer’s entry in `SHA256SUMS.txt`. **Stop if they differ.**
@@ -126,6 +131,9 @@ A warning alone does not block access. When you disconnect, **remove the `bio-ce
 See [manual setup and token replacement](docs/desktop-installation.md#connect-another-ai-tool).
 
 ### Update and uninstall
+
+If you already installed 1.3.0, do not treat the currently available 1.2.0 installer as an update.
+Read the downgrade precautions below first.
 
 Make a backup in **Settings → Backup and restore**. Close BIO CE, its servers and your AI tools. Run the verified installer over the
 existing version, then start new conversations. Installing over an existing version keeps the tokens active.
