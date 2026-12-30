@@ -24,15 +24,13 @@
   <img src="docs/brand/mcp.svg" height="24" alt="MCP over stdio">
 </p>
 
-**[Latest available release · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [Connect another AI tool](#other-ai-tools) ·
-[Search across spaces](#search-across-spaces) · [Update](docs/desktop-installation.md#update)
+**[What’s new in v1.2.0](RELEASE_NOTES_v1.2.0.md)** · [Connect another AI tool](#other-ai-tools) ·
+[Search across spaces](#search-across-spaces) · [Update](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md#update)
 
-**Release status:** The 1.3.0 installer has been withdrawn. This main-branch README also describes 1.3.0 source features;
-for the available 1.2.0 installer, use the [version-specific README](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/README.md).
-If you already installed 1.3.0, read the [downgrade precautions](#update-and-uninstall) first.
+You can now connect other tools that start a local stdio MCP server. Searches can rank matches across
+readable spaces or stay in one named space. This release includes the [v1.1.2 security fixes](RELEASE_NOTES_v1.1.2.md).
 
-A wrong mark follows a memory through edits and moves. Only you can clear it.
-Project handoff and memory replacements are off by default. Keep them off for real data until final verification.
+**Version 1.3.0 has been withdrawn.** The current release is 1.2.0. If you already installed 1.3.0, read [what to check first](#installed-1-3-0).
 
 ## Try a handoff
 
@@ -58,7 +56,7 @@ check the tool’s connection mode and space access in **Connections**.
   a personal topic.
 - <img src="docs/brand/history.svg" width="16" alt=""> **Revision history.** See who wrote each version, restore
   one, bring back a retracted memory or undo one tool’s changes over a period. **Mark wrong** keeps a memory
-  out of ordinary recall. In 1.3.0, a tool with read permission can still read it by ID or ask you about it.
+  out of recall until you resolve it. A tool with access may ask you about it in a later conversation.
 - <img src="docs/brand/save.svg" width="16" alt=""> **Backups and exports.** BIO CE checks backups before restoring
   them and makes automatic backups before risky changes. You can undo an import, export memories or use
   **Copy my context** for a web chat.
@@ -70,7 +68,7 @@ check the tool’s connection mode and space access in **Connections**.
 - **Name a space** to keep results there. If nothing matches, the tool can see how many matches are in other
   readable spaces. It can ask again without a space. **Personal requires an explicit request and read access.**
 - Search uses a shared index. Changes in a space you cannot read can affect the order of the results
-  you can read. See [what is known about ranking](docs/known-limitations.md#v12-120).
+  you can read. See [what is known about ranking](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md#v12-120).
 - BIO CE excludes memories marked wrong before applying the result limit. Search still matches words, gives
   titles extra weight and slightly favors recent changes.
 
@@ -79,12 +77,9 @@ check the tool’s connection mode and space access in **Connections**.
 
 ## Install and start (Windows 11 x64)
 
-The currently available Windows 11 x64 installer is **1.2.0**. These steps are for fresh installations or
-updates from older versions, not a downgrade from 1.3.0.
-
-1. Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the same
-   [latest available release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest).
-   If the available release changes, use its own filename and checksum list.
+1. Download `BIO-CE-Setup-v1.2.0.exe` and `SHA256SUMS.txt` from the
+   [v1.2.0 release](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0).
+   For a [newer release](https://github.com/stickleetoto/BIO-CE-Public/releases/latest), use its own filename and checksum list.
 2. Open PowerShell in the download folder and check the installer.
 
    ```powershell
@@ -100,7 +95,7 @@ updates from older versions, not a downgrade from 1.3.0.
    `%LOCALAPPDATA%\BIO-CE` folder. Accepting the notice creates your settings and databases.
    Closing the notice before accepting it leaves the new folder empty.
 
-Starting BIO CE again brings the existing window to the front. See the [installation guide](docs/desktop-installation.md)
+Starting BIO CE again brings the existing window to the front. See the [installation guide](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md)
 for folder options, first start and migration from v0.4.
 
 ### Connect your AI tools
@@ -114,7 +109,7 @@ memory instructions where supported. Restart the tool. **Disconnect** removes on
 
 New connections normally start in **Auto memory**. If approval setup fails for a built-in client, the
 connection may stay **Read only**. Check its card. You can choose **Read only** or **Paused** for each tool.
-See [Auto Memory](docs/auto-memory.md) and [Codex support](docs/codex-support.md), including hook approval.
+See [Auto Memory](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/auto-memory.md) and [Codex support](docs/codex-support.md), including hook approval.
 
 ### Other AI tools
 
@@ -128,38 +123,28 @@ See [Auto Memory](docs/auto-memory.md) and [Codex support](docs/codex-support.md
 
 The card identifies the first program to use a connection and warns about another program using it.
 A warning alone does not block access. When you disconnect, **remove the `bio-ce` entry from the tool yourself**.
-See [manual setup and token replacement](docs/desktop-installation.md#connect-another-ai-tool).
+See [manual setup and token replacement](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md#connect-another-ai-tool).
 
 ### Update and uninstall
 
-If you already installed 1.3.0, do not treat the currently available 1.2.0 installer as an update.
-Read the downgrade precautions below first.
-
-Make a backup in **Settings → Backup and restore**. Close BIO CE, its servers and your AI tools. Run the verified installer over the
-existing version, then start new conversations. Installing over an existing version keeps the tokens active.
-Keeping the same folder preserves the MCP server path.
-
-**Before going back to an earlier version**
-
-**Do not open a migrated data folder with version 1.2 or any older release.**
-Updating alone leaves project handoff off. Activation changes both databases. Keep the two
-pre-activation backup files together. They cannot undo activation. An older server running from
-another folder can keep writing and can return a replaced memory as current. Close those servers too.
-
-Even with projects off, finish any interrupted **Forget completely** operation in 1.3 before considering
-a return to 1.2. Version 1.2 can mark deletion complete while leaving original inbox text from 0.4 in place.
-
-After an interrupted move, BIO CE checks the history at startup, before the next managed move and
-before a backup. It completes only verified history. An unresolved move blocks backups and restores.
-If activation was interrupted or a move cannot be verified, close all BIO CE apps, servers and connected
-tools. Copy the entire original data folder with any remaining WAL, SHM and journal files to a separate local folder.
-Preserve each existing backup pair in its own local folder by date and time. Do not swap individual files. See
-[Project backups and recovery](docs/project-backup-and-recovery.md).
+Make a backup in **Settings → Backups**. Close your AI tools and BIO CE, run the verified installer over the
+existing version, then start new conversations. The database format is unchanged. Installing over an existing
+version keeps the tokens active. Keeping the same folder preserves the MCP server path.
 
 Open **Settings → Apps → Installed apps → BIO Community Edition → Uninstall** in Windows to remove the app.
 The uninstaller disconnects the built-in integrations and blocks **Other AI tool** tokens. Remove each manual
 `bio-ce` entry in its own tool. The separate data deletion prompt defaults to **No**. If you keep the data,
 you can reissue a token on the original card after reinstalling. Deleting the folder cannot guarantee secure erasure.
+
+<a name="installed-1-3-0"></a>
+
+### If you installed 1.3.0
+
+Leave project handoff and memory replacements off in 1.3.0. Version 1.2.0 is not an update for 1.3.0. Check the following before going back.
+
+- **If you ever enabled project features,** do not go back. Do not open a migrated data folder with version 1.2 or any older release.
+  Keep a separate copy of the entire data folder and see the [recovery guide](docs/project-backup-and-recovery.md).
+- **If you never enabled them,** make a backup first. Finish any **Forget completely** operation started in 1.3.0 before installing 1.2.0.
 
 <a name="privacy"></a>
 <a name="what-leaves-your-pc"></a>
@@ -184,8 +169,8 @@ BIO CE itself does not read your chats, call a model, upload memories or listen 
 - **Search.** SQLite FTS5 matches words. A different phrasing can miss a memory, and you decide which of two
   conflicting records to trust. The response `name_unavailable` can reveal that a project name or alias is taken.
 
-Read the [security boundaries](docs/security-boundaries.md), [desktop security guide](docs/desktop-security.md)
-and [known limitations](docs/known-limitations.md). Report vulnerabilities privately using the [security policy](SECURITY.md).
+Read the [security boundaries](docs/security-boundaries.md), [desktop security guide](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-security.md)
+and [known limitations](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md). Report vulnerabilities privately using the [security policy](SECURITY.md).
 Use synthetic examples and leave out real memories, settings and tokens.
 
 ### Where your data lives
@@ -196,11 +181,11 @@ Use synthetic examples and leave out real memories, settings and tokens.
 | Connections, spaces and AI activity | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
 | Settings | `%LOCALAPPDATA%\BIO-CE\settings.json` |
 | Automatic backups | `%LOCALAPPDATA%\BIO-CE\data\backups` |
-| 1.3.0 pre-activation backup pair (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
+| Backup pair made when enabling 1.3.0 project features (`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
 | AI tool configuration backups | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
 | Program files | `%LOCALAPPDATA%\Programs\BIO-CE` |
 
-Keep the data folder out of cloud sync. Use **Settings → Backup and restore** to back up and restore your data.
+Keep the data folder out of cloud sync. Use **Settings → Backups** to back up and restore your data.
 Copying individual database files by hand can mix them with the wrong SQLite log.
 
 ## Release history and verification
@@ -210,26 +195,22 @@ Copying individual database files by hand can mix them with the wrong SQLite log
 [v1.2.0](RELEASE_NOTES_v1.2.0.md) · [v1.1.2](RELEASE_NOTES_v1.1.2.md) · [v1.1.1](RELEASE_NOTES_v1.1.1.md) ·
 [v1.1.0](RELEASE_NOTES_v1.1.0.md) · [v1.0.0](RELEASE_NOTES_v1.0.0.md) · [Public release gates](docs/audit/public-release-gates.md)
 
-[1.3.0](RELEASE_NOTES_v1.3.0.md) · [Known limitations](docs/known-limitations.md#v13-130)
-
-[Windows CI #45](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51912945007) · [Release Qualification #15](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448)
-
-233 automated installer steps passed. The runner lacked both CLIs, so 22 registration checks did not run. The 23 manual Windows 11 checks are separate.
-
-| Area | Status (v1.3.0) |
+| Area | Status (v1.2.0) |
 |---|---|
-| Windows 11 x64 | In a Home VM, five synthetic memories in three spaces survived an upgrade from 1.2.0, restart and reinstall with data retained. The upgrade preserved both CLI connection settings. |
-| Upgrades and rollback | Checked before project migration with 1.2.0, 1.1.2, 1.1.1, 1.1.0 and 1.0.0, including backup recovery and reinstall. |
-| Codex CLI and Claude Code | Both registered again after reinstall and passed the app’s local MCP checks. The VM used a hard link for `codex.exe`. Live model conversations were not tested. |
-| A fresh install in a separate account, the approval window, exports and actual 125% and 150% display scaling | **Not verified** |
+| Windows 11 x64 | Target platform. Automated installation used Windows Server 2025. |
+| Upgrades and rollback | Checked with 1.1.2, 1.1.1, 1.1.0 and 1.0.0, including backup recovery and reinstall. |
+| Registration in real Codex and Claude Code clients | **NOT RUN** in installer checks (18 steps). |
+| Clean PC without Python or Git, installed screens and exports, 125% and 150% scaling | **Not verified** |
 | Windows 10 | Outside the support target. Installation unverified. |
 | Code signing | **Unsigned**. Check the installer against the release checksum before running it. |
 
-- The [v1.2 limitations](docs/known-limitations.md#v12-120) document a real trial of **Other AI tool** with
+- The [v1.2 limitations](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md#v12-120) document a real trial of **Other AI tool** with
   Grok Build 1.0.104 only. They also cover searches over large libraries, delays when the control file is locked
   and a case where an external database rewrite can go undetected.
 
 ## Architecture
+
+The `main` branch holds the source of the withdrawn 1.3.0. For the 1.2.0 source, use the [`v1.2.0` tag](https://github.com/stickleetoto/BIO-CE-Public/tree/v1.2.0).
 
 ```mermaid
 flowchart LR
@@ -248,18 +229,6 @@ call only a fixed set of Python bridge functions. The service uses SQLite with F
 session hooks share the local data files. See the [temporal and revision model](docs/temporal-model.md).
 
 ## Developer setup
-
-[Project handoff](docs/project-handoff.md) requires the
-[Windows trust checks](docs/project-install-trust.md) and a user-confirmed
-[backup and migration](docs/project-backup-and-recovery.md).
-Keep handoff and memory replacements off for real data until final verification.
-
-For an archived space, the owner can only withdraw the current project approval. The space stays archived.
-The app offers no history view, restore or full history deletion there. If cited evidence is missing,
-a deletion marker and a matching loss of entries can also result from simultaneous corruption.
-The app cannot tell the two causes apart. It cannot treat that state as valid, restore it or send it to an AI.
-Only the owner can explicitly withdraw the current approval without viewing its contents, and only if the
-[remaining checks pass](docs/known-limitations.md#v13-130). This grants no new permissions.
 
 Use the official python.org CPython 3.12 x64 build. Builds and tests use 3.12.10. Start a fresh PowerShell session
 at the repository root.
@@ -310,7 +279,7 @@ See the [v1.2.0 search contract](RELEASE_NOTES_v1.2.0.md#search).
 BIO CE applies its memory policy to each write in a revision-checked transaction. A refusal includes a code
 and the next step. Other processes running as the same Windows user can open the SQLite files directly.
 
-[MCP integration](docs/mcp-integration.md) · [Auto Memory](docs/auto-memory.md) · [Codex support](docs/codex-support.md)
+[MCP integration](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/mcp-integration.md) · [Auto Memory](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/auto-memory.md) · [Codex support](docs/codex-support.md)
 
 ## Tests and benchmarks
 

@@ -1,6 +1,8 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # BIO CE 1.3.0 릴리스 노트
 
+> **배포를 중단한 버전입니다.** 현재 버전은 [1.2.0](RELEASE_NOTES_v1.2.0.md)입니다. 이미 설치했다면 [먼저 확인할 내용](README.ko.md#installed-1-3-0)을 읽어 주세요. 아래는 배포 당시의 기록입니다.
+
 [English](RELEASE_NOTES_v1.3.0.md) · [설치와 업데이트](docs/desktop-installation.md) · [알려진 한계](docs/known-limitations.md)
 
 기억에 붙인 틀림 표시를 사용자가 직접 관리할 수 있습니다. 프로젝트 인수인계와 기억 대체는 별도 전환이 필요합니다.

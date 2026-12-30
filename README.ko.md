@@ -24,15 +24,14 @@
   <img src="docs/brand/mcp.svg" height="24" alt="표준 입출력 방식의 MCP 연결">
 </p>
 
-**[현재 다운로드 가능한 공개판 · 1.2.0](RELEASE_NOTES_v1.2.0.md)** · [다른 AI 도구 연결](#other-ai-tools) ·
-[공간별 검색](#search-across-spaces) · [업데이트](docs/desktop-installation.md#update)
+**[v1.2.0 변경 사항](RELEASE_NOTES_v1.2.0.md)** · [다른 AI 도구 연결](#other-ai-tools) ·
+[공간별 검색](#search-across-spaces) · [업데이트](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md#update)
 
-**배포 상태:** 1.3.0 설치 파일은 배포를 중단했습니다. main 브랜치의 이 문서에는 1.3.0 소스의 기능도 포함되어 있습니다.
-현재 다운로드 가능한 1.2.0의 기능과 설치 방법은 [해당 버전의 README](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/README.md)를 참고하세요.
-이미 1.3.0을 설치했다면 [구판 복귀 주의사항](#업데이트와-제거)을 먼저 확인하세요.
+이제 로컬 stdio MCP 서버를 실행할 수 있는 다른 AI 도구도 연결할 수 있습니다.
+여러 공간의 검색 결과를 한 번에 정렬하거나 지정한 공간 안에서만 찾을 수 있습니다.
+[v1.1.2 보안 수정 사항](RELEASE_NOTES_v1.1.2.md)도 포함됩니다.
 
-기억을 수정하거나 옮겨도 틀림 표시가 남습니다. 사용자만 해제할 수 있습니다.
-프로젝트 인수인계와 기억 대체는 기본으로 꺼져 있습니다. 최종 검증까지 실제 자료에서는 두 기능을 켜지 마세요.
+**1.3.0은 배포를 중단했습니다.** 현재 버전은 1.2.0입니다. 이미 1.3.0을 설치했다면 [먼저 확인할 내용](#installed-1-3-0)을 읽어 주세요.
 
 ## 다른 AI로 작업 이어가기
 
@@ -54,8 +53,8 @@ Claude Code에는 이 공간에 기억을 저장할 권한을, Codex에는 같�
 - <img src="docs/brand/space.svg" width="16" alt=""> **프로젝트 공간**에 결정 사항을 모으고 작업 폴더를 연결할 수 있습니다.
   AI 도구는 프로젝트 공간을 만들고 기억을 옮길 수 있습니다. 모든 대화에서 사용할 공간을 지정하거나 기본으로 꺼져 있는 개인 공간을 켜는 일은 사용자만 할 수 있습니다.
 - <img src="docs/brand/history.svg" width="16" alt=""> **변경 이력**에서 각 버전의 작성자를 확인하고 이전 버전으로 되돌리거나 철회한 기억을 복원할 수 있습니다.
-  특정 기간에 한 도구가 남긴 변경도 취소할 수 있습니다. **틀림 표시**를 하면 일반 회상에서 빠집니다.
-  1.3.0에서는 읽기 권한이 있는 도구가 ID로 직접 읽거나 그 기억에 관해 물어볼 수 있습니다.
+  특정 기간에 한 도구가 남긴 변경도 취소할 수 있습니다. 잘못된 기억으로 표시하면 사용자가 문제를 해결할 때까지 연결된 모든 AI 도구가 그 기억을 불러오지 않습니다.
+  읽기 권한이 있는 도구가 다음 대화에서 그 기억에 관해 물어볼 수 있습니다.
 - <img src="docs/brand/save.svg" width="16" alt=""> **백업과 내보내기**를 지원합니다. BIO CE는 복원 전에 백업을 검사하고 위험한 변경에 앞서 자동으로 백업합니다.
   가져오기를 취소하거나 웹 채팅에 쓸 맥락을 복사할 수도 있습니다.
 
@@ -68,7 +67,7 @@ Claude Code에는 이 공간에 기억을 저장할 권한을, Codex에는 같�
 - **공간을 지정하면** 그 공간 안에서만 찾습니다. 일치하는 기억이 없으면 다른 허용 공간의 일치 건수를 확인할 수 있습니다.
   필요하면 공간을 지정하지 않고 다시 검색하세요. **개인 공간을 검색하려면 읽기 권한이 있고 해당 공간을 명시해야 합니다.**
 - 검색 색인을 함께 쓰기 때문에 읽기 권한이 없는 공간의 변경도 허용된 결과의 순서에 영향을 줄 수 있습니다.
-  [검색 순위에 관해 확인된 범위](docs/known-limitations.md#v12-120)를 참고하세요.
+  [검색 순위에 관해 확인된 범위](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md#v12-120)를 참고하세요.
 - 잘못됐다고 표시한 기억을 먼저 제외한 다음 결과 수 제한을 적용합니다.
   검색은 단어를 기준으로 하며 제목과 일치하면 가중치를 더 주고, 최근에 변경된 기억을 조금 우선합니다.
 
@@ -76,12 +75,9 @@ Claude Code에는 이 공간에 기억을 저장할 권한을, Codex에는 같�
 
 ## Windows 11 x64에 설치하기
 
-현재 다운로드 가능한 Windows 11 x64용 설치 파일은 **1.2.0**입니다.
-아래 절차는 새로 설치하거나 이전 버전에서 업데이트할 때 사용하며, 1.3.0에서 구판으로 돌아가는 절차가 아닙니다.
-
-1. [현재 다운로드 가능한 최신 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/latest)에서
+1. [v1.2.0 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/tag/v1.2.0)에서
    `BIO-CE-Setup-v1.2.0.exe`와 `SHA256SUMS.txt`를 함께 받으세요.
-   공개판이 변경되면 해당 릴리스의 파일명과 해시 목록을 사용하세요.
+   [최신 릴리스](https://github.com/stickleetoto/BIO-CE-Public/releases/latest)가 더 새 버전이면 그 버전의 파일명과 해시 목록을 사용하세요.
 2. 다운로드 폴더에서 PowerShell을 열고 아래 명령으로 설치 파일을 확인하세요.
 
    ```powershell
@@ -97,7 +93,7 @@ Claude Code에는 이 공간에 기억을 저장할 권한을, Codex에는 같�
    안내에 동의하면 설정과 데이터베이스가 생성됩니다. 동의 전에 창을 닫으면 새 폴더는 비어 있습니다.
 
 BIO CE를 다시 실행하면 기존 창이 앞으로 나옵니다. 설치 폴더 선택, 첫 실행, v0.4에서 이전하는 방법은
-[상세 설치 안내](docs/desktop-installation.md)를 참고하세요.
+[상세 설치 안내](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md)를 참고하세요.
 
 <a name="connect"></a>
 
@@ -114,7 +110,7 @@ Claude 데스크톱 앱은 완전히 종료한 상태에서 연결 설정을 바
 
 새 연결은 보통 **자동 기억**으로 시작합니다. 내장 도구의 승인 설정이 실패하면 **읽기 전용**으로 남을 수 있습니다.
 연결 카드에서 모드를 확인하고 도구마다 **읽기 전용** 또는 **일시 중지**를 선택할 수 있습니다.
-자세한 설정과 훅 승인 방법은 [Auto Memory](docs/auto-memory.md)와 [Codex 지원 문서](docs/codex-support.md)를 참고하세요.
+자세한 설정과 훅 승인 방법은 [Auto Memory](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/auto-memory.md)와 [Codex 지원 문서](docs/codex-support.md)를 참고하세요.
 
 <a name="other-ai-tools"></a>
 
@@ -130,37 +126,28 @@ Claude 데스크톱 앱은 완전히 종료한 상태에서 연결 설정을 바
 
 연결 카드에 처음 사용한 프로그램이 표시됩니다. 다른 프로그램이 같은 연결을 사용하면 경고가 뜨며 경고만으로 접근이 차단되지는 않습니다.
 연결을 해제하면 **해당 도구의 설정에서 `bio-ce` 항목도 직접 지우세요.**
-[수동 설정과 토큰 교체 방법](docs/desktop-installation.md#connect-another-ai-tool)을 참고하세요.
+[수동 설정과 토큰 교체 방법](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-installation.md#connect-another-ai-tool)을 참고하세요.
 
 ### 업데이트와 제거
 
-이미 1.3.0을 설치했다면 현재 공개된 1.2.0 설치 파일을 업데이트로 사용하지 마세요. 아래 구판 복귀 주의사항을 먼저 확인하세요.
-
-**설정 → 백업과 복원**에서 먼저 백업하세요. AI 도구와 서버, BIO CE를 모두 종료하고 해시를 확인한 설치 파일을 기존 폴더에 설치한 뒤 새 대화를 시작하세요.
-덮어 설치하면 기존 토큰이 유지되며 같은 폴더에 설치하면 MCP 서버 경로도 바뀌지 않습니다.
-
-**1.3.0에서 구판으로 돌아가기 전에**
-
-**이관한 데이터 폴더를 1.2 등 구판으로 열지 마세요.**
-업데이트만으로 프로젝트 인수인계가 켜지지는 않습니다. 기능을 켜면 두 데이터베이스가 모두 바뀝니다.
-이관 직전 백업 두 파일을 함께 보관하세요. 이 백업으로 이관을 되돌릴 수 없습니다.
-다른 폴더에서 실행한 구판 서버는 자료를 계속 쓰거나 대체된 기억을 현재 기억으로 전달할 수 있으니 모두 종료하세요.
-
-프로젝트 기능을 껐더라도 1.3에서 시작한 **완전히 잊기…**는 1.3에서 끝내세요.
-1.2로 돌아가면 0.4의 수집함 원문이 남은 채로 삭제가 끝났다고 기록될 수 있습니다.
-
-앱을 시작할 때, 앱이나 연결 도구로 다음 이동을 하기 전, 백업을 만들기 전에 미결 이동 이력을 확인합니다.
-확인할 수 있는 이력만 복구하며, 확인할 수 없으면 백업과 복원이 모두 차단됩니다.
-이관이 중단되거나 이동 이력을 확인할 수 없으면 BIO CE 앱과 서버, 연결된 도구를 모두 종료하세요.
-남은 WAL·SHM·저널 파일을 포함해 원본 데이터 폴더 전체를 별도 로컬 폴더에 복사하세요.
-기존 백업은 한 쌍씩 시점별로 다른 로컬 폴더에 보관하세요. 파일 하나만 바꾸지 마세요.
-[프로젝트 백업과 복구 안내](docs/project-backup-and-recovery.ko.md)를 참고하세요.
+**설정 → 백업**에서 먼저 백업하세요. AI 도구와 BIO CE를 종료하고 해시를 확인한 설치 파일을 기존 폴더에 설치한 뒤 새 대화를 시작하세요.
+데이터베이스 형식은 그대로입니다. 덮어 설치하면 기존 토큰이 유지되며 같은 폴더에 설치하면 MCP 서버 경로도 바뀌지 않습니다.
 
 제거하려면 Windows **설정 → 앱 → 설치된 앱 → BIO Community Edition → 제거**를 선택하세요.
 제거 프로그램은 기본 제공 도구의 연결을 해제하고 **다른 AI 도구**의 토큰을 차단합니다.
 수동으로 추가한 `bio-ce` 항목은 각 도구에서 직접 지우세요. 데이터 삭제 질문의 기본값은 **아니요**입니다.
 데이터를 유지하면 재설치 후 기존 카드에서 토큰을 다시 만들 수 있습니다.
 폴더를 삭제하더라도 저장 장치에서 모든 흔적이 사라지지는 않을 수 있습니다.
+
+<a name="installed-1-3-0"></a>
+
+### 이미 1.3.0을 설치했다면
+
+1.3.0의 프로젝트 인수인계와 기억 대체 기능은 켜지 마세요. 1.2.0은 1.3.0의 업데이트가 아닙니다. 되돌리기 전에 아래 내용을 확인하세요.
+
+- **프로젝트 기능을 켠 적이 있다면** 되돌리지 마세요. **이관한 데이터 폴더를 1.2 등 구판으로 열지 마세요.** 데이터 폴더 전체를 따로 보관하고
+  [복구 안내](docs/project-backup-and-recovery.ko.md)를 확인하세요.
+- **켠 적이 없다면** 먼저 백업하세요. 1.3.0에서 시작한 **완전히 잊기…**가 남아 있으면 1.3.0에서 끝낸 뒤 1.2.0을 설치하세요.
 
 <a name="privacy"></a>
 
@@ -174,7 +161,7 @@ BIO CE 자체는 대화를 읽거나 모델을 호출하지 않으며, 기억을
 - AI 도구는 사용자가 직접 말했거나 확인한 내용이라고 표시해야 기억을 저장할 수 있습니다. BIO CE는 이때 도구의 판단에 의존합니다.
   비밀 정보나 AI를 겨냥한 지시문을 걸러내는 필터도 일부 내용을 놓칠 수 있습니다. 승인된 내용은 즉시 저장되며 거절 횟수는 연결 카드에 표시됩니다.
 - 한 연결에서 10분 안에 기억 세 건을 철회하거나 다른 작성자의 기억 다섯 건을 수정하면 사용자가 제한을 풀 때까지 같은 종류의 작업이 중지됩니다.
-- 기억을 철회해도 이전 버전은 SQLite에 남습니다. **완전히 잊기…**를 선택하고 확인하면 앱이 데이터베이스와 로그, 제어 파일에서 가능한 범위까지 내용을 지웁니다.
+- 기억을 철회해도 이전 버전은 SQLite에 남습니다. **Forget completely**를 선택하고 확인하면 앱이 데이터베이스와 로그, 제어 파일에서 가능한 범위까지 내용을 지웁니다.
   이전 백업이나 내보낸 파일, 이미 도구에 전달된 사본에는 기억이 남을 수 있습니다.
 - SQLite FTS5는 단어를 기준으로 검색합니다. 표현이 다르면 결과에서 빠질 수 있고, 기록이 서로 모순되면 사용자가 판단해야 합니다.
   숨겨진 프로젝트의 이름이나 별칭과 겹쳐 `name_unavailable` 응답이 오면 해당 이름이 이미 사용 중임을 알 수 있습니다.
@@ -185,14 +172,14 @@ BIO CE 자체는 대화를 읽거나 모델을 호출하지 않으며, 기억을
 | 연결, 공간, AI 활동 | `%LOCALAPPDATA%\BIO-CE\data\control.sqlite3` |
 | 설정 | `%LOCALAPPDATA%\BIO-CE\settings.json` |
 | 자동 백업 | `%LOCALAPPDATA%\BIO-CE\data\backups` |
-| 1.3.0 프로젝트 이관 직전 백업 쌍(`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
+| 1.3.0에서 프로젝트 기능을 켤 때 만든 백업 쌍(`before-projects-…`) | `%LOCALAPPDATA%\BIO-CE\backups` |
 | AI 도구 설정 백업 | `%LOCALAPPDATA%\BIO-CE\connections\backups` |
 | 프로그램 파일 | `%LOCALAPPDATA%\Programs\BIO-CE` |
 
 데이터 폴더를 클라우드 동기화 대상에서 제외하세요. 데이터베이스 파일을 하나씩 복사하면 다른 SQLite 로그가 적용될 수 있습니다.
-백업과 복원에는 앱의 **설정 → 백업과 복원**을 사용하세요.
+백업과 복원에는 앱의 **설정 → 백업**을 사용하세요.
 
-[보안 경계](docs/security-boundaries.md) · [데스크톱 보안](docs/desktop-security.md) · [알려진 한계](docs/known-limitations.md)
+[보안 경계](docs/security-boundaries.md) · [데스크톱 보안](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-security.md) · [알려진 한계](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md)
 
 취약점은 [보안 정책](SECURITY.md)에 따라 비공개로 제보해 주세요. 합성 예시만 사용하고 실제 기억, 설정 파일, 토큰은 보내지 마세요.
 
@@ -203,37 +190,23 @@ BIO CE 자체는 대화를 읽거나 모델을 호출하지 않으며, 기억을
 [v1.2.0](RELEASE_NOTES_v1.2.0.md) · [v1.1.2](RELEASE_NOTES_v1.1.2.md) · [v1.1.1](RELEASE_NOTES_v1.1.1.md) ·
 [v1.1.0](RELEASE_NOTES_v1.1.0.md) · [v1.0.0](RELEASE_NOTES_v1.0.0.md) · [공개 릴리스 기준](docs/audit/public-release-gates.md)
 
-[1.3.0](RELEASE_NOTES_v1.3.0.ko.md) · [알려진 한계](docs/known-limitations.md#v13-130)
-
-[Windows CI #45](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51912945007) · [Release Qualification #15](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448)
-
-설치 자동 검증 233단계가 통과했습니다. 러너에 실제 CLI가 없어 등록 22단계는 미실행입니다. Windows 11 수동 검증 23건은 별도입니다.
-
-| 항목 | v1.3.0 확인 범위 |
+| 항목 | v1.2.0 확인 범위 |
 |---|---|
-| Windows 11 x64 | Home 가상 머신에서 1.2.0 업데이트 후 두 CLI 연결 설정이 유지됐습니다. 재실행과 자료 보존 재설치 후에도 세 공간의 합성 기억 5건이 그대로 남았습니다. |
-| 업데이트와 구판 복귀 | 전환 전 1.2.0, 1.1.2, 1.1.1, 1.1.0, 1.0.0에서 확인했습니다. 백업 복원과 재설치도 포함합니다. |
-| Codex CLI와 Claude Code | 재설치 후 두 도구 모두 재등록하고 앱의 로컬 MCP 검사를 통과했습니다. 가상 머신에서 `codex.exe` 하드 링크를 사용했습니다. 실제 모델 대화는 시험하지 않았습니다. |
-| 별도 계정의 새 설치, 승인 창·내보내기, 실제 화면 배율 125%·150% | **미검증** |
+| Windows 11 x64 | 지원 대상입니다. 자동 설치 시험은 Windows Server 2025에서 진행했습니다. |
+| 업데이트와 구버전 복귀 | 1.1.2, 1.1.1, 1.1.0, 1.0.0에서 확인했습니다. 백업 복원과 재설치도 포함합니다. |
+| 실제 Codex와 Claude Code 등록 | 설치 시험에서 18단계를 **실행하지 않았습니다(NOT RUN)**. |
+| Python과 Git이 없는 PC, 설치본 화면과 내보내기, 배율 125%와 150% | **미검증** |
 | Windows 10 | 지원 대상에서 제외되며 설치 여부는 확인하지 않았습니다. |
 | 코드 서명 | 서명이 없습니다. 실행 전에 설치기 해시를 확인하세요. |
 
-- [v1.2의 알려진 한계](docs/known-limitations.md#v12-120)에 기록된 **다른 AI 도구**의 실제 사용 사례는 Grok Build 1.0.104 한 가지입니다.
+- [v1.2의 알려진 한계](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md#v12-120)에 기록된 **다른 AI 도구**의 실제 사용 사례는 Grok Build 1.0.104 한 가지입니다.
   같은 문서에서 대규모 데이터 검색 비용, 제어 파일 잠금에 따른 지연, 외부 프로그램이 데이터베이스를 덮어쓴 사실을 감지하지 못하는 조건도 확인할 수 있습니다.
 
 ## 개발 및 기여
 
-[프로젝트 인수인계](docs/project-handoff.ko.md)에는
-[Windows 설치 구성 확인](docs/project-install-trust.md)과 [백업 및 이관 승인](docs/project-backup-and-recovery.ko.md)이 필요합니다.
-최종 검증까지 실제 자료에서는 인수인계와 기억 대체를 켜지 마세요.
+`main` 브랜치에는 배포를 중단한 1.3.0의 소스가 있습니다. 1.2.0 소스는 [`v1.2.0` 태그](https://github.com/stickleetoto/BIO-CE-Public/tree/v1.2.0)에서 확인하세요.
 
-보관한 공간에서는 소유자가 현재 프로젝트 승인을 철회하는 것만 가능합니다. 공간은 보관된 채로 남습니다.
-이력을 열람하거나 복원하거나 전체 삭제할 수 없습니다. 인용한 근거의 삭제 표시와 항목 손실이 함께 있어도
-두 기록이 동시에 손상된 경우와 구별할 수 없습니다. 해당 상태를 정상으로 간주하거나 복원하거나 AI에 전달할 수 없습니다.
-[나머지 검사](docs/known-limitations.md#v13-130)를 통과한 경우에만 소유자가 본문을 보지 않고 현재 승인을 명시적으로
-철회할 수 있습니다. 이 예외로 권한이 늘어나지 않습니다.
-
-[구조](README.md#architecture) · [개발 환경과 빌드](README.md#developer-setup) · [MCP 연동](docs/mcp-integration.md) ·
+[구조](README.md#architecture) · [개발 환경과 빌드](README.md#developer-setup) · [MCP 연동](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/mcp-integration.md) ·
 [기억의 시점과 변경 이력](docs/temporal-model.md) · [테스트 실행](README.md#tests-and-benchmarks) ·
 [CPU 벤치마크 방법](docs/benchmark-methodology.md) · [저장소 작업 규칙](AGENTS.md) · [기여 방법](CONTRIBUTING.md)
 

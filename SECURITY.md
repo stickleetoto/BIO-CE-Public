@@ -3,21 +3,17 @@
 
 ## Supported versions
 
-Security fixes go to the latest public release. **1.3.0 is the current supported version.**
-Do not open a data folder migrated with 1.3.0 in version 1.2.0 or earlier.
-Follow the [recovery guide](docs/project-backup-and-recovery.md).
+Security fixes go to the latest release, currently 1.2.0.
 
 | Version | Supported |
 |---|---|
-| 1.3.0 (current) | Yes |
-| 1.2.0, 1.1.2, 1.1.1, 1.1.0, 1.0.0 | No. Please update to 1.3.0. |
+| 1.2.0 (current) | Yes |
+| 1.3.0 (withdrawn) | No. Read [this first](README.md#installed-1-3-0) before going back to 1.2.0. |
+| 1.1.2, 1.1.1, 1.1.0, 1.0.0 | No. Please update to 1.2.0. |
 | 0.x previews and release candidates | No. Please update. |
 
-The [1.3.0 release notes](RELEASE_NOTES_v1.3.0.md) explain how to verify the installer and what was tested.
-See [Known limitations](docs/known-limitations.md#v12-120) for the limits of space isolation.
-
-Review [project activation and recovery limits](docs/known-limitations.md#v13-130) before updating.
-Keep project handoff and memory replacements off for real data until final verification.
+The [1.2.0 release notes](RELEASE_NOTES_v1.2.0.md) explain how to verify the installer and what was tested.
+See [Known limitations](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md#v12-120) for the limits of space isolation.
 
 ## Reporting a vulnerability
 
@@ -39,15 +35,15 @@ In scope, for example:
   reading another project or namespace, using a revoked connection).
 - An AI host learning anything about a space its connection may not read (a memory's title, text or id, the space's
   name, or that it exists) through any BIO CE answer, beyond the name or alias collision described in
-  [Known Limitations](docs/known-limitations.md).
+  [Known Limitations](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md).
 - Secrets, document content, or injected instructions being stored despite the memory policy in a way the
   documentation says is refused.
 - The desktop app, installer, or uninstaller changing host settings or user data without the documented
   confirmation, or deleting user data unexpectedly.
 - Memory content or tokens being written to logs or sent anywhere off the machine by BIO CE itself.
 
-Out of scope, as documented in [Desktop Security](docs/desktop-security.md) and
-[Known Limitations](docs/known-limitations.md):
+Out of scope, as documented in [Desktop Security](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/desktop-security.md) and
+[Known Limitations](https://github.com/stickleetoto/BIO-CE-Public/blob/v1.2.0/docs/known-limitations.md):
 
 - Attacks by other programs running as the same Windows user. They can read the SQLite files, backups, and host
   configuration (including connection tokens) directly. BIO CE does not encrypt data at rest.

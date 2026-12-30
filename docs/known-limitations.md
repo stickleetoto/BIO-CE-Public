@@ -24,6 +24,8 @@
 
 ## v1.3 (1.3.0)
 
+**Withdrawn.** The current release is 1.2.0. Read [what to check first](../README.md#installed-1-3-0) before going back.
+
 **[1.3.0](../RELEASE_NOTES_v1.3.0.md)** · [한국어](../RELEASE_NOTES_v1.3.0.ko.md)
 
 [Hosted qualification](https://github.com/stickleetoto/BIO-CE-Public/actions/runs/51920246448) passed 233 automated installation steps, including upgrades and rollback before project migration.

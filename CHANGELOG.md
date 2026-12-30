@@ -3,7 +3,9 @@
 
 [Download BIO CE](https://github.com/stickleetoto/BIO-CE-Public/releases/latest) · [Install and update](docs/desktop-installation.md) · [Security policy](SECURITY.md)
 
-## [1.3.0](RELEASE_NOTES_v1.3.0.md)
+## [1.3.0](RELEASE_NOTES_v1.3.0.md) (withdrawn)
+
+The installer is no longer available. The current release is 1.2.0.
 
 See the [Korean release notes](RELEASE_NOTES_v1.3.0.ko.md) and the
 [upgrade and recovery limits](docs/known-limitations.md#v13-130) before updating.

@@ -1,6 +1,8 @@
 <!-- Copyright 2026 stickleetoto | Apache-2.0 -->
 # BIO CE 1.3.0 release notes
 
+> **This version has been withdrawn.** The current release is [1.2.0](RELEASE_NOTES_v1.2.0.md). If you installed 1.3.0, read [what to check first](README.md#installed-1-3-0). The text below is kept as published.
+
 [한국어](RELEASE_NOTES_v1.3.0.ko.md) · [Installation and updates](docs/desktop-installation.md) · [Known limitations](docs/known-limitations.md)
 
 You control when a wrong mark is cleared. Project handoff and memory replacements require a separate migration.
