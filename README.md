@@ -188,6 +188,27 @@ Use synthetic examples and leave out real memories, settings and tokens.
 Keep the data folder out of cloud sync. Use **Settings → Backups** to back up and restore your data.
 Copying individual database files by hand can mix them with the wrong SQLite log.
 
+**Save your own backups outside `data\backups`.** BIO CE takes a file there whose name starts with `.bio-ce-backup-` for one
+of its temporary copies and removes it when it makes an automatic backup 15 minutes or more later. A restore makes an
+automatic backup first, so choosing such a backup once it is that old deletes it and the restore fails.
+
+<a name="restore-failed"></a>
+
+### If a restore is reported as failed
+
+**In 1.2.0, a restore reported as failed may already have replaced your memories with the backup's.** This happens when
+an error, such as full storage, comes after the memory file was replaced. Spaces and wrong marks from the backup do not come
+back, so an AI tool can find and change a memory that was marked. Your memories from just before the restore are in an
+automatic backup. **Do not try again right away.** Follow these steps:
+
+1. Stop using your AI tools, and do not edit or save memories.
+2. In `%LOCALAPPDATA%\BIO-CE\data\backups`, find the `auto-before-restore-….sqlite3` from the time of the **first** failure
+   and the `.control.sqlite3` with the same name. Copy both to another folder without renaming them. Every new try makes
+   another automatic backup, and old ones are removed. The newest one may hold the memories that were already replaced.
+3. Close your AI tools and other programs that use the files, check the free storage and open BIO CE again.
+4. Check in **Memories** whether the content changed. If it did, use **Settings → Backups** to restore the memory file
+   **you copied**. If that fails too, choose the same copy again.
+
 ## Release history and verification
 
 [Changelog](CHANGELOG.md) · [All GitHub releases](https://github.com/stickleetoto/BIO-CE-Public/releases)

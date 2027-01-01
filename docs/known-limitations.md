@@ -74,6 +74,17 @@ Keep project handoff and memory replacements off for real data until final verif
 
 ## v1.2 (1.2.0)
 
+- **A restore reported as failed may already have replaced the memories.** This happens when something fails after the
+  memory file was replaced, for example when storage runs out while the control file is saved, or when BIO CE stops at that
+  moment. Spaces and wrong marks from the backup do not come back then, so an AI tool can find and change a memory that was
+  marked. The memories from just before are in the `auto-before-restore-…` backup from the time of the first failure. Copy it
+  and its `.control.sqlite3` to another folder before you try again, then restore the copy. Every try makes a new automatic
+  backup, even one that is refused, and older ones are removed: choosing the newest one each time can lose the original
+  memories. See [the steps](../README.md#restore-failed).
+- **Do not name your own backup `.bio-ce-backup-…` in `data\backups`.** BIO CE takes such a file there for one of its
+  temporary copies and removes it, with its `.control.sqlite3`, when it makes an automatic backup 15 minutes or more later. A
+  restore makes an automatic backup first, so choosing that backup once it is that old deletes it and the restore fails. The names BIO CE
+  suggests are not affected. Keep your backups in another folder.
 - **Search ranking uses statistics from the shared index.** BIO CE restricts matches to spaces the
   connection can read. SQLite's [FTS5 BM25](https://www.sqlite.org/fts5.html#the_bm25_function)
   uses word frequencies and average document length across the index, including spaces outside
@@ -404,7 +415,8 @@ The [space name and alias limitation](#v12-120) also applies to 1.1.2.
   deleted with it, the way a discard deletes. There is no separate place to view them. A suggestion approved before
   0.4.3-rc1's fourth candidate deleted them and can't be undone.
 - Restoring a backup first saves your current memories as a backup ("auto-before-restore-…" in the backups folder
-  of the data folder). These automatic backups are not removed by BIO CE; delete the ones you no longer need.
+  of the data folder). Since 0.4.4-rc4, BIO CE keeps only the newest automatic backups (10 pairs by default) and
+  removes older ones. Copy one you want to keep to another folder.
 - Exports are plain text and not encrypted; a Personal export contains your personal memories.
 - The smallest supported window is 860x560 at 100% display scaling (1290x840 at 150%). A screen that can't fit it, such as 1024x768 at 150%, gets a smaller window: nothing is cut off sideways (buttons wrap, table columns fit, long lines end in “…”), but the Memories and Inbox reading panes can run out of height, so lines under the title, and in Memories the Show details row, may not fit. Maximize the window, use a lower display scaling, or use the right-click menu on the Memories list.
 - The MCP server refuses to start until the BIO CE app has created its data folder. An AI app connected before
